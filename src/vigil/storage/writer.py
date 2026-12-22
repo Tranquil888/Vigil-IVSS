@@ -56,13 +56,13 @@ class DBWriterThread(threading.Thread):
             while not self._stop_event.is_set():
                 record = self._queue.get(timeout=0.2)
                 if record is not None:
-                    self._handle(engine, record)
+                    self._handle_record(engine, record)
                 self._maybe_prune(engine)
             while True:
                 record = self._queue.get(timeout=0)
                 if record is None:
                     break
-                self._handle(engine, record)
+                self._handle_record(engine, record)
         finally:
             engine.dispose()
 
@@ -132,7 +132,7 @@ class DBWriterThread(threading.Thread):
                 pass
         return removed
 
-    def _handle(self, engine: Engine, record: Any) -> None:
+    def _handle_record(self, engine: Engine, record: Any) -> None:
         try:
             if isinstance(record, EventRecord):
                 self._write_event(engine, record)

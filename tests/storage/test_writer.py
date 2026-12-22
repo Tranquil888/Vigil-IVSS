@@ -244,3 +244,8 @@ def test_writer_survives_a_bad_record(tmp_path):
     assert wait_for(lambda: reader.count_events() == 1)
     assert writer.errors >= 1
     writer.stop()
+
+
+def test_writer_does_not_shadow_thread_internal_handle():
+    assert not hasattr(DBWriterThread, "_handle")
+    assert callable(getattr(DBWriterThread, "_handle_record"))
