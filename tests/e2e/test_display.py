@@ -14,7 +14,9 @@ from tests.e2e.clock_video import burn_clock, read_clock_ms
 from vigil.analysis.pipeline import OverlayStore
 from vigil.core.queues import LatestFrame
 from vigil.core.records import Frame, OverlayItem
-from vigil.gui.widgets.video import VideoTile
+
+pytest.importorskip("PySide6")
+from vigil.gui.widgets.video import VideoTile  # noqa: E402
 
 pytestmark = pytest.mark.e2e
 
