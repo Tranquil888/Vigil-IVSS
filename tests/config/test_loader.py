@@ -3,6 +3,7 @@ import os
 import pytest
 
 from vigil.config.loader import (
+    default_config_path,
     defaults_dict,
     load_config,
     resolve_data_dir,
@@ -77,3 +78,54 @@ def test_bad_toml_raises_a_clear_error(tmp_path):
     with pytest.raises(ValueError) as err:
         load_config(path)
     assert "config.toml" in str(err.value)
+
+
+def test_posix_config_path_uses_xdg_config_home(tmp_path):
+    path = default_config_path(
+        env={"HOME": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path / "cfg")},
+        platform="linux",
+        home=tmp_path,
+    )
+    assert path == tmp_path / "cfg" / "vigil" / "config.toml"
+
+
+def test_posix_config_path_falls_back_to_home_dot_config(tmp_path):
+    path = default_config_path(
+        env={"HOME": str(tmp_path)}, platform="linux", home=tmp_path
+    )
+    assert path == tmp_path / ".config" / "vigil" / "config.toml"
+
+
+def test_windows_config_path_is_unchanged(tmp_path):
+    path = default_config_path(
+        env={"APPDATA": str(tmp_path / "Roaming")},
+        platform="win32",
+        home=tmp_path,
+    )
+    assert path == tmp_path / "Roaming" / "Vigil" / "config.toml"
+
+
+def test_posix_data_dir_uses_xdg_data_home(tmp_path):
+    cfg = VigilConfig()
+    path = resolve_data_dir(
+        cfg,
+        env={"HOME": str(tmp_path), "XDG_DATA_HOME": str(tmp_path / "share")},
+        platform="linux",
+        home=tmp_path,
+    )
+    assert path == tmp_path / "share" / "vigil"
+
+
+def test_legacy_posix_data_dir_is_used_only_when_xdg_dir_is_absent(tmp_path):
+    legacy = tmp_path / ".vigil"
+    legacy.mkdir()
+    cfg = VigilConfig()
+    path = resolve_data_dir(
+        cfg, env={"HOME": str(tmp_path)}, platform="linux", home=tmp_path
+    )
+    assert path == legacy
+    (tmp_path / ".local" / "share" / "vigil").mkdir(parents=True)
+    path = resolve_data_dir(
+        cfg, env={"HOME": str(tmp_path)}, platform="linux", home=tmp_path
+    )
+    assert path == tmp_path / ".local" / "share" / "vigil"

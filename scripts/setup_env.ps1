@@ -14,7 +14,7 @@ try {
     $VenvPython = Join-Path $Root "$Venv\Scripts\python.exe"
 
     & $VenvPython -m pip install --upgrade pip
-    & $VenvPython -m pip install -e ".[dev]"
+    & $VenvPython -m pip install -e ".[gui,dev]"
     if ($LASTEXITCODE -ne 0) {
         throw "Dependency installation failed"
     }

@@ -104,3 +104,22 @@ def test_release_check_script_guards_the_frozen_startup():
 
     for item in ("Vigil.exe", "Start-Process", "app.unhandled", "face.backend"):
         assert item in text
+
+
+def test_pyproject_keeps_qt_out_of_base_dependencies():
+    import tomlkit
+
+    data = tomlkit.parse((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    deps = list(data["project"]["dependencies"])
+    assert not any(dep.lower().startswith("pyside6") for dep in deps)
+    extras = data["project"]["optional-dependencies"]
+    assert any(dep.lower().startswith("pyside6") for dep in extras["gui"])
+    assert not any(dep.lower().startswith("pyside6") for dep in extras["dev"])
+
+
+def test_console_scripts_split_cli_and_gui():
+    import tomlkit
+
+    data = tomlkit.parse((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert data["project"]["scripts"]["vigil"] == "vigil.cli:main"
+    assert data["project"]["gui-scripts"]["vigil-gui"] == "vigil.app:main"

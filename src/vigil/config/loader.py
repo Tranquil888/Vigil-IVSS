@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional
 
 import tomlkit
 
@@ -34,13 +35,33 @@ def deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]
     return merged
 
 
-def default_config_path() -> Path:
-    explicit = os.environ.get("VIGIL_CONFIG")
+def _home_for(
+    env: Mapping[str, str], home: Optional[Path]
+) -> Path:
+    if home is not None:
+        return Path(home)
+    value = env.get("HOME") or env.get("USERPROFILE")
+    return Path(value) if value else Path.home()
+
+
+def default_config_path(
+    env: Optional[Mapping[str, str]] = None,
+    platform: Optional[str] = None,
+    home: Optional[Path] = None,
+) -> Path:
+    values = os.environ if env is None else env
+    explicit = values.get("VIGIL_CONFIG")
     if explicit:
         return Path(explicit)
-    appdata = os.environ.get("APPDATA")
-    root = Path(appdata) if appdata else Path.home() / ".config"
-    return root / "Vigil" / "config.toml"
+    system = platform or sys.platform
+    home_dir = _home_for(values, home)
+    if system == "win32":
+        appdata = values.get("APPDATA")
+        root = Path(appdata) if appdata else home_dir / ".config"
+        return root / "Vigil" / "config.toml"
+    xdg = values.get("XDG_CONFIG_HOME")
+    root = Path(xdg).expanduser() if xdg else home_dir / ".config"
+    return root / "vigil" / "config.toml"
 
 
 def read_toml(path: Path) -> Dict[str, Any]:
@@ -115,16 +136,31 @@ def save_config(
 
 
 def resolve_data_dir(
-    config: VigilConfig, override: Optional[Path] = None
+    config: VigilConfig,
+    override: Optional[Path] = None,
+    env: Optional[Mapping[str, str]] = None,
+    platform: Optional[str] = None,
+    home: Optional[Path] = None,
 ) -> Path:
     if override is not None:
         return Path(override)
     if config.storage.data_dir:
         return Path(config.storage.data_dir).expanduser()
-    env = os.environ.get("VIGIL_DATA_DIR")
-    if env:
-        return Path(env).expanduser()
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        return Path(local) / "Vigil"
-    return Path.home() / ".vigil"
+    values = os.environ if env is None else env
+    env_dir = values.get("VIGIL_DATA_DIR")
+    if env_dir:
+        return Path(env_dir).expanduser()
+    system = platform or sys.platform
+    home_dir = _home_for(values, home)
+    if system == "win32":
+        local = values.get("LOCALAPPDATA")
+        if local:
+            return Path(local) / "Vigil"
+        return home_dir / ".vigil"
+    xdg = values.get("XDG_DATA_HOME")
+    root = Path(xdg).expanduser() if xdg else home_dir / ".local" / "share"
+    target = root / "vigil"
+    legacy = home_dir / ".vigil"
+    if not target.exists() and legacy.exists():
+        return legacy
+    return target
