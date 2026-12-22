@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -49,10 +50,14 @@ class CamerasPage(Page):
         self._rows = []
         self._selected: Optional[CameraConfig] = None
 
-        split = QHBoxLayout()
-        split.setSpacing(12)
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(6)
 
-        left = QVBoxLayout()
+        left_panel = QWidget()
+        left = QVBoxLayout(left_panel)
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(8)
         self.list_widget = QListWidget()
         self.list_widget.setMinimumWidth(260)
         self.list_widget.currentItemChanged.connect(self._on_selected)
@@ -66,7 +71,7 @@ class CamerasPage(Page):
         buttons.addWidget(self.add_button)
         buttons.addWidget(self.remove_button)
         left.addLayout(buttons)
-        split.addLayout(left, 1)
+        splitter.addWidget(left_panel)
 
         editor = QWidget()
         editor.setObjectName("Panel")
@@ -124,9 +129,12 @@ class CamerasPage(Page):
         editor_buttons.addStretch(1)
         editor_buttons.addWidget(self.save_button)
         editor_layout.addLayout(editor_buttons)
-        split.addWidget(editor, 2)
+        splitter.addWidget(editor)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 2)
+        splitter.setSizes([320, 700])
 
-        self.body_layout.addLayout(split, 1)
+        self.body_layout.addWidget(splitter, 1)
         self.view.set_retry(self.refresh)
         self.view.empty.action_clicked.connect(self.add_camera)
         self.refresh()

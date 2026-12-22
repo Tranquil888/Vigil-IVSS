@@ -180,7 +180,85 @@ def test_events_page_marks_stranger_rows_for_the_green_bar(window):
 
     page = window.events_page
     assert page.table.item(0, 0).data(STRANGER_ROLE) is True
+    assert page.table.item(0, 3).text() == "Unknown #3"
 
     page.context.reader._events[0]["type"] = "known_face"
     page.refresh()
     assert not page.table.item(0, 0).data(STRANGER_ROLE)
+
+
+def test_events_page_filters_by_time_range_and_exports_csv(
+    window, monkeypatch, tmp_path
+):
+    page = window.events_page
+    old_event = page.context.reader._events[0].copy()
+    old_event["ts_start"] = 1.0
+    page.context.reader._events.append(old_event)
+
+    page.since_combo.setCurrentIndex(page.since_combo.findText("Last hour"))
+    assert page.refresh() == 1
+    assert page.summary_label.text().startswith("1 events")
+
+    target = tmp_path / "events.csv"
+
+    class Dialog:
+        @staticmethod
+        def getSaveFileName(*args, **kwargs):
+            return str(target), "CSV (*.csv)"
+
+    monkeypatch.setattr("vigil.gui.pages.events.QFileDialog", Dialog)
+    page.export_csv()
+    assert target.exists()
+    text = target.read_text(encoding="utf-8")
+    assert "stranger" in text or "Stranger" in text
+    assert "front" in text
+
+
+def test_live_grid_is_built_from_resizable_splitters_and_double_click_opens_single(
+    window,
+):
+    from PySide6.QtWidgets import QSplitter
+
+    page = window.live_page
+    assert isinstance(page.grid_root, QSplitter)
+    assert page._row_splitters
+    assert page.grid_root.handleWidth() > 0
+    assert page._row_splitters[0].handleWidth() > 0
+
+    page.tiles["front"].doubleClicked.emit()
+
+    assert page.modes.currentWidget() is page.single_host
+    assert page.camera_combo.currentData() == "front"
+
+
+def test_people_page_edits_extended_fields_and_shows_avatar(
+    window, tmp_path
+):
+    from PySide6.QtGui import QColor, QPixmap
+
+    page = window.people_page
+    avatar_path = tmp_path / "avatar.png"
+    pixmap = QPixmap(48, 48)
+    pixmap.fill(QColor("#34D058"))
+    assert pixmap.save(str(avatar_path))
+    page.store.set_avatar(1, str(avatar_path))
+    page.refresh()
+
+    assert not page.list_widget.item(0).icon().isNull()
+    assert page.avatar_label.pixmap() is not None
+
+    page.name_edit.setText("Ann")
+    page.alias_edit.setText("Annie")
+    page.role_combo.setCurrentIndex(page.role_combo.findData("visitor"))
+    page.notify_box.setChecked(False)
+    page.watchlist_box.setChecked(True)
+    page.threshold_spin.setValue(0.22)
+    page.save_person()
+
+    row = page.store.rows()[0]
+    assert row["alias"] == "Annie"
+    assert row["role"] == "visitor"
+    assert row["notify_enabled"] == 0
+    assert row["watchlist"] == 1
+    assert row["threshold_override"] == 0.22
+    assert page.feedback.text().startswith("Saved")

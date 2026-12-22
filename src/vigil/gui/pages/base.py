@@ -41,6 +41,10 @@ class Page(QWidget):
         self.header.addStretch(1)
         outer.addLayout(self.header)
 
+        self.toolbar = QHBoxLayout()
+        self.toolbar.setSpacing(8)
+        outer.addLayout(self.toolbar)
+
         # One banner per page reports the outcome of every control, so an
         # action never looks like it did nothing. The shell mirrors it in the
         # status bar through ``feedback_handler``.

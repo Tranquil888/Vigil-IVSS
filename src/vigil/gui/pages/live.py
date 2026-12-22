@@ -1,16 +1,22 @@
-"""Live page. Grid and single view, both fed only by LatestFrame."""
+"""Live page. Grid and single view, both fed only by LatestFrame.
+
+The grid is built from nested splitters so every divider can be dragged to
+resize tiles. The layout still fills the page and exposes the same camera-id
+tile map as before.
+"""
 
 from __future__ import annotations
 
 import math
 from typing import Dict, Optional
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSplitter,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -18,6 +24,29 @@ from PySide6.QtWidgets import (
 
 from ..widgets.video import VideoTile
 from .base import Page
+
+
+class _SplitGridAdapter:
+    """Small read-only view of the splitter grid for callers that inspect it."""
+
+    def __init__(self, page: "LivePage") -> None:
+        self.page = page
+
+    def indexOf(self, widget) -> int:
+        for index, camera_id in enumerate(self.page._grid_order):
+            if self.page.tiles.get(camera_id) is widget:
+                return index
+        return -1
+
+    def count(self) -> int:
+        return len(self.page._grid_order)
+
+    def getItemPosition(self, index: int):
+        if index < 0 or index >= len(self.page._grid_order):
+            return (-1, -1, 0, 0)
+        columns = self.page._grid_columns(len(self.page._grid_order))
+        row, column = divmod(int(index), columns)
+        return (row, column, 1, 1)
 
 
 class LivePage(Page):
@@ -35,6 +64,9 @@ class LivePage(Page):
         self.single_tiles: Dict[str, VideoTile] = {}
         self._camera_ids = []
         self._grid_shape = (0, 0)
+        self._grid_order = []
+        self._row_splitters = []
+        self.grid_root: Optional[QSplitter] = None
 
         control = QHBoxLayout()
         control.setSpacing(6)
@@ -49,20 +81,26 @@ class LivePage(Page):
         self.single_button.clicked.connect(self.show_single_mode)
         self.camera_combo = QComboBox()
         self.camera_combo.setMinimumWidth(180)
-        self.camera_combo.currentTextChanged.connect(self._show_single)
+        self.camera_combo.setAccessibleName("Single view camera")
+        self.camera_combo.currentIndexChanged.connect(self._on_combo_changed)
+        self.reset_button = QPushButton("Reset layout")
+        self.reset_button.setToolTip("Reset the resizable grid to equal tiles")
+        self.reset_button.clicked.connect(self.reset_grid_layout)
         control.addWidget(self.grid_button)
         control.addWidget(self.single_button)
         control.addSpacing(10)
         control.addWidget(QLabel("Camera"))
         control.addWidget(self.camera_combo)
         control.addStretch(1)
+        control.addWidget(self.reset_button)
         self.header.addLayout(control)
 
         self.modes = QStackedWidget()
         self.grid_host = QWidget()
-        self.grid_layout = QGridLayout(self.grid_host)
-        self.grid_layout.setContentsMargins(0, 0, 0, 0)
-        self.grid_layout.setSpacing(10)
+        self.grid_box = QVBoxLayout(self.grid_host)
+        self.grid_box.setContentsMargins(0, 0, 0, 0)
+        self.grid_box.setSpacing(0)
+        self.grid_layout = _SplitGridAdapter(self)
         self.single_host = QWidget()
         single_layout = QVBoxLayout(self.single_host)
         single_layout.setContentsMargins(0, 0, 0, 0)
@@ -102,7 +140,16 @@ class LivePage(Page):
         else:
             self.single_button.setChecked(True)
             self.modes.setCurrentWidget(self.single_host)
-            self._show_single(self.camera_combo.currentText())
+            self._show_single(self._current_camera_id())
+
+    def reset_grid_layout(self) -> None:
+        for splitter in self._row_splitters:
+            count = max(1, splitter.count())
+            splitter.setSizes([1000] * count)
+        if self.grid_root is not None:
+            count = max(1, self.grid_root.count())
+            self.grid_root.setSizes([1000] * count)
+        self.report_action("Grid layout reset to equal tiles.")
 
     def refresh(self) -> None:
         try:
@@ -123,58 +170,100 @@ class LivePage(Page):
             tile.deleteLater()
         self.tiles.clear()
         self.single_tiles.clear()
-        self._camera_ids = list(camera_ids)
-        names = {camera.id: camera.name for camera in self.context.config.cameras}
-
-        while self.grid_layout.count():
-            item = self.grid_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-
-        # Stretches survive item removal, so clear the old shape first.
-        for row in range(self._grid_shape[0]):
-            self.grid_layout.setRowStretch(row, 0)
-        for column in range(self._grid_shape[1]):
-            self.grid_layout.setColumnStretch(column, 0)
-        columns = self._grid_columns(len(self._camera_ids))
-        rows = int(math.ceil(len(self._camera_ids) / float(columns)))
-        self._grid_shape = (rows, columns)
-
-        for index, camera_id in enumerate(self._camera_ids):
-            try:
-                latest = self.context.manager.display_queue(camera_id)
-            except Exception:
-                continue
-            label = names.get(camera_id, camera_id)
-            tile = VideoTile(
-                latest,
-                self.context.overlays,
-                camera_id,
-                fps=self.context.config.display.grid_fps,
-                scheme=self.scheme,
-                label=label,
-            )
-            self.tiles[camera_id] = tile
-            row, column = divmod(index, columns)
-            self.grid_layout.addWidget(tile, row, column)
-            self.grid_layout.setRowStretch(row, 1)
-            self.grid_layout.setColumnStretch(column, 1)
-            single = VideoTile(
-                latest,
-                self.context.overlays,
-                camera_id,
-                fps=self.context.config.display.single_fps,
-                scheme=self.scheme,
-                label=label,
-            )
-            self.single_tiles[camera_id] = single
-
         self.camera_combo.blockSignals(True)
         self.camera_combo.clear()
-        self.camera_combo.addItems(self._camera_ids)
         self.camera_combo.blockSignals(False)
-        self._show_single(self.camera_combo.currentText())
+
+        # Clear any tile left in the single slot before replacing the map.
+        while self.single_slot.count():
+            item = self.single_slot.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+
+        if self.grid_root is not None:
+            self.grid_root.setParent(None)
+            self.grid_root.deleteLater()
+            self.grid_root = None
+        while self.grid_box.count():
+            item = self.grid_box.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self._row_splitters = []
+
+        self._camera_ids = list(camera_ids)
+        self._grid_order = list(self._camera_ids)
+        names = {camera.id: camera.name for camera in self.context.config.cameras}
+        columns = self._grid_columns(len(self._camera_ids))
+        rows = (
+            int(math.ceil(len(self._camera_ids) / float(columns)))
+            if self._camera_ids
+            else 0
+        )
+        self._grid_shape = (rows, columns)
+
+        root = QSplitter(Qt.Vertical, self.grid_host)
+        root.setChildrenCollapsible(False)
+        root.setHandleWidth(6)
+        self.grid_box.addWidget(root)
+        self.grid_root = root
+
+        for row_index in range(rows):
+            row_splitter = QSplitter(Qt.Horizontal, root)
+            row_splitter.setChildrenCollapsible(False)
+            row_splitter.setHandleWidth(6)
+            for column in range(columns):
+                tile_index = row_index * columns + column
+                if tile_index >= len(self._camera_ids):
+                    placeholder = QWidget(row_splitter)
+                    placeholder.setObjectName("TilePlaceholder")
+                    placeholder.setMinimumSize(20, 20)
+                    row_splitter.addWidget(placeholder)
+                    continue
+                camera_id = self._camera_ids[tile_index]
+                try:
+                    latest = self.context.manager.display_queue(camera_id)
+                except Exception:
+                    continue
+                label = names.get(camera_id, camera_id)
+                tile = VideoTile(
+                    latest,
+                    self.context.overlays,
+                    camera_id,
+                    fps=self.context.config.display.grid_fps,
+                    scheme=self.scheme,
+                    label=label,
+                )
+                tile.setToolTip("%s — double-click for single view" % label)
+                tile.doubleClicked.connect(
+                    lambda camera_id=camera_id: self.open_single(camera_id)
+                )
+                self.tiles[camera_id] = tile
+                row_splitter.addWidget(tile)
+                single = VideoTile(
+                    latest,
+                    self.context.overlays,
+                    camera_id,
+                    fps=self.context.config.display.single_fps,
+                    scheme=self.scheme,
+                    label=label,
+                )
+                single.setToolTip("Double-click to return to the grid")
+                single.doubleClicked.connect(self.show_grid)
+                self.single_tiles[camera_id] = single
+            row_splitter.setSizes([1000] * columns)
+            root.addWidget(row_splitter)
+            self._row_splitters.append(row_splitter)
+        if rows:
+            root.setSizes([1000] * rows)
+
+        self.camera_combo.blockSignals(True)
+        for camera_id in self._camera_ids:
+            self.camera_combo.addItem(names.get(camera_id, camera_id), camera_id)
+        self.camera_combo.blockSignals(False)
+        self._show_single(self._current_camera_id())
 
     @staticmethod
     def _grid_columns(count: int) -> int:
@@ -187,6 +276,32 @@ class LivePage(Page):
             return 1
         return max(1, int(math.ceil(math.sqrt(count))))
 
+    def _current_camera_id(self) -> str:
+        data = self.camera_combo.currentData()
+        if data:
+            return str(data)
+        text = self.camera_combo.currentText()
+        if text in self.single_tiles:
+            return text
+        for camera_id in self._camera_ids:
+            if self.single_tiles.get(camera_id) is not None:
+                if self.single_tiles[camera_id].label == text:
+                    return camera_id
+        return text
+
+    def _on_combo_changed(self, _index: int) -> None:
+        self._show_single(self._current_camera_id())
+
+    def open_single(self, camera_id: str) -> None:
+        index = self.camera_combo.findData(camera_id)
+        if index >= 0:
+            self.camera_combo.blockSignals(True)
+            self.camera_combo.setCurrentIndex(index)
+            self.camera_combo.blockSignals(False)
+        self.set_mode("single")
+        label = self.camera_combo.currentText()
+        self.report_action("Showing %s." % label if label else "No camera to show.")
+
     def _show_single(self, camera_id: str) -> None:
         while self.single_slot.count():
             item = self.single_slot.takeAt(0)
@@ -194,6 +309,11 @@ class LivePage(Page):
             if widget is not None:
                 widget.setParent(None)
         tile = self.single_tiles.get(camera_id)
+        if tile is None and camera_id:
+            for candidate in self._camera_ids:
+                if self.single_tiles[candidate].label == camera_id:
+                    tile = self.single_tiles[candidate]
+                    break
         if tile is None:
             self.single_hint.setText("No camera selected.")
             return

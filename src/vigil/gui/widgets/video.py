@@ -6,7 +6,7 @@ import time
 from typing import Optional
 
 import numpy as np
-from PySide6.QtCore import QRect, QSize, Qt, QTimer
+from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -14,6 +14,8 @@ from ..theme import palette
 
 
 class VideoTile(QWidget):
+    doubleClicked = Signal()
+
     def __init__(
         self,
         latest,
@@ -89,6 +91,10 @@ class VideoTile(QWidget):
     def sizeHint(self) -> QSize:
         return QSize(480, 270)
 
+    def mouseDoubleClickEvent(self, event) -> None:
+        self.doubleClicked.emit()
+        super().mouseDoubleClickEvent(event)
+
     @staticmethod
     def _to_qimage(image: np.ndarray) -> Optional[QImage]:
         array = np.ascontiguousarray(image)
@@ -129,6 +135,7 @@ class VideoTile(QWidget):
             painter.setPen(QColor(colors["muted"]))
             painter.drawText(self.rect(), Qt.AlignCenter, "No signal")
             self._paint_camera_tag(painter, self.rect(), colors)
+            self._paint_status_tag(painter, self.rect(), colors, False)
             painter.end()
             return
 
@@ -140,6 +147,7 @@ class VideoTile(QWidget):
         painter.drawRect(target.adjusted(0, 0, -1, -1))
         self._paint_overlays(painter, target, colors)
         self._paint_camera_tag(painter, target, colors)
+        self._paint_status_tag(painter, target, colors, True)
         painter.end()
 
     def _paint_camera_tag(self, painter: QPainter, area: QRect, colors) -> None:
@@ -148,8 +156,29 @@ class VideoTile(QWidget):
         width = metrics.horizontalAdvance(label) + 12
         box = QRect(area.left() + 8, area.top() + 8, width, 20)
         painter.fillRect(box, QColor(colors["panel"]))
+        painter.setPen(QPen(QColor(colors["line"]), 1))
+        painter.drawRect(box)
         painter.setPen(QColor(colors["text"]))
         painter.drawText(box.adjusted(6, 0, 0, 0), Qt.AlignVCenter, label)
+
+    def _paint_status_tag(
+        self, painter: QPainter, area: QRect, colors, live: bool
+    ) -> None:
+        text = "LIVE" if live else "NO SIGNAL"
+        metrics = painter.fontMetrics()
+        width = metrics.horizontalAdvance(text) + 22
+        if width > area.width() - 12:
+            return
+        box = QRect(area.right() - 8 - width, area.top() + 8, width, 20)
+        painter.fillRect(box, QColor(colors["panel"]))
+        painter.setPen(QPen(QColor(colors["line"]), 1))
+        painter.drawRect(box)
+        indicator = QRect(box.left() + 6, box.top() + 7, 6, 6)
+        painter.fillRect(
+            indicator, QColor(colors["accent"] if live else colors["muted"])
+        )
+        painter.setPen(QColor(colors["accent"] if live else colors["muted"]))
+        painter.drawText(box.adjusted(16, 0, -4, 0), Qt.AlignVCenter, text)
 
     def _paint_overlays(self, painter: QPainter, target: QRect, colors) -> None:
         if self._overlays is None:

@@ -122,8 +122,8 @@ class MainWindow(QMainWindow):
         self._quitting = False
 
         self.setWindowTitle("Vigil")
-        self.resize(1180, 760)
-        self.setMinimumSize(960, 640)
+        self.resize(1280, 820)
+        self.setMinimumSize(1024, 680)
 
         central = QWidget()
         layout = QHBoxLayout(central)
@@ -262,6 +262,7 @@ class MainWindow(QMainWindow):
             button.setIcon(_nav_icon(kind, self.scheme))
         self.live_page.set_scheme(self.scheme)
         self.events_page.set_scheme(self.scheme)
+        self.people_page.set_scheme(self.scheme)
         if hasattr(self, "tray"):
             self.tray.set_scheme(self.scheme)
 

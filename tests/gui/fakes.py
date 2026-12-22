@@ -31,14 +31,39 @@ class FakeManager:
 
 class FakePeopleStore:
     def __init__(self):
-        self._rows = {1: {"id": 1, "name": "Ann", "notes": "", "enabled": 1}}
+        self._rows = {
+            1: {
+                "id": 1,
+                "name": "Ann",
+                "notes": "",
+                "enabled": 1,
+                "alias": None,
+                "role": "resident",
+                "notify_enabled": 1,
+                "watchlist": 0,
+                "threshold_override": None,
+                "avatar_path": None,
+            }
+        }
         self._next = 2
         self.images = {}
 
     def rows(self):
         return [dict(row) for row in self._rows.values()]
 
-    def add(self, name, notes=None, enabled=True):
+    def add(
+        self,
+        name,
+        notes=None,
+        enabled=True,
+        *,
+        alias=None,
+        role="resident",
+        notify_enabled=True,
+        watchlist=False,
+        threshold_override=None,
+        avatar_path=None,
+    ):
         person_id = self._next
         self._next += 1
         self._rows[person_id] = {
@@ -46,16 +71,45 @@ class FakePeopleStore:
             "name": name,
             "notes": notes or "",
             "enabled": 1 if enabled else 0,
+            "alias": alias,
+            "role": role,
+            "notify_enabled": 1 if notify_enabled else 0,
+            "watchlist": 1 if watchlist else 0,
+            "threshold_override": threshold_override,
+            "avatar_path": avatar_path,
         }
         return person_id
 
-    def update(self, person_id, name, notes=None, enabled=True):
+    def update(
+        self,
+        person_id,
+        name,
+        notes=None,
+        enabled=True,
+        *,
+        alias=None,
+        role="resident",
+        notify_enabled=True,
+        watchlist=False,
+        threshold_override=None,
+        avatar_path=None,
+    ):
         self._rows[person_id] = {
             "id": person_id,
             "name": name,
             "notes": notes or "",
             "enabled": 1 if enabled else 0,
+            "alias": alias,
+            "role": role,
+            "notify_enabled": 1 if notify_enabled else 0,
+            "watchlist": 1 if watchlist else 0,
+            "threshold_override": threshold_override,
+            "avatar_path": avatar_path,
         }
+
+    def set_avatar(self, person_id, avatar_path):
+        if person_id in self._rows:
+            self._rows[person_id]["avatar_path"] = avatar_path
 
     def delete(self, person_id):
         self._rows.pop(person_id, None)
@@ -84,12 +138,14 @@ class FakeReader:
     def people(self):
         return self.store.rows()
 
-    def events(self, limit=200, camera_id=None, event_type=None):
+    def events(self, limit=200, camera_id=None, event_type=None, since=None):
         rows = self._events
         if camera_id:
             rows = [row for row in rows if row["camera_id"] == camera_id]
         if event_type:
             rows = [row for row in rows if row["type"] == event_type]
+        if since is not None:
+            rows = [row for row in rows if row["ts_start"] >= since]
         return rows[:limit]
 
     def person_images(self, person_id):

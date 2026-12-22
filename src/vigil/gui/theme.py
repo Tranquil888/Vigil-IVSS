@@ -292,6 +292,29 @@ QScrollArea {{
     background: transparent;
     border: none;
 }}
+QSplitter::handle {{
+    background: {line};
+    border: none;
+}}
+QSplitter::handle:horizontal {{
+    width: 6px;
+}}
+QSplitter::handle:vertical {{
+    height: 6px;
+}}
+QSplitter::handle:hover, QSplitter::handle:pressed {{
+    background: {accent};
+}}
+QLabel#SnapshotPreview {{
+    background: {panel_alt};
+    border: 1px solid {line};
+    border-radius: 0;
+    color: {muted};
+}}
+QWidget#TilePlaceholder {{
+    background: {bg};
+    border: 1px solid {line};
+}}
 QScrollBar:vertical {{
     background: {bg};
     width: 10px;

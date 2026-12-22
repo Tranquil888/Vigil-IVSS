@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import csv
 import time
+from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtCore import QRect, QTimer, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
     QSpinBox,
+    QSplitter,
     QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
@@ -25,9 +30,18 @@ from PySide6.QtWidgets import (
 
 from ...core.records import EventType
 from ..theme import palette
+from ..widgets.avatar import avatar_icon
 from .base import Page
 
 STRANGER_ROLE = Qt.UserRole + 1
+
+SINCE_CHOICES = (
+    ("Any time", None),
+    ("Last 15 minutes", 15 * 60),
+    ("Last hour", 60 * 60),
+    ("Last 24 hours", 24 * 60 * 60),
+    ("Last 7 days", 7 * 24 * 60 * 60),
+)
 
 
 class StrangerStripeDelegate(QStyledItemDelegate):
@@ -50,6 +64,7 @@ class StrangerStripeDelegate(QStyledItemDelegate):
         )
         painter.fillRect(stripe, QColor(palette(self.scheme)["accent"]))
 
+
 TYPE_LABELS = {
     EventType.MOTION: "Motion",
     EventType.KNOWN_FACE: "Known face",
@@ -71,35 +86,60 @@ class EventsPage(Page):
         )
         self.context = context
         self._rows = []
+        self._snapshot_path: Optional[str] = None
         self.scheme = "dark"
 
-        filters = QHBoxLayout()
-        filters.setSpacing(8)
-        filters.addWidget(QLabel("Camera"))
+        self.toolbar.addWidget(QLabel("Camera"))
         self.camera_combo = QComboBox()
+        self.camera_combo.setAccessibleName("Camera filter")
         self.camera_combo.addItem("All cameras", "")
         for camera in context.config.cameras:
             self.camera_combo.addItem(camera.name, camera.id)
-        filters.addWidget(self.camera_combo)
+        self.toolbar.addWidget(self.camera_combo)
 
-        filters.addWidget(QLabel("Type"))
+        self.toolbar.addWidget(QLabel("Type"))
         self.type_combo = QComboBox()
+        self.type_combo.setAccessibleName("Event type filter")
         self.type_combo.addItem("All types", "")
         for event_type, label in TYPE_LABELS.items():
             self.type_combo.addItem(label, event_type)
-        filters.addWidget(self.type_combo)
+        self.toolbar.addWidget(self.type_combo)
 
-        filters.addWidget(QLabel("Limit"))
+        self.toolbar.addWidget(QLabel("Show"))
+        self.since_combo = QComboBox()
+        self.since_combo.setAccessibleName("Time range filter")
+        for label, seconds in SINCE_CHOICES:
+            self.since_combo.addItem(label, seconds)
+        self.toolbar.addWidget(self.since_combo)
+
+        self.toolbar.addWidget(QLabel("Limit"))
         self.limit_spin = QSpinBox()
+        self.limit_spin.setAccessibleName("Maximum rows")
         self.limit_spin.setRange(10, 1000)
         self.limit_spin.setValue(200)
-        filters.addWidget(self.limit_spin)
+        self.toolbar.addWidget(self.limit_spin)
+
+        self.auto_box = QCheckBox("Auto")
+        self.auto_box.setToolTip("Refresh the event list every 3 seconds")
+        self.auto_box.setAccessibleName("Auto refresh events")
+        self.auto_box.setChecked(True)
+        self.toolbar.addWidget(self.auto_box)
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(self.refresh_from_button)
-        filters.addWidget(self.refresh_button)
-        filters.addStretch(1)
-        self.header.addLayout(filters)
+        self.toolbar.addWidget(self.refresh_button)
+
+        self.export_button = QPushButton("Export CSV")
+        self.export_button.clicked.connect(self.export_csv)
+        self.toolbar.addWidget(self.export_button)
+        self.toolbar.addStretch(1)
+        self.summary_label = QLabel("")
+        self.summary_label.setObjectName("Muted")
+        self.header.addWidget(self.summary_label)
+
+        splitter = QSplitter(Qt.Vertical)
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(6)
 
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
@@ -111,28 +151,65 @@ class EventsPage(Page):
         self.table.setAlternatingRowColors(True)
         self.table.setItemDelegate(StrangerStripeDelegate(self.scheme, self.table))
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(28)
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.Stretch)
-        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(QHeaderView.Interactive)
+        header.setStretchLastSection(True)
+        header.setMinimumSectionSize(50)
+        self.table.setColumnWidth(0, 170)
+        self.table.setColumnWidth(1, 130)
+        self.table.setColumnWidth(2, 120)
+        self.table.setColumnWidth(3, 220)
         self.table.itemSelectionChanged.connect(self._on_selection)
-        self.body_layout.addWidget(self.table, 1)
+        self.table.cellDoubleClicked.connect(self._on_double_click)
+        splitter.addWidget(self.table)
 
         preview = QWidget()
         preview.setObjectName("Panel")
         preview_layout = QVBoxLayout(preview)
         preview_layout.setContentsMargins(12, 10, 12, 10)
+        preview_layout.setSpacing(8)
         heading = QLabel("Event detail")
         heading.setObjectName("SectionTitle")
         preview_layout.addWidget(heading)
+
+        preview_body = QHBoxLayout()
+        preview_body.setSpacing(12)
         self.detail = QTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setPlaceholderText("Select an event to see its details.")
-        self.detail.setFixedHeight(120)
-        preview_layout.addWidget(self.detail)
-        self.body_layout.addWidget(preview)
+        self.detail.setAccessibleName("Event detail")
+        preview_body.addWidget(self.detail, 1)
+
+        snapshot_column = QVBoxLayout()
+        snapshot_column.setSpacing(4)
+        self.preview_label = QLabel("No snapshot")
+        self.preview_label.setObjectName("SnapshotPreview")
+        self.preview_label.setAlignment(Qt.AlignCenter)
+        self.preview_label.setFixedSize(220, 124)
+        self.preview_label.setAccessibleName("Event snapshot preview")
+        snapshot_column.addWidget(self.preview_label)
+        self.snapshot_path_label = QLabel("")
+        self.snapshot_path_label.setObjectName("Muted")
+        self.snapshot_path_label.setWordWrap(True)
+        snapshot_column.addWidget(self.snapshot_path_label)
+        self.open_button = QPushButton("Open snapshot")
+        self.open_button.setEnabled(False)
+        self.open_button.clicked.connect(self.open_snapshot)
+        snapshot_column.addWidget(self.open_button)
+        snapshot_column.addStretch(1)
+        preview_body.addLayout(snapshot_column)
+        preview_layout.addLayout(preview_body, 1)
+        splitter.addWidget(preview)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([430, 180])
+        self.body_layout.addWidget(splitter, 1)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(3000)
+        self._timer.timeout.connect(self._auto_tick)
+        self._timer.start()
 
         self.view.set_retry(self.refresh)
         self.refresh()
@@ -143,6 +220,10 @@ class EventsPage(Page):
         if isinstance(delegate, StrangerStripeDelegate):
             delegate.scheme = scheme
         self.table.viewport().update()
+
+    def _auto_tick(self) -> None:
+        if self.isVisible() and self.auto_box.isChecked():
+            self.refresh()
 
     def refresh_from_button(self) -> None:
         count = self.refresh()
@@ -157,17 +238,33 @@ class EventsPage(Page):
         camera_id = self.camera_combo.currentData() or None
         event_type = self.type_combo.currentData() or None
         limit = int(self.limit_spin.value())
-        self.show_loading("Reading the event log")
+        since_seconds = self.since_combo.currentData()
+        since = time.time() - float(since_seconds) if since_seconds else None
+        previous_id = None
+        current_row = self.table.currentRow()
+        if 0 <= current_row < len(self._rows):
+            previous_id = self._rows[current_row].get("id")
         try:
-            rows = self.context.reader.events(
-                limit=limit, camera_id=camera_id, event_type=event_type
-            )
+            kwargs = {
+                "limit": limit,
+                "camera_id": camera_id,
+                "event_type": event_type,
+            }
+            if since is not None:
+                try:
+                    rows = self.context.reader.events(since=since, **kwargs)
+                except TypeError:
+                    rows = self.context.reader.events(**kwargs)
+            else:
+                rows = self.context.reader.events(**kwargs)
         except Exception as err:
             self.show_error("Could not read events: %s" % err)
             return None
         self._rows = rows
+        self.table.blockSignals(True)
         self.table.setRowCount(len(rows))
         mono = QFont("Cascadia Mono", 9)
+        colors = palette(self.scheme)
         for row_index, row in enumerate(rows):
             values = [
                 self._format_time(row.get("ts_start")),
@@ -182,30 +279,197 @@ class EventsPage(Page):
                     item.setFont(mono)
                     stranger = row.get("type") == EventType.STRANGER
                     item.setData(STRANGER_ROLE, bool(stranger))
+                elif column == 2:
+                    if row.get("type") == EventType.KNOWN_FACE:
+                        item.setForeground(QColor(colors["accent"]))
+                    elif row.get("type") == EventType.UNCERTAIN_FACE:
+                        item.setForeground(QColor(colors["muted"]))
+                elif column == 3 and row.get("person_id") is not None:
+                    meta = (
+                        getattr(self.context, "people_meta", {}) or {}
+                    ).get(int(row["person_id"])) or {}
+                    item.setIcon(
+                        avatar_icon(
+                            meta.get("avatar_path"),
+                            self._person_label(row),
+                            size=22,
+                            scheme=self.scheme,
+                        )
+                    )
                 self.table.setItem(row_index, column, item)
-        self.detail.clear()
+        select_row = -1
+        if previous_id is not None:
+            for index, row in enumerate(rows):
+                if row.get("id") == previous_id:
+                    select_row = index
+                    break
+        if select_row >= 0:
+            self.table.setCurrentCell(select_row, 0)
+            self.table.selectRow(select_row)
+        self.table.blockSignals(False)
+        self._update_summary(rows)
         if not rows:
+            self.detail.clear()
+            self._clear_preview()
             self.show_empty()
         else:
             self.show_content()
+            if select_row >= 0:
+                self._on_selection()
+            else:
+                self.detail.clear()
+                self._clear_preview()
         return len(rows)
+
+    def _update_summary(self, rows) -> None:
+        strangers = sum(1 for row in rows if row.get("type") == EventType.STRANGER)
+        known = sum(1 for row in rows if row.get("type") == EventType.KNOWN_FACE)
+        self.summary_label.setText(
+            "%d events · %d known · %d stranger" % (len(rows), known, strangers)
+        )
+
+    def _on_double_click(self, _row: int, _column: int) -> None:
+        self.open_snapshot()
 
     def _on_selection(self) -> None:
         selected = self.table.currentRow()
         if selected < 0 or selected >= len(self._rows):
             self.detail.clear()
+            self._clear_preview()
             return
         row = self._rows[selected]
+        event_type = row.get("type")
         lines = [
             "Camera: %s" % (row.get("camera_id") or ""),
-            "Type: %s" % TYPE_LABELS.get(row.get("type"), row.get("type") or ""),
+            "Type: %s" % TYPE_LABELS.get(event_type, event_type or ""),
             "Started: %s" % self._format_time(row.get("ts_start")),
             "Ended: %s" % self._format_time(row.get("ts_end")),
-            "Person: %s" % self._person_label(row),
+            "Zone: %s" % (row.get("zone") or "—"),
+            "Person: %s" % (self._person_label(row) or "—"),
             "Unknown cluster: %s" % (row.get("unknown_cluster_id") or "none"),
-            "Score: %s" % self._score(row.get("score")),
+            "Score: %s" % (self._score(row.get("score")) or "—"),
         ]
+        person_id = row.get("person_id")
+        if person_id is not None:
+            meta = getattr(self.context, "people_meta", {}).get(int(person_id)) or {}
+            alias = (meta.get("alias") or "").strip()
+            role = (meta.get("role") or "").strip()
+            if alias:
+                lines.append("Alias: %s" % alias)
+            if role:
+                lines.append("Role: %s" % role)
+        snapshot_path = self._snapshot_for(row)
+        if snapshot_path:
+            lines.append("Snapshot: %s" % snapshot_path)
         self.detail.setPlainText("\n".join(lines))
+        self._show_snapshot(snapshot_path)
+
+    def _snapshot_for(self, row) -> Optional[str]:
+        snapshot_id = row.get("snapshot_id")
+        if snapshot_id is None:
+            return None
+        reader = self.context.reader
+        getter = getattr(reader, "snapshot", None)
+        snap = None
+        if callable(getter):
+            try:
+                snap = getter(int(snapshot_id))
+            except Exception:
+                snap = None
+        if snap is None:
+            lister = getattr(reader, "snapshots", None)
+            if callable(lister):
+                try:
+                    for item in lister(limit=500):
+                        if int(item.get("id", -1)) == int(snapshot_id):
+                            snap = item
+                            break
+                except Exception:
+                    snap = None
+        if snap is None:
+            return None
+        path = snap.get("path")
+        return str(path) if path else None
+
+    def _clear_preview(self) -> None:
+        self._snapshot_path = None
+        self.preview_label.setPixmap(QPixmap())
+        self.preview_label.setText("No snapshot")
+        self.snapshot_path_label.setText("")
+        self.open_button.setEnabled(False)
+
+    def _show_snapshot(self, path: Optional[str]) -> None:
+        self._snapshot_path = path if path and Path(path).is_file() else None
+        if self._snapshot_path is None:
+            self.preview_label.setPixmap(QPixmap())
+            self.preview_label.setText(
+                "Snapshot file missing" if path else "No snapshot"
+            )
+            self.snapshot_path_label.setText(Path(path).name if path else "")
+            self.open_button.setEnabled(False)
+            return
+        pixmap = QPixmap(self._snapshot_path)
+        if pixmap.isNull():
+            self.preview_label.setText("Snapshot unreadable")
+            self.open_button.setEnabled(False)
+            return
+        self.preview_label.setText("")
+        self.preview_label.setPixmap(
+            pixmap.scaled(
+                self.preview_label.size(),
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+        )
+        self.snapshot_path_label.setText(Path(self._snapshot_path).name)
+        self.open_button.setEnabled(True)
+
+    def open_snapshot(self) -> None:
+        if not self._snapshot_path:
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self._snapshot_path))
+
+    def export_csv(self) -> None:
+        if not self._rows:
+            self.report_action("There are no events to export.")
+            return
+        filename, _filter = QFileDialog.getSaveFileName(
+            self, "Export events", "events.csv", "CSV (*.csv)"
+        )
+        if not filename:
+            return
+        try:
+            with open(filename, "w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(
+                    [
+                        "id",
+                        "time",
+                        "camera",
+                        "type",
+                        "person",
+                        "score",
+                        "zone",
+                        "unknown_cluster",
+                    ]
+                )
+                for row in self._rows:
+                    writer.writerow(
+                        [
+                            row.get("id"),
+                            self._format_time(row.get("ts_start")),
+                            row.get("camera_id") or "",
+                            TYPE_LABELS.get(row.get("type"), row.get("type") or ""),
+                            self._person_label(row),
+                            self._score(row.get("score")),
+                            row.get("zone") or "",
+                            row.get("unknown_cluster_id") or "",
+                        ]
+                    )
+        except Exception as err:
+            self.report_action("Could not export events: %s" % err, "error")
+            return
+        self.report_action("Exported %d event(s) to %s." % (len(self._rows), filename))
 
     @staticmethod
     def _format_time(value) -> str:
@@ -218,10 +482,16 @@ class EventsPage(Page):
 
     def _person_label(self, row) -> str:
         person_id = row.get("person_id")
-        if person_id is None:
-            return ""
-        names = getattr(self.context, "names", {}) or {}
-        return names.get(int(person_id), "#%d" % int(person_id))
+        if person_id is not None:
+            names = getattr(self.context, "names", {}) or {}
+            return names.get(int(person_id), "#%d" % int(person_id))
+        event_type = row.get("type")
+        if event_type == EventType.STRANGER:
+            cluster_id = row.get("unknown_cluster_id")
+            return "Unknown #%s" % cluster_id if cluster_id else "Unknown"
+        if event_type == EventType.UNCERTAIN_FACE:
+            return "Uncertain"
+        return ""
 
     @staticmethod
     def _score(value) -> str:
