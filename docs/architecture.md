@@ -87,7 +87,7 @@ Tables:
 |---|---|
 | `schema_meta` | schema version |
 | `camera` | camera ids and names |
-| `person` | name, notes, enabled flag |
+| `person` | name, alias, role, notes, enable/notify/watchlist flags, threshold override, avatar path |
 | `person_image` | imported photo path, sha256, quality |
 | `embedding` | normalized vector blob, model id, dimension |
 | `tracklet` | one row per decided tracklet |

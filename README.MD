@@ -35,17 +35,25 @@ inference changes apply without a restart.
 
 ## What 2.0 does
 
-- Live view of every enabled camera in a grid or a single-camera view.
+- Live view of every enabled camera in a grid or a single-camera view. The
+  grid dividers are draggable, a double-click on a tile opens its single view,
+  and Reset layout returns every tile to an equal size.
 - Motion gating: recognition runs only when a camera sees movement, so an
   idle camera costs almost nothing.
 - Face detection with dlib CNN (or HOG when the CNN model is missing) and
-  a ResNet embedding model.
+  a ResNet embedding model. Photo import retries detection with HOG, upscaling,
+  contrast enhancement, and overlapping tiles when the fast pass misses a
+  small or distant face.
 - Tracklet decisions: a person is reported only after several observations
   agree, not after one lucky frame.
-- Event log with camera, type, person, zone, score, and snapshot.
-- People gallery with photo import that works even before the models are
-  installed, enable/disable, and an embedding rebuild that fills missing
-  vectors and takes effect without a restart.
+- Event log with camera, type, person, zone, score, and snapshot. The Events
+  page filters by time range, auto-refreshes, shows a snapshot preview, and
+  exports CSV.
+- People gallery with square face avatars cropped from imported photos,
+  photo import that works even before the models are installed, enable/disable,
+  and an embedding rebuild that fills missing vectors and takes effect without
+  a restart. Each person also has an alias, role, notification toggle,
+  watchlist alert flag, and optional per-person recognition threshold.
 - Grouping of repeated unknown visitors into clusters, with one event row per
   visit.
 - Desktop tray notifications for known people and strangers, with a
@@ -231,11 +239,28 @@ analysis frame rate.
 ## People and recognition
 
 Open People, add a person, and import photos. A photo is copied into the
-person folder even when the model files are not installed yet. If the backend
-can embed it, the embedding is written immediately and the gallery is rebuilt
-from enabled people only. If it cannot, the photo stays on file and a later
-Rebuild embeddings fills in the missing vector. Disabling a person removes them
-from matching without deleting their data.
+person folder even when the model files are not installed yet. The largest
+detected face is cropped into a square avatar shown in the People list, the
+editor, and Events rows. If the backend can embed the photo, the embedding is
+written immediately and the gallery is rebuilt from enabled people only. If it
+cannot, the photo stays on file and a later Rebuild embeddings fills in the
+missing vector and avatar. Disabling a person removes them from matching
+without deleting their data.
+
+A person's editable parameters are:
+
+- `name` and optional `alias`.
+- `role`: resident, visitor, staff, or blocked. Blocked people and people on
+  the watchlist produce an alert-style toast.
+- `enabled`: include the person in matching.
+- `notify_enabled`: show desktop notifications for this person.
+- `watchlist`: flag sightings as alerts.
+- `threshold_override`: optional per-person known threshold; blank means use
+  the global `face.known_threshold`.
+- `notes`: free text.
+
+See `docs/ui-research.md` for the Frigate and Double Take patterns the
+enrollment and review flow follows.
 
 The defaults are a starting point, not a guarantee:
 
@@ -350,8 +375,10 @@ that the bundle selected the CNN backend on CUDA.
 
 The operator console follows `docs/DESIGN.md`: grayscale surfaces, one green
 accent for active states and primary actions, red for alerts, square corners,
-and both a dark and a light scheme. Button positions and page logic are
-unchanged; the theme is a stylesheet plus square monochrome icons.
+and both a dark and a light scheme. The theme is a stylesheet plus square
+monochrome icons. Editor panes, the Events table and detail preview, and the
+Live camera grid are separated by draggable splitters; table columns are
+resizable too.
 
 ## Development
 
