@@ -93,10 +93,11 @@ Details and caveats are in `docs/latency.md` and `docs/e2e-test-plan.md`.
 
 ## Requirements
 
-- Windows 11 (the target), and the code should run on Linux, though the build
-  scripts are PowerShell.
-- CPython 3.9 or 3.12. The code supports both; 3.9 is what the bundled
-  verification environment uses.
+- Windows 11 desktop, or a headless Linux server on Ubuntu 22.04/24.04/26.04
+  or Debian 12/13 (amd64 and arm64). The server install is headless and does
+  not need Qt or a desktop session. See `docs/linux-server.md`.
+- CPython 3.9 or 3.12 on Windows. Linux targets verified on Python 3.10-3.14
+  (the distro Python versions).
 - Enough memory for the models you load. CNN face detection is the memory
   hungry part when several cameras use it.
 - A webcam, an RTSP camera, or a video file. USB cameras appear as source
@@ -111,17 +112,22 @@ The quick path on Windows:
 .\scripts\setup_env.ps1
 ```
 
-The script creates `.venv`, installs the project with development extras,
-and downloads the model files to `%LOCALAPPDATA%\Vigil\models`. Skip the
-download with `-SkipModels` if you manage models yourself.
+The script creates `.venv`, installs the project with the `gui` and `dev`
+extras, and downloads the model files to `%LOCALAPPDATA%\Vigil\models`. Skip
+the download with `-SkipModels` if you manage models yourself.
 
 Manual path:
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pip install -e ".[gui,dev]"
 .\.venv\Scripts\python.exe scripts\fetch_models.py --dest "$env:LOCALAPPDATA\Vigil\models"
 ```
+
+A base install (`pip install .`) is headless and does not install Qt. Install
+the `gui` extra on a desktop to use the PySide6 console. On Ubuntu/Debian
+servers use the headless installer or venv described in
+`docs/linux-server.md`; base dependencies include `opencv-python-headless`.
 
 `dlib` is not a pip dependency because wheel availability varies. Install
 it in the same environment:
@@ -139,9 +145,12 @@ Start the application:
 
 ```powershell
 .\.venv\Scripts\python.exe -m vigil.app
+.\.venv\Scripts\vigil-gui.exe
 ```
 
-The installed console script `vigil` runs the same entry point.
+`vigil-gui` runs the desktop GUI. The console script `vigil` is the headless
+CLI and server entry point; run `vigil serve` on a server, or `vigil gui` on a
+desktop where the `gui` extra is installed.
 
 ## First run
 
@@ -168,10 +177,17 @@ Configuration and data live outside the repository:
 | `%LOCALAPPDATA%\Vigil\snapshots\` | event snapshots |
 | `%LOCALAPPDATA%\Vigil\people\` | imported person photos |
 | `%LOCALAPPDATA%\Vigil\models\` | the three dlib model files |
+| `$XDG_CONFIG_HOME/vigil/config.toml` (Linux) | default Linux config (`~/.config/vigil/`) |
+| `$XDG_DATA_HOME/vigil/` (Linux) | default Linux data (`~/.local/share/vigil/`) |
+| `/etc/vigil/config.toml`, `/var/lib/vigil/` | systemd service paths from the Linux installer |
 
 Set `VIGIL_CONFIG` to use a different config file and `VIGIL_DATA_DIR` to
 move the data directory. `storage.data_dir` in the config does the same for
 data.
+
+On a headless Linux server use the same management operations from the CLI:
+`vigil serve`, `vigil doctor`, `vigil config validate`, `vigil secrets ...`,
+`vigil people ...`, and `vigil events ...`. See `docs/linux-server.md`.
 
 `app.start_minimized = true` keeps the window in the tray for background
 launches such as autostart. A terminal launch always opens the main window,
@@ -337,6 +353,7 @@ The same report is available without the GUI:
 ```powershell
 .\.venv\Scripts\python.exe scripts\graybox_probe.py --json
 .\.venv\Scripts\python.exe scripts\graybox_probe.py --run 30 --fake-camera
+.\.venv\Scripts\vigil doctor --json
 ```
 
 The second form starts the real workers against a synthetic camera, so the
@@ -375,10 +392,11 @@ that the bundle selected the CNN backend on CUDA.
 
 The operator console follows `docs/DESIGN.md`: grayscale surfaces, one green
 accent for active states and primary actions, red for alerts, square corners,
-and both a dark and a light scheme. The theme is a stylesheet plus square
-monochrome icons. Editor panes, the Events table and detail preview, and the
-Live camera grid are separated by draggable splitters; table columns are
-resizable too.
+and both a dark and a light scheme. The `gui` extra provides the PySide6
+desktop console and `vigil-gui`; the headless server uses the `vigil` CLI
+instead. The theme is a stylesheet plus square monochrome icons. Editor panes,
+the Events table and detail preview, and the Live camera grid are separated by
+draggable splitters; table columns are resizable too.
 
 ## Development
 
@@ -445,20 +463,26 @@ Source layout:
 ```
 src/vigil/
   analysis/   backend, quality gate, tracker, gallery, decisions, pipeline
+  cli/        headless argparse CLI: config, secrets, people, events, doctor
   config/     Pydantic models, TOML load and save
   core/       queues, records, event bus, composition root
-  gui/        PySide6 shell, pages, widgets, theme, tray
+  gui/        PySide6 shell, pages, widgets, theme, tray (optional extra)
   notify/     desktop notifier thread
   storage/    schema, writer, reader, embeddings, people, snapshots
   telemetry/  redaction, rotating JSON log
   video/      sources, capture supervisor, camera manager
   diagnostics.py  shared runtime report for the page and the probe
+  server.py   headless serve loop, signals, reload
+  app.py      desktop GUI entry point (lazy PySide6 import)
 tools/        latency harness
 scripts/      environment, model fetch, gray-box probe, recognition eval, build
 packaging/    PyInstaller spec and entry point
+deploy/       systemd unit and Ubuntu/Debian installer
 ```
 
 `docs/architecture.md` explains the thread model and the queues.
+`docs/linux-server.md` explains headless Debian/Ubuntu install, systemd,
+CLI management, and the verified compatibility matrix.
 `docs/calibration.md` explains threshold selection.
 `docs/models.md` explains the three model files.
 `docs/latency.md` explains the display measurement.

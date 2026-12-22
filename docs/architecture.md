@@ -4,11 +4,18 @@ Vigil is one process with a small number of long-lived threads. There is no
 child process, no local server, and no IPC. A camera frame is a Python object
 that travels through queues; the display reads only the newest one.
 
+The desktop shell and the headless `vigil serve` loop are two hosts for the
+same `AppContext`. The headless host owns no Qt objects: it installs SIGTERM
+and SIGINT handlers for graceful shutdown and SIGHUP for live config reload,
+then waits on events. `vigil` and its CLI commands live in `cli/` and never
+import PySide6; the desktop `gui` extra is optional.
+
 ## Threads
 
 | Thread | Count | Owns | Never does |
 |---|---|---|---|
 | Qt main | 1 | windows, pages, timers, tray, painting | dlib, database writes, blocking waits |
+| Headless main | 1 | signal events, reload calls, shutdown | dlib, database writes, Qt |
 | Capture supervisor | one per enabled camera | one video source, `LatestFrame`, sampling | inference, painting |
 | Motion worker | one per camera with motion enabled | background model, zone masks | inference, database writes |
 | Inference worker | 1 for all cameras | tracker, gallery decisions, snapshots | painting, database writes |
@@ -17,7 +24,9 @@ that travels through queues; the display reads only the newest one.
 
 The notifier delivers toasts by emitting a Qt signal. `ToastBridge` in
 `gui/shell.py` queues that signal onto the GUI thread, so a worker never
-touches a widget.
+touches a widget. On a headless server there is no toast callback; the
+notifier records `status = "unavailable"`, `reason = "no_notification_channel"`
+and never pretends a desktop toast was shown.
 
 ## Data flow
 
@@ -123,7 +132,13 @@ save, which is the documented cost of editing structured camera data.
 
 The GUI reads a `VigilConfig` object and the read-only views exposed by
 `AppContext`. It never constructs a worker, never imports dlib, and never
-opens the database directly.
+opens the database directly. The CLI shares the same SQLite database, config
+loader, `PeopleStore`, `AppContext` enrollment methods, and diagnostics
+report; it is another client, not a second source of truth.
+
+On Windows camera secrets use DPAPI. On POSIX they use Fernet with a
+`secrets.key` file and 0600 permissions on the key and store; the headless
+CLI `vigil secrets` manages that store.
 
 ## Where the invariants live
 

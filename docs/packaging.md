@@ -7,7 +7,7 @@ it. Models are not bundled.
 ## Build
 
 ```powershell
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[gui,dev]"
 .\scripts\build_cpu.ps1
 ```
 
