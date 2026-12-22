@@ -141,16 +141,21 @@ def _dpapi_unprotect(payload: bytes) -> bytes:
 # -- Fernet fallback ---------------------------------------------------
 
 
+def _chmod(path: Path, mode: int) -> None:
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
 def _fernet(key_path: Path):
     from cryptography.fernet import Fernet
 
     if not key_path.exists():
         key_path.parent.mkdir(parents=True, exist_ok=True)
+        _chmod(key_path.parent, 0o700)
         key_path.write_bytes(Fernet.generate_key())
-        try:
-            os.chmod(key_path, 0o600)
-        except OSError:
-            pass
+    _chmod(key_path, 0o600)
     return Fernet(key_path.read_bytes().strip())
 
 
@@ -162,6 +167,8 @@ class SecretStore:
         self.path = self.root / STORE_NAME
         self.key_path = self.root / KEY_NAME
         self.scheme = scheme or ("dpapi" if sys.platform == "win32" else "fernet")
+        if self.scheme == "dpapi" and sys.platform != "win32":
+            raise SecretError("DPAPI secrets are only available on Windows")
         self._entries: Dict[str, str] = {}
         self._loaded = False
 
@@ -190,6 +197,7 @@ class SecretStore:
 
     def _save(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
+        _chmod(self.root, 0o700)
         document = {
             "version": STORE_VERSION,
             "scheme": self.scheme,
@@ -197,7 +205,9 @@ class SecretStore:
         }
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(document, indent=2), encoding="utf-8")
+        _chmod(temporary, 0o600)
         temporary.replace(self.path)
+        _chmod(self.path, 0o600)
 
     def _encrypt(self, payload: bytes) -> bytes:
         if self.scheme == "dpapi":

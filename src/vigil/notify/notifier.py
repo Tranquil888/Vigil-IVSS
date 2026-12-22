@@ -40,6 +40,7 @@ class Notifier(threading.Thread):
         self.shown = 0
         self.suppressed = 0
         self.disabled = 0
+        self.unavailable = 0
         self.errors = 0
 
     def handle(
@@ -73,6 +74,13 @@ class Notifier(threading.Thread):
             title=title,
             body=body,
         )
+
+        if self._toast is None:
+            notification.status = "unavailable"
+            notification.reason = "no_notification_channel"
+            self.unavailable += 1
+            self._publish(notification)
+            return notification
 
         if not self._config.desktop_enabled:
             notification.status = "disabled"
@@ -134,6 +142,7 @@ class Notifier(threading.Thread):
             "shown": self.shown,
             "suppressed": self.suppressed,
             "disabled": self.disabled,
+            "unavailable": self.unavailable,
             "errors": self.errors,
             "queued": self._queue.qsize() if self._queue is not None else 0,
         }

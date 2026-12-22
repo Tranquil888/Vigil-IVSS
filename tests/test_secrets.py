@@ -152,3 +152,19 @@ def test_corrupt_store_is_reported(tmp_path):
 
     with pytest.raises(SecretError):
         store.get("front")
+
+
+def test_fernet_scheme_round_trips_explicitly(tmp_path):
+    store = SecretStore(tmp_path, scheme="fernet")
+    store.set("front", RTSP)
+    assert SecretStore(tmp_path, scheme="fernet").get("front") == RTSP
+    assert "s3cret" not in (tmp_path / "secrets.json").read_text(encoding="utf-8")
+
+
+def test_dpapi_scheme_is_rejected_off_windows(tmp_path, monkeypatch):
+    import vigil.secrets as secrets
+    from vigil.secrets import SecretError
+
+    monkeypatch.setattr(secrets.sys, "platform", "linux")
+    with pytest.raises(SecretError):
+        SecretStore(tmp_path, scheme="dpapi")

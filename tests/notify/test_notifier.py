@@ -105,3 +105,17 @@ def test_events_that_do_not_deserve_a_toast_are_ignored():
     motion = EventRecord(camera_id="front", type=EventType.MOTION, ts_start=1.0)
 
     assert notifier.handle(motion, now=100.0) is None
+
+
+def test_headless_notifier_records_unavailable_instead_of_shown():
+    notifier = Notifier(
+        config=NotifyConfig(desktop_enabled=True),
+        names={1: "Ann"},
+        toast_callback=None,
+    )
+
+    record = notifier.handle(known(person_id=1), now=100.0)
+
+    assert record.status == "unavailable"
+    assert record.reason == "no_notification_channel"
+    assert notifier.stats()["unavailable"] == 1
