@@ -1,0 +1,34 @@
+[Unit]
+Description=Vigil camera recognition service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vigil
+Group=vigil
+# Local V4L2 cameras need the video group. Remove this line if using RTSP/files only.
+SupplementaryGroups=video
+WorkingDirectory=/opt/vigil
+Environment=VIGIL_CONFIG=/etc/vigil/config.toml
+Environment=VIGIL_DATA_DIR=/var/lib/vigil
+Environment=VIGIL_LOG_STDERR=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/vigil/.venv/bin/vigil serve
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=20s
+StateDirectory=vigil
+StateDirectoryMode=0750
+ConfigurationDirectory=vigil
+ConfigurationDirectoryMode=0750
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+# Read-only is kept so local video files under /home remain readable.
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target
