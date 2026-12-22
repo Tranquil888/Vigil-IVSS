@@ -29,3 +29,32 @@ def test_background_launch_uses_the_tray_when_it_exists():
 def test_background_launch_shows_the_window_without_a_tray():
     # With no tray there is no way to restore a hidden window.
     assert should_show_window(True, console_attached=False, tray_available=False)
+
+
+def test_app_main_reports_missing_gui_extra_cleanly(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    config = tmp_path / "config.toml"
+    config.write_text("", encoding="utf-8")
+    env = dict(
+        os.environ,
+        VIGIL_CONFIG=str(config),
+        VIGIL_DATA_DIR=str(tmp_path / "data"),
+    )
+    code = (
+        "import sys; sys.modules['PySide6'] = None; "
+        "from vigil.app import main; raise SystemExit(main([]))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 2, result.stderr
+    combined = (result.stdout + result.stderr).lower()
+    assert "gui" in combined
+    assert "pip install" in combined

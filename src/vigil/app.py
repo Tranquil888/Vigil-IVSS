@@ -8,7 +8,7 @@ import sys
 import traceback
 from typing import Optional, Sequence
 
-from .config.loader import ConfigError, load_config
+from .config.loader import ConfigError, default_config_path, load_config
 from .core.app_context import AppContext
 from .paths import log_dir
 from .telemetry.logging_setup import prune_old_logs, setup_logging
@@ -66,28 +66,46 @@ def should_show_window(
     return bool(console_attached or not tray_available)
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(
+    argv: Optional[Sequence[str]] = None,
+    *,
+    config_path: Optional[Path] = None,
+    data_path: Optional[Path] = None,
+) -> int:
     multiprocessing.freeze_support()
 
+    target = Path(config_path) if config_path is not None else default_config_path()
     try:
-        config = load_config()
+        config = load_config(target)
     except ConfigError as err:
         print("Vigil: %s" % err, file=sys.stderr)
         return 2
 
-    logger = setup_logging(log_dir(config), level=config.app.log_level, force=True)
-    prune_old_logs(log_dir(config), config.storage.log_retention_days)
+    logger = setup_logging(
+        log_dir(config, data_path), level=config.app.log_level, force=True
+    )
+    prune_old_logs(log_dir(config, data_path), config.storage.log_retention_days)
     install_exception_hook(logger)
 
-    from PySide6.QtWidgets import QApplication
+    try:
+        from PySide6.QtWidgets import QApplication
 
-    from .gui.shell import MainWindow
+        from .gui.shell import MainWindow
+    except ModuleNotFoundError as err:
+        if "PySide6" in str(err) or "PySide6" in str(getattr(err, "name", "")):
+            print(
+                "Vigil: the GUI extra is not installed. "
+                "Install it with: pip install 'vigil[gui]'",
+                file=sys.stderr,
+            )
+            return 2
+        raise
 
     application = QApplication(list(argv) if argv is not None else sys.argv)
     application.setApplicationName("Vigil")
 
-    context = AppContext(config)
-    window = MainWindow(context, config)
+    context = AppContext(config, data_path=data_path)
+    window = MainWindow(context, config, config_path=target)
     console = has_console()
     if should_show_window(
         config.app.start_minimized, console, window.tray.available

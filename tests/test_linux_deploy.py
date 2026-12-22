@@ -41,4 +41,21 @@ def test_install_script_is_headless_only_and_builds_dlib_without_gui():
     assert "/etc/systemd/system/vigil.service" in text
     assert "systemctl daemon-reload" in text
     assert "systemctl enable --now vigil" in text
+    assert "runuser -u vigil" in text
     assert "id -u" in text
+
+
+def test_build_script_mentions_the_gui_extra():
+    text = (ROOT / "scripts" / "build_cpu.ps1").read_text(encoding="utf-8")
+    assert 'pip install -e `".[gui,dev]`"' in text
+
+
+def test_ci_runs_cli_smoke_on_arm64_too():
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert text.count("name: CLI and server smoke test") == 2
+
+
+def test_linux_docs_run_cli_as_the_service_user():
+    text = (ROOT / "docs" / "linux-server.md").read_text(encoding="utf-8")
+    assert "sudo -u vigil" in text
+    assert "root-owned" in text.lower()

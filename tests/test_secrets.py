@@ -174,9 +174,30 @@ def test_dpapi_scheme_is_rejected_off_windows(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
 def test_fernet_files_are_private_on_posix(tmp_path):
+    import stat
+
     root = tmp_path / "private"
     store = SecretStore(root, scheme="fernet")
     store.set("front", RTSP)
 
     assert stat.S_IMODE((root / "secrets.key").stat().st_mode) == 0o600
     assert stat.S_IMODE((root / "secrets.json").stat().st_mode) == 0o600
+
+
+def test_loading_an_existing_store_tightens_permissions(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import vigil.secrets as secrets
+
+    store = SecretStore(tmp_path, scheme="fernet")
+    store.set("front", RTSP)
+    calls = []
+    monkeypatch.setattr(
+        secrets, "_chmod", lambda path, mode: calls.append((Path(path), mode))
+    )
+
+    reopened = SecretStore(tmp_path, scheme="fernet")
+    assert reopened.get("front") == RTSP
+
+    assert (tmp_path, 0o700) in calls
+    assert (tmp_path / "secrets.json", 0o600) in calls

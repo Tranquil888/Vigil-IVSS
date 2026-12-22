@@ -131,6 +131,30 @@ jobs:
           .venv/bin/python -c "import importlib.util, sys, vigil.cli; assert importlib.util.find_spec('PySide6') is None; assert 'PySide6' not in sys.modules"
           .venv/bin/python -m pytest -q --ignore=tests/gui
 
+      - name: CLI and server smoke test
+        shell: bash
+        run: |
+          cat > /tmp/vigil.toml <<'EOF'
+          [app]
+          theme = "dark"
+          EOF
+          .venv/bin/vigil config validate --config /tmp/vigil.toml
+          .venv/bin/vigil doctor --json --config /tmp/vigil.toml --data-dir /tmp/vigil-data > /tmp/doctor.json
+          .venv/bin/python -c "import json; data=json.load(open('/tmp/doctor.json')); assert 'backend' in data and 'paths' in data"
+          .venv/bin/python -c "import cv2, numpy as np; cv2.imwrite('/tmp/face.jpg', np.full((64, 64, 3), 90, dtype=np.uint8))"
+          .venv/bin/vigil people add Smoke --photo /tmp/face.jpg --config /tmp/vigil.toml --data-dir /tmp/vigil-people --json
+          .venv/bin/vigil people list --config /tmp/vigil.toml --data-dir /tmp/vigil-people --json | grep -q Smoke
+          .venv/bin/vigil events list --config /tmp/vigil.toml --data-dir /tmp/vigil-people
+          .venv/bin/vigil serve --config /tmp/vigil.toml --data-dir /tmp/vigil-serve &
+          pid=$!
+          sleep 2
+          kill -HUP "$pid"
+          sleep 1
+          kill -TERM "$pid"
+          wait "$pid"
+          test -f /tmp/vigil-serve/logs/vigil.log
+          .venv/bin/python -c "import json; lines=[json.loads(x) for x in open('/tmp/vigil-serve/logs/vigil.log', encoding='utf-8')]; events={x.get('event') for x in lines}; assert 'server.started' in events and 'server.stopped' in events, events; print('serve-smoke-ok')"
+
   linux-dlib:
     runs-on: ubuntu-24.04
     env:

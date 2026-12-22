@@ -140,3 +140,46 @@ def test_doctor_json_uses_context_report(tmp_path):
     assert code == 0
     data = json.loads(out.getvalue())
     assert "backend" in data and "paths" in data
+
+
+def test_gui_command_forwards_config_and_data_path(tmp_path, monkeypatch):
+    import vigil.app
+
+    captured = {}
+
+    def fake_main(argv=None, *, config_path=None, data_path=None):
+        captured["argv"] = argv
+        captured["config_path"] = config_path
+        captured["data_path"] = data_path
+        return 0
+
+    monkeypatch.setattr(vigil.app, "main", fake_main)
+    config = tmp_path / "c.toml"
+    data = tmp_path / "data"
+    code, out, err = run_cli(
+        ["gui", "--config", str(config), "--data-dir", str(data)]
+    )
+    assert code == 0, err
+    assert captured == {
+        "argv": [],
+        "config_path": config,
+        "data_path": data,
+    }
+
+
+def test_common_options_work_between_group_and_action(tmp_path):
+    config = tmp_path / "c.toml"
+    config.write_text("", encoding="utf-8")
+    code, out, err = run_cli(
+        [
+            "people",
+            "--config",
+            str(config),
+            "--data-dir",
+            str(tmp_path / "data"),
+            "list",
+            "--json",
+        ]
+    )
+    assert code == 0, err
+    assert json.loads(out) == []

@@ -11,7 +11,7 @@ Push-Location $Root
 try {
     & $Python -c "import PyInstaller" 2>$null
     if ($LASTEXITCODE -ne 0) {
-        throw "PyInstaller is not installed. Run: $Python -m pip install -e `".[dev]`""
+        throw "PyInstaller is not installed. Run: $Python -m pip install -e `".[gui,dev]`""
     }
 
     $pyArgs = @(

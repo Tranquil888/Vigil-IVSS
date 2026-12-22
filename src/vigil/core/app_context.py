@@ -174,13 +174,21 @@ class AppContext:
         Sections are replaced wholesale so interdependent validation happens
         once, on the freshly loaded model, not field by field.
         """
-        from ..config.loader import load_config
+        from ..config.loader import ConfigError, load_config
 
         fresh = load_config(Path(path))
         try:
             resolve_camera_sources(fresh, self.secrets)
-        except Exception:
+        except Exception as err:
             log.exception("camera secrets could not be read on reload")
+            raise ConfigError("camera secrets could not be read: %s" % err) from err
+        missing = [
+            camera.id for camera in fresh.cameras if camera.source == "vault"
+        ]
+        if missing:
+            raise ConfigError(
+                "no stored secret for camera(s): %s" % ", ".join(missing)
+            )
         for name in (
             "app",
             "inference",

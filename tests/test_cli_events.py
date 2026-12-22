@@ -134,3 +134,23 @@ def test_events_export_csv(tmp_path):
     assert len(rows) == 2
     assert rows[0]["camera"] == "front"
     assert rows[0]["type"] == "Stranger"
+
+
+def test_events_limit_must_be_between_1_and_1000(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text("", encoding="utf-8")
+    for value in ("0", "1001", "-1"):
+        code, out, err = run_cli(
+            [
+                "events",
+                "list",
+                "--limit",
+                value,
+                "--config",
+                str(config),
+                "--data-dir",
+                str(tmp_path / "data"),
+            ]
+        )
+        assert code == 2, value
+        assert "limit" in err.lower()

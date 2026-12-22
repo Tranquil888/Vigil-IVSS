@@ -133,8 +133,9 @@ def run_server(
         )
         serve_context(context, target, stop, reload_requested)
         return 0
-    except Exception:
+    except Exception as err:
         log.exception("server failed", extra={"event": "server.failed"})
+        print("Vigil: server failed: %s" % err, file=sys.stderr)
         return 1
     finally:
         if install_signals:

@@ -22,7 +22,9 @@ def _common_parent() -> argparse.ArgumentParser:
 
 def register_people_parser(subparsers, common_parent=None) -> None:
     common = common_parent or _common_parent()
-    people = subparsers.add_parser("people", help="manage people and face photos")
+    people = subparsers.add_parser(
+        "people", parents=[common], help="manage people and face photos"
+    )
     psub = people.add_subparsers(dest="people_command", required=True)
 
     listing = psub.add_parser("list", parents=[common], help="list people")

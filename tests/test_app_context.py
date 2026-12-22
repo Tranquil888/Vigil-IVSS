@@ -3,6 +3,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 from sqlalchemy import select
 
 from tests.support import FakeBackend
@@ -284,6 +285,32 @@ def test_reload_config_reads_the_file_and_applies(tmp_path):
         assert context.config.inference.analysis_fps == 9.0
         assert context.manager.camera_ids == ["front", "rear"]
         assert context.manager._supervisors[0]._sampler.interval == 1.0 / 9.0
+    finally:
+        context.shutdown(timeout=1.0)
+
+
+def test_reload_config_rejects_missing_vault_secret_without_mutating(tmp_path):
+    from vigil.config.loader import ConfigError
+
+    config = build_config()
+    path = tmp_path / "config.toml"
+    save_config(path, config)
+    context = AppContext(config, data_path=tmp_path, backend=FakeBackend())
+    try:
+        path.write_text(
+            '[[cameras]]\n'
+            'id = "front"\n'
+            'name = "Front door"\n'
+            'source = "vault"\n',
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ConfigError) as err:
+            context.reload_config(path)
+
+        assert "front" in str(err.value)
+        assert context.config.cameras[0].source == "fake"
+        assert context.config.inference.analysis_fps == 20.0
     finally:
         context.shutdown(timeout=1.0)
 

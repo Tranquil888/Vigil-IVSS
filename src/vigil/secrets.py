@@ -178,6 +178,8 @@ class SecretStore:
         self._loaded = True
         if not self.path.exists():
             return
+        _chmod(self.root, 0o700)
+        _chmod(self.path, 0o600)
         try:
             document = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as err:

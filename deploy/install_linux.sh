@@ -80,8 +80,13 @@ Vigil is installed for headless systemd use.
 
 Next steps:
   1. Edit /etc/vigil/config.toml and add your cameras.
-  2. Validate:  $VENV/bin/vigil config validate --config /etc/vigil/config.toml
+  2. Validate as the service user:
+     runuser -u vigil -- $VENV/bin/vigil config validate --config /etc/vigil/config.toml
   3. Start:     systemctl enable --now vigil
   4. Logs:      journalctl -u vigil -f
   5. Reload:    systemctl reload vigil
+
+Run management commands as the service user (for example with sudo -u vigil or
+runuser -u vigil) so secrets and the database stay owned by vigil. Running them
+as root creates root-owned files that the service cannot read or write.
 EOF

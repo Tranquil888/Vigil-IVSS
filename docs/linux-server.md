@@ -50,11 +50,16 @@ you have edited the config.
 
 ```sh
 sudo nano /etc/vigil/config.toml
-/opt/vigil/.venv/bin/vigil config validate --config /etc/vigil/config.toml
+sudo -u vigil /opt/vigil/.venv/bin/vigil config validate --config /etc/vigil/config.toml
 sudo systemctl enable --now vigil
 systemctl status vigil
 journalctl -u vigil -f
 ```
+
+Run CLI management commands as the `vigil` service user, for example with
+`sudo -u vigil` (or `runuser -u vigil --` from a root shell). Running them as
+root creates root-owned files in `/var/lib/vigil` and can leave the service
+unable to read secrets or write the database/photos.
 
 Reload after editing config (including camera changes):
 
@@ -105,18 +110,27 @@ them in the encrypted store (Fernet on Linux, `secrets.key` and
 `secrets.json` mode 0600):
 
 ```sh
+# Run management commands as the service user so files in /var/lib/vigil stay
+# owned by vigil. Running them as root creates root-owned files and can break
+# secret decryption and database writes by the service.
+V="sudo -u vigil /opt/vigil/.venv/bin/vigil"
+C="--config /etc/vigil/config.toml --data-dir /var/lib/vigil"
+
 # Put the URL in stdin so it is not in shell history:
-/opt/vigil/.venv/bin/vigil secrets set front --stdin \
-  --config /etc/vigil/config.toml --data-dir /var/lib/vigil
+printf '%s\n' 'rtsp://user:pass@host/stream' | \
+  $V secrets set front --stdin $C
 # In config.toml set the camera source to "vault":
 # [[cameras]]
 # id = "front"
 # name = "Front door"
 # source = "vault"
-/opt/vigil/.venv/bin/vigil secrets list --config /etc/vigil/config.toml --data-dir /var/lib/vigil
-/opt/vigil/.venv/bin/vigil config validate --config /etc/vigil/config.toml
+$V secrets list $C
+$V config validate $C
 sudo systemctl reload vigil
 ```
+
+From a root shell without `sudo`, use
+`runuser -u vigil -- /opt/vigil/.venv/bin/vigil ...` instead.
 
 The secret commands print camera ids only, never values. `secrets delete
 CAMERA_ID` removes a stored entry.
@@ -128,7 +142,8 @@ entry point from the venv. Paths below assume the systemd install; replace
 with your own venv/config/data paths otherwise.
 
 ```sh
-V=/opt/vigil/.venv/bin/vigil
+# Run as the service user (sudo -u vigil, or runuser -u vigil -- as root).
+V="sudo -u vigil /opt/vigil/.venv/bin/vigil"
 C="--config /etc/vigil/config.toml --data-dir /var/lib/vigil"
 
 $V config validate $C

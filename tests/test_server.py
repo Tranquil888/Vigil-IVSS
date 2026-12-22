@@ -98,3 +98,22 @@ def test_run_server_starts_and_shuts_down_injected_context(tmp_path):
     assert code == 0
     assert context.started is True
     assert context.shutdown_called is True
+
+
+def test_run_server_prints_startup_failure_to_stderr(tmp_path, capsys):
+    class BrokenContext(FakeContext):
+        def start(self):
+            raise RuntimeError("camera init failed")
+
+    context = BrokenContext()
+    code = run_server(
+        tmp_path / "config.toml",
+        tmp_path / "data",
+        context_factory=lambda config, data_path=None: context,
+        install_signals=False,
+    )
+
+    assert code == 1
+    assert context.shutdown_called is True
+    captured = capsys.readouterr()
+    assert "camera init failed" in captured.err

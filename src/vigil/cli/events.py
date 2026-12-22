@@ -42,8 +42,20 @@ def _common_parent() -> argparse.ArgumentParser:
     return parent
 
 
+def _limit(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError(
+            "limit must be between 1 and 1000"
+        ) from err
+    if not 1 <= number <= 1000:
+        raise argparse.ArgumentTypeError("limit must be between 1 and 1000")
+    return number
+
+
 def _add_filters(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--limit", type=int, default=50)
+    parser.add_argument("--limit", type=_limit, default=50)
     parser.add_argument("--camera", default=None)
     parser.add_argument("--type", dest="event_type", choices=EventType.ALL, default=None)
     parser.add_argument("--since-hours", type=float, default=None)
@@ -51,7 +63,9 @@ def _add_filters(parser: argparse.ArgumentParser) -> None:
 
 def register_events_parser(subparsers, common_parent=None) -> None:
     common = common_parent or _common_parent()
-    events = subparsers.add_parser("events", help="inspect and export the event log")
+    events = subparsers.add_parser(
+        "events", parents=[common], help="inspect and export the event log"
+    )
     esub = events.add_subparsers(dest="events_command", required=True)
     listing = esub.add_parser("list", parents=[common], help="list events")
     _add_filters(listing)
@@ -97,7 +111,7 @@ def _query(config, data_path, args):
         if getattr(args, "since_hours", None) is not None:
             since = time.time() - float(args.since_hours) * 3600.0
         rows = reader.events(
-            limit=max(1, int(getattr(args, "limit", 50) or 50)),
+            limit=int(getattr(args, "limit", 50) or 50),
             camera_id=getattr(args, "camera", None) or None,
             event_type=getattr(args, "event_type", None) or None,
             since=since,

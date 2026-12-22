@@ -61,7 +61,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor.add_argument("--json", action="store_true", help="print JSON")
 
-    config_parser = sub.add_parser("config", help="inspect and validate configuration")
+    config_parser = sub.add_parser(
+        "config", parents=[common], help="inspect and validate configuration"
+    )
     config_sub = config_parser.add_subparsers(dest="config_command", required=True)
     config_sub.add_parser("path", parents=[common], help="print the config path")
     validate = config_sub.add_parser(
@@ -69,7 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     validate.add_argument("--json", action="store_true", help="print JSON")
 
-    secrets_parser = sub.add_parser("secrets", help="manage encrypted camera sources")
+    secrets_parser = sub.add_parser(
+        "secrets", parents=[common], help="manage encrypted camera sources"
+    )
     secrets_sub = secrets_parser.add_subparsers(dest="secrets_command", required=True)
     secret_set = secrets_sub.add_parser(
         "set", parents=[common], help="store a camera source in the secret vault"
@@ -134,13 +138,22 @@ def main(
         return run_server(config_path, _data_path(args))
 
     if command == "gui":
+        config_path = Path(args.config) if getattr(args, "config", None) else None
+        data_path = _data_path(args)
         try:
             from ..app import main as gui_main
         except Exception as err:
             print("Vigil: the GUI is not available: %s" % err, file=sys.stderr)
             return 2
         try:
-            return int(gui_main([]) or 0)
+            return int(
+                gui_main(
+                    [],
+                    config_path=config_path,
+                    data_path=data_path,
+                )
+                or 0
+            )
         except ModuleNotFoundError as err:
             if "PySide6" in str(err):
                 print(
