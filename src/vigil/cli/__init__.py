@@ -89,7 +89,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     secret_delete.add_argument("camera_id")
 
-    # Tasks 5 and 6 add people and events subcommands to this same parser.
+    from .people import register_people_parser
+
+    register_people_parser(sub, common)
     return parser
 
 
