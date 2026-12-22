@@ -1,0 +1,180 @@
+"""Headless command line interface. No Qt imports live in this package."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Optional, Sequence
+
+from .. import __version__
+from ..config.loader import ConfigError, default_config_path, load_config
+from .config import (
+    cmd_config_path,
+    cmd_config_validate,
+    cmd_doctor,
+    cmd_secrets_delete,
+    cmd_secrets_list,
+    cmd_secrets_set,
+)
+
+DEFAULT_COMMAND = None
+
+
+def _common_parent() -> argparse.ArgumentParser:
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument("--config", default=argparse.SUPPRESS)
+    parent.add_argument("--data-dir", dest="data_dir", default=argparse.SUPPRESS)
+    return parent
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = _common_parent()
+    parser = argparse.ArgumentParser(
+        prog="vigil",
+        description="Vigil headless server and management CLI.",
+    )
+    parser.add_argument("--config", default=None, help="path to config.toml")
+    parser.add_argument(
+        "--data-dir", dest="data_dir", default=None, help="override the data directory"
+    )
+    parser.add_argument(
+        "--version", action="version", version="Vigil %s" % __version__
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    serve = sub.add_parser(
+        "serve", parents=[common], help="run the headless service in the foreground"
+    )
+    serve.add_argument(
+        "--log-stderr",
+        action="store_true",
+        help="also write JSON logs to stderr",
+    )
+
+    sub.add_parser(
+        "gui", parents=[common], help="launch the desktop GUI (requires the gui extra)"
+    )
+
+    doctor = sub.add_parser(
+        "doctor", parents=[common], help="print a diagnostics report"
+    )
+    doctor.add_argument("--json", action="store_true", help="print JSON")
+
+    config_parser = sub.add_parser("config", help="inspect and validate configuration")
+    config_sub = config_parser.add_subparsers(dest="config_command", required=True)
+    config_sub.add_parser("path", parents=[common], help="print the config path")
+    validate = config_sub.add_parser(
+        "validate", parents=[common], help="validate config and vault secrets"
+    )
+    validate.add_argument("--json", action="store_true", help="print JSON")
+
+    secrets_parser = sub.add_parser("secrets", help="manage encrypted camera sources")
+    secrets_sub = secrets_parser.add_subparsers(dest="secrets_command", required=True)
+    secret_set = secrets_sub.add_parser(
+        "set", parents=[common], help="store a camera source in the secret vault"
+    )
+    secret_set.add_argument("camera_id")
+    source = secret_set.add_mutually_exclusive_group(required=True)
+    source.add_argument("--url", help="camera source URL")
+    source.add_argument(
+        "--stdin", action="store_true", help="read the source URL from stdin"
+    )
+    secrets_list = secrets_sub.add_parser(
+        "list", parents=[common], help="list camera ids with stored secrets"
+    )
+    secrets_list.add_argument("--json", action="store_true", help="print JSON")
+    secret_delete = secrets_sub.add_parser(
+        "delete", parents=[common], help="delete a stored camera secret"
+    )
+    secret_delete.add_argument("camera_id")
+
+    # Tasks 5 and 6 add people and events subcommands to this same parser.
+    return parser
+
+
+def _data_path(args) -> Optional[Path]:
+    value = getattr(args, "data_dir", None)
+    return Path(value) if value else None
+
+
+def main(
+    argv: Optional[Sequence[str]] = None,
+    *,
+    context_factory=None,
+) -> int:
+    parser = build_parser()
+    try:
+        args = parser.parse_args(list(argv) if argv is not None else None)
+    except SystemExit as err:
+        return int(err.code or 0)
+
+    command = getattr(args, "command", None)
+    if command is None:
+        parser.print_help()
+        return 0
+
+    if command == "config" and getattr(args, "config_command", None) == "path":
+        return cmd_config_path(args)
+
+    if command == "serve":
+        from ..server import run_server
+
+        if getattr(args, "log_stderr", False):
+            import os
+
+            os.environ["VIGIL_LOG_STDERR"] = "1"
+        config_path = (
+            Path(args.config) if getattr(args, "config", None) else None
+        )
+        return run_server(config_path, _data_path(args))
+
+    if command == "gui":
+        try:
+            from ..app import main as gui_main
+        except Exception as err:
+            print("Vigil: the GUI is not available: %s" % err, file=sys.stderr)
+            return 2
+        try:
+            return int(gui_main([]) or 0)
+        except ModuleNotFoundError as err:
+            if "PySide6" in str(err):
+                print(
+                    "Vigil: the GUI extra is not installed. "
+                    "Install it with: pip install 'vigil[gui]'",
+                    file=sys.stderr,
+                )
+                return 2
+            raise
+
+    config_path = Path(args.config) if getattr(args, "config", None) else None
+    try:
+        config = load_config(config_path)
+    except ConfigError as err:
+        print("Vigil: %s" % err, file=sys.stderr)
+        return 2
+    data_path = _data_path(args)
+
+    if command == "doctor":
+        return cmd_doctor(config, data_path, args, context_factory=context_factory)
+    if command == "config":
+        return cmd_config_validate(config, data_path, args)
+    if command == "secrets":
+        action = getattr(args, "secrets_command", None)
+        if action == "set":
+            return cmd_secrets_set(config, data_path, args)
+        if action == "list":
+            return cmd_secrets_list(config, data_path, args)
+        if action == "delete":
+            return cmd_secrets_delete(config, data_path, args)
+        return 2
+    if command == "people":
+        from .people import dispatch_people
+
+        return dispatch_people(config, data_path, args, context_factory=context_factory)
+    if command == "events":
+        from .events import dispatch_events
+
+        return dispatch_events(config, data_path, args)
+    parser.print_help()
+    return 2
