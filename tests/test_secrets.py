@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 
 import pytest
 
@@ -168,3 +170,13 @@ def test_dpapi_scheme_is_rejected_off_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(secrets.sys, "platform", "linux")
     with pytest.raises(SecretError):
         SecretStore(tmp_path, scheme="dpapi")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+def test_fernet_files_are_private_on_posix(tmp_path):
+    root = tmp_path / "private"
+    store = SecretStore(root, scheme="fernet")
+    store.set("front", RTSP)
+
+    assert stat.S_IMODE((root / "secrets.key").stat().st_mode) == 0o600
+    assert stat.S_IMODE((root / "secrets.json").stat().st_mode) == 0o600
