@@ -14,6 +14,7 @@ import cv2
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ..analysis.backend import MODEL_ID, DlibBackend
+from ..analysis.detection import detect_faces
 from ..analysis.gallery import Gallery
 from ..analysis.pipeline import InferenceWorker, OverlayStore
 from ..analysis.unknowns import StrangerGrouper
@@ -324,7 +325,7 @@ class AppContext:
         largest = None
         if can_embed:
             try:
-                rects = self.backend.detect(image)
+                rects = detect_faces(self.backend, image)
             except Exception as err:
                 return False, "Face detection failed: %s" % err
             if not rects:
@@ -395,7 +396,7 @@ class AppContext:
                 if image is None:
                     result["failed"] += 1
                     continue
-                rects = self.backend.detect(image)
+                rects = detect_faces(self.backend, image)
                 if not rects:
                     result["failed"] += 1
                     continue

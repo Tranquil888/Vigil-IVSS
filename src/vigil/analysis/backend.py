@@ -190,6 +190,39 @@ class DlibBackend:
                 result.append((left, top, right - left, bottom - top))
         return result
 
+    def detect_hog(
+        self, image: np.ndarray, upsample: int = 0, max_side: Optional[int] = None
+    ) -> List[Rect]:
+        """CPU HOG detector used as a fallback for small still photos."""
+        if self._dlib is None:
+            return []
+        height, width = image.shape[:2]
+        limit = int(max_side) if max_side else max(self.max_detect_side, 1200)
+        scale = min(1.0, float(limit) / float(max(width, height, 1)))
+        if scale < 1.0:
+            small = cv2.resize(
+                image,
+                (max(1, int(width * scale)), max(1, int(height * scale))),
+                interpolation=cv2.INTER_AREA,
+            )
+        else:
+            small = image
+        try:
+            detector = self._dlib.get_frontal_face_detector()
+            rectangles = list(detector(small, int(upsample)))
+        except Exception:
+            log.exception("HOG face detection failed")
+            return []
+        result: List[Rect] = []
+        for rectangle in rectangles:
+            left = max(0, int(rectangle.left() / scale))
+            top = max(0, int(rectangle.top() / scale))
+            right = min(width, int(rectangle.right() / scale))
+            bottom = min(height, int(rectangle.bottom() / scale))
+            if right > left and bottom > top:
+                result.append((left, top, right - left, bottom - top))
+        return result
+
     def landmarks(self, image: np.ndarray, rect: Rect) -> Optional[np.ndarray]:
         if self._shape is None or self._dlib is None:
             return None
