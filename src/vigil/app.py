@@ -6,6 +6,7 @@ import logging
 import multiprocessing
 import sys
 import traceback
+from pathlib import Path
 from typing import Optional, Sequence
 
 from .config.loader import ConfigError, default_config_path, load_config

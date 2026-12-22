@@ -58,3 +58,31 @@ def test_app_main_reports_missing_gui_extra_cleanly(tmp_path):
     combined = (result.stdout + result.stderr).lower()
     assert "gui" in combined
     assert "pip install" in combined
+
+
+def test_app_main_accepts_explicit_paths_without_gui_extra(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    config = tmp_path / "config.toml"
+    config.write_text("", encoding="utf-8")
+    env = dict(os.environ, VIGIL_DATA_DIR=str(tmp_path / "data-env"))
+    code = (
+        "import sys; sys.modules['PySide6'] = None; "
+        "from vigil.app import main; "
+        "raise SystemExit(main([], config_path=%r, data_path=%r))"
+        % (str(config), str(tmp_path / "data"))
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 2, result.stderr
+    combined = (result.stdout + result.stderr).lower()
+    assert "gui" in combined
+    assert "pip install" in combined
+    assert "nameerror" not in combined
