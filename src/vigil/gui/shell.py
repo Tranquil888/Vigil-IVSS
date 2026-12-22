@@ -1,4 +1,4 @@
-"""Main window: an 88 px rail, six destinations, and no worker calls."""
+"""Main window: a collapsible rail, six destinations, and no worker calls."""
 
 from __future__ import annotations
 
@@ -6,13 +6,23 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QObject, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QSizePolicy,
     QStackedWidget,
     QStatusBar,
     QToolButton,
@@ -39,6 +49,39 @@ NAV = [
     ("Settings", "sliders"),
     ("Diagnostics", "pulse"),
 ]
+
+RAIL_WIDTH = 104
+RAIL_COLLAPSED_WIDTH = 32
+RAIL_BUTTON_WIDTH = 84
+RAIL_BUTTON_HEIGHT = 64
+
+
+def _chevron_pixmap(direction: str, color: str, size: int = 16) -> QPixmap:
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    pen = QPen(QColor(color))
+    pen.setWidthF(2.0)
+    painter.setPen(pen)
+    middle = size / 2.0
+    if direction == "right":
+        painter.drawLine(int(middle - 2), int(middle - 5), int(middle + 3), int(middle))
+        painter.drawLine(int(middle + 3), int(middle), int(middle - 2), int(middle + 5))
+    else:
+        painter.drawLine(int(middle + 2), int(middle - 5), int(middle - 3), int(middle))
+        painter.drawLine(int(middle - 3), int(middle), int(middle + 2), int(middle + 5))
+    painter.end()
+    return pixmap
+
+
+def _chevron_icon(direction: str, scheme: str) -> QIcon:
+    colors = palette(scheme)
+    icon = QIcon()
+    icon.addPixmap(_chevron_pixmap(direction, colors["muted"]), QIcon.Normal, QIcon.Off)
+    icon.addPixmap(_chevron_pixmap(direction, colors["text"]), QIcon.Active, QIcon.Off)
+    icon.addPixmap(_chevron_pixmap(direction, colors["accent"]), QIcon.Active, QIcon.On)
+    return icon
 
 
 def _nav_pixmap(kind: str, color: str, size: int = 40) -> QPixmap:
@@ -120,6 +163,7 @@ class MainWindow(QMainWindow):
         self.config = config
         self.config_path = Path(config_path) if config_path else default_config_path()
         self._quitting = False
+        self._rail_collapsed = False
 
         self.setWindowTitle("Vigil")
         self.resize(1280, 820)
@@ -130,12 +174,37 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
+        self.rail_panel = QWidget()
+        self.rail_panel.setObjectName("Rail")
+        self.rail_panel.setFixedWidth(RAIL_WIDTH)
+        panel_layout = QVBoxLayout(self.rail_panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        panel_layout.setSpacing(0)
+
+        self._toggle_layout = QHBoxLayout()
+        self._toggle_layout.setContentsMargins(6, 8, 6, 0)
+        self._toggle_layout.setSpacing(0)
+        self.rail_toggle = QToolButton()
+        self.rail_toggle.setObjectName("RailToggle")
+        self.rail_toggle.setFixedSize(28, 28)
+        self.rail_toggle.setIconSize(QSize(16, 16))
+        self.rail_toggle.setToolTip("Hide page panel (Ctrl+B)")
+        self.rail_toggle.setAccessibleName("Hide page panel")
+        self.rail_toggle.clicked.connect(self.toggle_rail)
+        self._toggle_layout.addStretch(1)
+        self._toggle_layout.addWidget(self.rail_toggle)
+        self._toggle_layout.addStretch(1)
+        panel_layout.addLayout(self._toggle_layout)
+
         self.rail = QWidget()
-        self.rail.setObjectName("Rail")
-        self.rail.setFixedWidth(88)
+        self.rail.setObjectName("RailBody")
         rail_layout = QVBoxLayout(self.rail)
-        rail_layout.setContentsMargins(8, 12, 8, 12)
+        rail_layout.setContentsMargins(10, 6, 10, 12)
         rail_layout.setSpacing(6)
+        panel_layout.addWidget(self.rail, 1)
+
+        self.rail_shortcut = QShortcut(QKeySequence("Ctrl+B"), self)
+        self.rail_shortcut.activated.connect(self.toggle_rail)
 
         self.stack = QStackedWidget()
         self.cameras_page = CamerasPage(context, self.config_path)
@@ -166,22 +235,23 @@ class MainWindow(QMainWindow):
             button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             button.setIconSize(QSize(22, 22))
             button.setCheckable(True)
-            button.setFixedHeight(62)
+            button.setFixedSize(RAIL_BUTTON_WIDTH, RAIL_BUTTON_HEIGHT)
+            button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             button.setAccessibleName(label)
             button.clicked.connect(
                 lambda checked=False, page_index=index: self.set_page(page_index)
             )
             self.nav_buttons.append(button)
             self.nav_group.addButton(button, index)
-            rail_layout.addWidget(button)
+            rail_layout.addWidget(button, 0, Qt.AlignHCenter)
         rail_layout.addStretch(1)
 
-        version = QLabel("2.0")
-        version.setObjectName("Muted")
-        version.setAlignment(Qt.AlignCenter)
-        rail_layout.addWidget(version)
+        self.version_label = QLabel("2.0")
+        self.version_label.setObjectName("Muted")
+        self.version_label.setAlignment(Qt.AlignCenter)
+        rail_layout.addWidget(self.version_label)
 
-        layout.addWidget(self.rail)
+        layout.addWidget(self.rail_panel)
         layout.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
@@ -222,6 +292,35 @@ class MainWindow(QMainWindow):
     def current_page(self):
         return self.pages[self.stack.currentIndex()]
 
+    def toggle_rail(self) -> None:
+        self.set_rail_collapsed(not self._rail_collapsed)
+
+    def set_rail_collapsed(self, collapsed: bool) -> None:
+        """Hide the page buttons and shrink the rail to a restore handle."""
+        collapsed = bool(collapsed)
+        self._rail_collapsed = collapsed
+        self.rail.setVisible(not collapsed)
+        self.rail_panel.setFixedWidth(
+            RAIL_COLLAPSED_WIDTH if collapsed else RAIL_WIDTH
+        )
+        if collapsed:
+            self._toggle_layout.setContentsMargins(2, 8, 2, 0)
+            tip = "Show page panel (Ctrl+B)"
+        else:
+            self._toggle_layout.setContentsMargins(6, 8, 6, 0)
+            tip = "Hide page panel (Ctrl+B)"
+        self.rail_toggle.setToolTip(tip)
+        self.rail_toggle.setAccessibleName("Show page panel" if collapsed else "Hide page panel")
+        self.rail_toggle.setIcon(
+            _chevron_icon("right" if collapsed else "left", self.scheme)
+        )
+
+    def show_rail(self) -> None:
+        self.set_rail_collapsed(False)
+
+    def hide_rail(self) -> None:
+        self.set_rail_collapsed(True)
+
     # -- theme ---------------------------------------------------------
 
     def _resolved_scheme(self) -> str:
@@ -260,6 +359,9 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(build_theme(self.scheme))
         for button, (label, kind) in zip(self.nav_buttons, NAV):
             button.setIcon(_nav_icon(kind, self.scheme))
+        self.rail_toggle.setIcon(
+            _chevron_icon("right" if self._rail_collapsed else "left", self.scheme)
+        )
         self.live_page.set_scheme(self.scheme)
         self.events_page.set_scheme(self.scheme)
         self.people_page.set_scheme(self.scheme)

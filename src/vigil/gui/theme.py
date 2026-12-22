@@ -163,6 +163,25 @@ QWidget#Rail {{
     background: {panel};
     border-right: 1px solid {line};
 }}
+QWidget#RailBody {{
+    background: transparent;
+}}
+QToolButton#RailToggle {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 0;
+    padding: 0;
+}}
+QToolButton#RailToggle:hover {{
+    background: {panel_alt};
+    border-color: {line};
+}}
+QToolButton#RailToggle:pressed {{
+    background: {line};
+}}
+QToolButton#RailToggle:focus {{
+    border-color: {accent};
+}}
 QLabel#StatusOk {{
     color: {accent};
 }}
@@ -173,7 +192,8 @@ QToolButton#RailButton {{
     background: transparent;
     border: 1px solid transparent;
     border-radius: 0;
-    padding: 8px 2px;
+    padding: 6px 1px;
+    font-size: 11px;
     color: {muted};
 }}
 QToolButton#RailButton:hover {{

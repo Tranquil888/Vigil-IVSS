@@ -3,7 +3,14 @@ from types import SimpleNamespace
 
 from tests.gui.fakes import FakeContext
 from vigil.config.models import CameraConfig, VigilConfig
-from vigil.gui.shell import NAV, MainWindow
+from vigil.gui.shell import (
+    NAV,
+    RAIL_BUTTON_HEIGHT,
+    RAIL_BUTTON_WIDTH,
+    RAIL_COLLAPSED_WIDTH,
+    RAIL_WIDTH,
+    MainWindow,
+)
 
 
 def build_window(tmp_path):
@@ -112,5 +119,44 @@ def test_status_bar_warns_when_recognition_is_disabled(qapp, tmp_path):
 
     assert "recognition is disabled" in window.backend_label.text()
     assert window.backend_label.objectName() == "Warning"
+    window._quitting = True
+    window.close()
+
+
+def test_every_navigation_button_has_the_same_fixed_size(qapp, tmp_path):
+    window, _context = build_window(tmp_path)
+    window.show()
+    qapp.processEvents()
+
+    sizes = {(button.width(), button.height()) for button in window.nav_buttons}
+    assert sizes == {(RAIL_BUTTON_WIDTH, RAIL_BUTTON_HEIGHT)}
+    assert all(
+        button.minimumSize() == button.maximumSize() for button in window.nav_buttons
+    )
+    window._quitting = True
+    window.close()
+
+
+def test_page_panel_can_be_hidden_and_restored(qapp, tmp_path):
+    window, _context = build_window(tmp_path)
+    window.show()
+    qapp.processEvents()
+    assert window.rail_panel.width() == RAIL_WIDTH
+    assert not window.rail.isHidden()
+
+    window.rail_toggle.click()
+    qapp.processEvents()
+
+    assert window._rail_collapsed is True
+    assert window.rail.isHidden()
+    assert window.rail_panel.width() == RAIL_COLLAPSED_WIDTH
+    assert "Show page panel" in window.rail_toggle.toolTip()
+
+    window.rail_toggle.click()
+    qapp.processEvents()
+
+    assert window._rail_collapsed is False
+    assert not window.rail.isHidden()
+    assert window.rail_panel.width() == RAIL_WIDTH
     window._quitting = True
     window.close()
