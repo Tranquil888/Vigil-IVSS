@@ -206,18 +206,29 @@ Debian 13 amd64/arm64; on Ubuntu 22.04 / Debian 12 arm64 it resolves PySide6
 
 ## Verification performed
 
-- Wheel-resolution dry runs for every target in the table (amd64 and arm64),
-  both headless and `gui` extras, using pip 26 target-platform checks.
-- Systemd directives checked against the systemd service/exec man pages and
-  the target distro systemd versions.
-- CI (`.github/workflows/ci.yml`) runs:
-  - Windows GUI/full suite on Python 3.9 and 3.12;
-  - headless distro-container matrix (Ubuntu 22.04/24.04/26.04, Debian
-    12/13) on amd64 and arm64 with non-GUI tests, Qt-absence assertions, and
-    CLI/server SIGTERM/SIGHUP smoke checks;
-  - a CPU-only dlib build and backend import check on Ubuntu 24.04;
-  - optional GUI offscreen tests on Ubuntu 24.04.
-- Script syntax: `bash -n deploy/install_linux.sh`.
+Full results and qualification boundaries are recorded in
+`docs/linux-certification.md` (2026-12-23, commit `bcfdc2f`):
+
+- Full non-GUI suites passed in containers on Ubuntu 22.04/24.04/26.04 and
+  Debian 12/13 (`267 passed, 5 skipped` each), along with CLI and
+  `serve` SIGTERM/SIGHUP smoke tests.
+- systemd end-to-end install, start, reload, motion event, service-user
+  management, ownership, `systemd-analyze verify`, stop, and disable passed
+  on Ubuntu 24.04.
+- Ubuntu 24.04 GUI tests passed offscreen and under Xvfb/xcb (46 passed each).
+- RTSP ingest passed with MediaMTX + FFmpeg publishing a real sample clip.
+- dlib 20.0.1 built CPU-only on Ubuntu 24.04 and imported as `dlib_hog`.
+- arm64 wheel resolution and runtime smoke passed; native arm64 CI job is
+  configured.
+- Windows regression passed (`307 passed, 1 skipped`; e2e `13 passed`).
+
+CI (`.github/workflows/ci.yml`) runs:
+- Windows GUI/full suite on Python 3.9 and 3.12;
+- headless distro-container matrix (Ubuntu 22.04/24.04/26.04, Debian
+  12/13) on amd64 and arm64 with non-GUI tests, Qt-absence assertions, and
+  CLI/server SIGTERM/SIGHUP smoke checks;
+- a CPU-only dlib build and backend import check on Ubuntu 24.04;
+- optional GUI offscreen tests on Ubuntu 24.04.
 
 If you are on Windows and want to run the Linux checks locally, start Docker
 Desktop/WSL2 and run the distro containers listed in CI, or let the Linux CI

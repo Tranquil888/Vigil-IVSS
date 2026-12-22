@@ -483,6 +483,8 @@ deploy/       systemd unit and Ubuntu/Debian installer
 `docs/architecture.md` explains the thread model and the queues.
 `docs/linux-server.md` explains headless Debian/Ubuntu install, systemd,
 CLI management, and the verified compatibility matrix.
+`docs/linux-certification.md` records the release certification evidence
+and hardware qualification boundaries.
 `docs/calibration.md` explains threshold selection.
 `docs/models.md` explains the three model files.
 `docs/latency.md` explains the display measurement.
