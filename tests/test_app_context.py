@@ -1,10 +1,12 @@
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
 from sqlalchemy import select
 
 from tests.support import FakeBackend
+from vigil.analysis.backend import MODEL_ID
 from vigil.config.loader import save_config
 from vigil.config.models import (
     CameraConfig,
@@ -342,3 +344,90 @@ def test_context_resolves_a_vault_camera_source(tmp_path):
         assert seen and seen[0] == rtsp
     finally:
         context.shutdown(timeout=3.0)
+
+
+def test_person_photo_import_creates_a_square_face_avatar(tmp_path):
+    context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
+    try:
+        person_id = context.people_store.add("Ann")
+        photo = write_photo(tmp_path / "ann.jpg")
+
+        ok, message = context.add_person_photo(person_id, photo)
+
+        assert ok, message
+        person = context.reader.person(person_id)
+        assert person["avatar_path"]
+        avatar = tmp_path / "people" / ("avatar-person-%d.jpg" % person_id)
+        assert avatar.exists()
+        assert avatar.stat().st_size > 0
+        assert Path(person["avatar_path"]) == avatar
+        assert context.people_store.count_images(person_id) == 1
+    finally:
+        context.shutdown(timeout=1.0)
+
+
+def test_person_metadata_round_trips_through_the_store_and_gallery(tmp_path):
+    context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
+    try:
+        person_id = context.people_store.add("Ann")
+        context.people_store.update(
+            person_id,
+            "Ann",
+            "Family",
+            True,
+            alias="Annie",
+            role="resident",
+            notify_enabled=False,
+            watchlist=True,
+            threshold_override=0.22,
+        )
+        context.add_person_photo(person_id, write_photo(tmp_path / "ann.jpg"))
+        context.remember_person(
+            person_id,
+            "Ann",
+            dict(
+                context.reader.person(person_id),
+                notify_enabled=False,
+                watchlist=True,
+            ),
+        )
+
+        person = context.reader.person(person_id)
+        assert person["alias"] == "Annie"
+        assert person["role"] == "resident"
+        assert person["notify_enabled"] == 0
+        assert person["watchlist"] == 1
+        assert person["threshold_override"] == 0.22
+        assert context.people_meta[person_id]["watchlist"] is True
+        assert context.gallery.score(
+            np.asarray([1.0, 0.0, 0.0], dtype=np.float32)
+        )[0].threshold == 0.22
+    finally:
+        context.shutdown(timeout=1.0)
+
+
+def test_person_photos_with_small_faces_are_imported_after_upscaling(tmp_path):
+    class UpscaleOnlyBackend(FakeBackend):
+        def detect(self, image):
+            self.detect_calls += 1
+            if image.shape[0] >= 160 and image.shape[1] >= 160:
+                return [(40, 40, 60, 60)]
+            return []
+
+    backend = UpscaleOnlyBackend(vector=[1, 0, 0])
+    context = AppContext(build_config(), data_path=tmp_path, backend=backend)
+    try:
+        person_id = context.people_store.add("Ann")
+        image = np.full((90, 90, 3), 110, dtype=np.uint8)
+        photo = tmp_path / "small.jpg"
+        cv2.imwrite(str(photo), image)
+
+        ok, message = context.add_person_photo(person_id, photo)
+
+        assert ok, message
+        assert context.people_store.count_images(person_id) == 1
+        assert context.embeddings.count(MODEL_ID) == 1
+        assert backend.detect_calls >= 2
+        assert context.reader.person(person_id)["avatar_path"]
+    finally:
+        context.shutdown(timeout=1.0)

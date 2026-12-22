@@ -22,14 +22,16 @@ class Notifier(threading.Thread):
         config: Optional[NotifyConfig] = None,
         toast_callback: Optional[Callable[[str, str], None]] = None,
         names: Optional[Dict[int, str]] = None,
+        people_meta: Optional[Dict[int, dict]] = None,
         queue_size: int = 256,
         clock: Callable[[], float] = time.time,
     ) -> None:
         super().__init__(name="vigil-notifier", daemon=True)
         self._config = config or NotifyConfig()
         self._toast = toast_callback
-        # Share the map so a rename from the People page reaches notifications.
+        # Share the maps so a rename from the People page reaches notifications.
         self._names = names if names is not None else {}
+        self._meta = people_meta if people_meta is not None else {}
         self._clock = clock
         self._queue = bus.subscribe(queue_size) if bus is not None else None
         self._bus = bus
@@ -48,6 +50,21 @@ class Notifier(threading.Thread):
         if record.type not in _WORTH_A_TOAST:
             return None
         now = self._clock() if now is None else float(now)
+        if record.type == EventType.KNOWN_FACE and record.person_id is not None:
+            meta = self._meta.get(int(record.person_id)) or {}
+            if not bool(meta.get("notify_enabled", True)):
+                title, body = self._compose(record)
+                notification = NotificationRecord(
+                    event_id=None,
+                    channel="desktop",
+                    status="disabled",
+                    reason="person_notify_off",
+                    title=title,
+                    body=body,
+                )
+                self.disabled += 1
+                self._publish(notification)
+                return notification
         title, body = self._compose(record)
         notification = NotificationRecord(
             event_id=None,
@@ -132,8 +149,26 @@ class Notifier(threading.Thread):
     def _compose(self, record: EventRecord) -> Tuple[str, str]:
         camera = self._camera_name(record.camera_id)
         if record.type == EventType.KNOWN_FACE and record.person_id is not None:
-            name = self._names.get(record.person_id, "Person %d" % record.person_id)
-            return "Vigil: %s" % name, "%s was recognised at %s." % (name, camera)
+            person_id = int(record.person_id)
+            meta = self._meta.get(person_id) or {}
+            name = meta.get("name") or self._names.get(
+                person_id, "Person %d" % person_id
+            )
+            alias = (meta.get("alias") or "").strip()
+            role = str(meta.get("role") or "").strip().lower()
+            watchlist = bool(meta.get("watchlist")) or role == "blocked"
+            suffix = " (%s)" % alias if alias and alias.lower() != name.lower() else ""
+            if watchlist:
+                label = "Blocked" if role == "blocked" else "Watchlist"
+                return (
+                    "Vigil alert: %s" % name,
+                    "%s alert: %s%s was recognised at %s."
+                    % (label, name, suffix, camera),
+                )
+            return (
+                "Vigil: %s" % name,
+                "%s%s was recognised at %s." % (name, suffix, camera),
+            )
         return "Vigil: unknown person", "Someone unknown was seen at %s." % camera
 
     @staticmethod

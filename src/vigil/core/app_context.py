@@ -14,7 +14,7 @@ import cv2
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ..analysis.backend import MODEL_ID, DlibBackend
-from ..analysis.detection import detect_faces
+from ..analysis.detection import crop_face, detect_faces
 from ..analysis.gallery import Gallery
 from ..analysis.pipeline import InferenceWorker, OverlayStore
 from ..analysis.unknowns import StrangerGrouper
@@ -89,13 +89,18 @@ class AppContext:
         self._seed_cameras()
 
         people = self.reader.people()
-        self.names: Dict[int, str] = {int(row["id"]): row["name"] for row in people}
+        self.names: Dict[int, str] = {}
+        self.people_meta: Dict[int, dict] = {}
+        self._sync_people_state(people)
         self.embeddings = EmbeddingStore(self.database.engine)
         self.people_store = PeopleStore(self.database.engine)
         if gallery is not None:
             self.gallery = gallery
         else:
-            self.gallery = Gallery(self.embeddings.gallery(MODEL_ID))
+            self.gallery = Gallery(
+                self.embeddings.gallery(MODEL_ID),
+                thresholds=self._gallery_thresholds(people),
+            )
 
         self._injected_backend = backend is not None
         self._backend_signature = _backend_signature(config, self.data_path)
@@ -157,6 +162,7 @@ class AppContext:
             config=config.notify,
             toast_callback=toast_callback,
             names=self.names,
+            people_meta=self.people_meta,
         )
         self._manager_signature = self.manager.runtime_signature()
 
@@ -286,9 +292,49 @@ class AppContext:
         self.notifier.set_toast_callback(callback)
 
     def rebuild_gallery(self) -> int:
+        rows = self.reader.people()
         vectors = self.embeddings.gallery(MODEL_ID)
-        self.gallery.replace(vectors)
+        self.gallery.replace(vectors, thresholds=self._gallery_thresholds(rows))
+        self._sync_people_state(rows)
         return len(vectors)
+
+    @staticmethod
+    def _person_meta(row) -> dict:
+        return {
+            "id": int(row["id"]),
+            "name": row.get("name") or "",
+            "alias": row.get("alias"),
+            "role": row.get("role") or "resident",
+            "enabled": bool(row.get("enabled", 1)),
+            "notify_enabled": bool(row.get("notify_enabled", 1)),
+            "watchlist": bool(row.get("watchlist", 0)),
+            "threshold_override": row.get("threshold_override"),
+            "avatar_path": row.get("avatar_path"),
+        }
+
+    def _sync_people_state(self, rows) -> None:
+        names: Dict[int, str] = {}
+        meta: Dict[int, dict] = {}
+        for row in rows:
+            person_id = int(row["id"])
+            names[person_id] = row.get("name") or ""
+            meta[person_id] = self._person_meta(row)
+        # Mutate in place: inference and notifier share these dictionaries.
+        self.names.clear()
+        self.names.update(names)
+        self.people_meta.clear()
+        self.people_meta.update(meta)
+
+    @staticmethod
+    def _gallery_thresholds(rows) -> Dict[int, float]:
+        thresholds: Dict[int, float] = {}
+        for row in rows:
+            if not row.get("enabled", 1):
+                continue
+            value = row.get("threshold_override")
+            if value is not None:
+                thresholds[int(row["id"])] = float(value)
+        return thresholds
 
     def _reset_camera_state(self, camera_id: str) -> None:
         """Close this camera's tracklets after a reconnect."""
@@ -302,12 +348,66 @@ class AppContext:
         except Exception:
             log.exception("camera secret could not be removed")
 
-    def remember_person(self, person_id: int, name: Optional[str]) -> None:
-        """Keep the shared name map in step with people edits, for live lookups."""
+    def remember_person(
+        self, person_id: int, name: Optional[str], meta: Optional[dict] = None
+    ) -> None:
+        """Keep the shared name and metadata maps in step with people edits."""
+        pid = int(person_id)
         if name is None:
-            self.names.pop(int(person_id), None)
+            self.names.pop(pid, None)
+            self.people_meta.pop(pid, None)
+            return
+        self.names[pid] = name
+        if meta is None:
+            entry = self.people_meta.setdefault(
+                pid,
+                {
+                    "id": pid,
+                    "name": name,
+                    "alias": None,
+                    "role": "resident",
+                    "enabled": True,
+                    "notify_enabled": True,
+                    "watchlist": False,
+                    "threshold_override": None,
+                    "avatar_path": None,
+                },
+            )
+            entry["name"] = name
         else:
-            self.names[int(person_id)] = name
+            entry = dict(meta)
+            entry["id"] = pid
+            entry["name"] = name
+            self.people_meta[pid] = entry
+
+    def _save_person_avatar(self, person_id: int, image, rect) -> Optional[Path]:
+        """Crop the largest face into the person's square avatar on disk."""
+        try:
+            crop = crop_face(image, rect, size=192)
+            if crop is None:
+                return None
+            directory = people_dir(self.config, self.data_path)
+            directory.mkdir(parents=True, exist_ok=True)
+            target = directory / ("avatar-person-%d.jpg" % int(person_id))
+            ok, encoded = cv2.imencode(
+                ".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 90]
+            )
+            if not ok:
+                return None
+            temporary = target.with_name(target.name + ".tmp")
+            temporary.write_bytes(encoded.tobytes())
+            temporary.replace(target)
+            self.people_store.set_avatar(person_id, str(target))
+            entry = self.people_meta.get(int(person_id))
+            if entry is not None:
+                entry["avatar_path"] = str(target)
+            return target
+        except Exception:
+            log.exception(
+                "avatar save failed",
+                extra={"event": "people.avatar_failed", "person_id": person_id},
+            )
+            return None
 
     def add_person_photo(self, person_id: int, path: Path) -> Tuple[bool, str]:
         """Store a face photo even when the models are not installed yet.
@@ -321,16 +421,25 @@ class AppContext:
             return False, "That file could not be read as an image."
 
         can_embed = bool(getattr(self.backend, "can_embed", False))
-        vector = None
-        largest = None
-        if can_embed:
+        status = getattr(self.backend, "status", None)
+        backend_ready = self.backend is not None and bool(
+            getattr(status, "available", True)
+        )
+        rects = []
+        detection_error = None
+        if backend_ready:
             try:
                 rects = detect_faces(self.backend, image)
             except Exception as err:
-                return False, "Face detection failed: %s" % err
-            if not rects:
+                detection_error = err
+        largest = max(rects, key=lambda rect: int(rect[2]) * int(rect[3])) if rects else None
+
+        vector = None
+        if can_embed:
+            if detection_error is not None:
+                return False, "Face detection failed: %s" % detection_error
+            if largest is None:
                 return False, "No face was found in that photo."
-            largest = max(rects, key=lambda rect: int(rect[2]) * int(rect[3]))
             try:
                 vector = self.backend.embed(image, largest)
             except Exception as err:
@@ -349,6 +458,14 @@ class AppContext:
                 self.embeddings.add(person_id, int(existing["id"]), MODEL_ID, vector)
                 self.rebuild_gallery()
                 return True, "That photo was already on file. The embedding was added."
+            if largest is not None:
+                person = (
+                    self.reader.person(person_id)
+                    if hasattr(self.reader, "person")
+                    else None
+                )
+                if person is not None and not person.get("avatar_path"):
+                    self._save_person_avatar(person_id, image, largest)
             return True, "That photo is already on file for this person."
 
         directory = people_dir(self.config, self.data_path)
@@ -360,6 +477,8 @@ class AppContext:
         image_id = self.people_store.add_image(
             person_id, str(target), digest, quality=quality
         )
+        if largest is not None:
+            self._save_person_avatar(person_id, image, largest)
         if vector is None:
             return (
                 True,
@@ -386,26 +505,55 @@ class AppContext:
             return result
 
         indexed = self.embeddings.image_ids(MODEL_ID)
+        avatar_missing: Dict[int, bool] = {}
+        try:
+            for person in self.reader.people():
+                avatar_missing[int(person["id"])] = not bool(
+                    person.get("avatar_path")
+                )
+        except Exception:
+            pass
+        attempted_avatar = set()
+
         for row in self.people_store.all_images():
             image_id = int(row["id"])
-            if image_id in indexed:
+            person_id = int(row["person_id"])
+            need_embed = image_id not in indexed
+            need_avatar = bool(avatar_missing.get(person_id)) and (
+                person_id not in attempted_avatar
+            )
+            if not need_embed and not need_avatar:
                 result["already"] += 1
                 continue
             try:
                 image = cv2.imread(str(row["path"]))
                 if image is None:
-                    result["failed"] += 1
+                    if need_embed:
+                        result["failed"] += 1
+                    else:
+                        result["already"] += 1
                     continue
                 rects = detect_faces(self.backend, image)
-                if not rects:
+                largest = (
+                    max(rects, key=lambda rect: int(rect[2]) * int(rect[3]))
+                    if rects
+                    else None
+                )
+                if need_avatar and largest is not None:
+                    self._save_person_avatar(person_id, image, largest)
+                    attempted_avatar.add(person_id)
+                    avatar_missing[person_id] = False
+                if not need_embed:
+                    result["already"] += 1
+                    continue
+                if largest is None:
                     result["failed"] += 1
                     continue
-                largest = max(rects, key=lambda rect: int(rect[2]) * int(rect[3]))
                 vector = self.backend.embed(image, largest)
                 if vector is None:
                     result["failed"] += 1
                     continue
-                self.embeddings.add(int(row["person_id"]), image_id, MODEL_ID, vector)
+                self.embeddings.add(person_id, image_id, MODEL_ID, vector)
                 result["embedded"] += 1
             except Exception:
                 result["failed"] += 1

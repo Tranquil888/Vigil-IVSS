@@ -90,6 +90,16 @@ class Reader:
     def people(self) -> List[Dict[str, Any]]:
         return self._rows(select(person).order_by(person.c.name))
 
+    def person(self, person_id: int) -> Optional[Dict[str, Any]]:
+        rows = self._rows(select(person).where(person.c.id == int(person_id)).limit(1))
+        return rows[0] if rows else None
+
+    def snapshot(self, snapshot_id: int) -> Optional[Dict[str, Any]]:
+        rows = self._rows(
+            select(snapshot).where(snapshot.c.id == int(snapshot_id)).limit(1)
+        )
+        return rows[0] if rows else None
+
     def person_images(self, person_id: int) -> List[Dict[str, Any]]:
         return self._rows(
             select(person_image)

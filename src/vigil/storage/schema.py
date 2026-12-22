@@ -22,7 +22,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
 EXPECTED_TABLES = frozenset(
     {
@@ -63,6 +63,12 @@ person = Table(
     Column("name", String(128), nullable=False),
     Column("notes", Text, nullable=True),
     Column("enabled", Integer, nullable=False, default=1),
+    Column("alias", Text, nullable=True),
+    Column("role", String(32), nullable=False, default="resident"),
+    Column("notify_enabled", Integer, nullable=False, default=1),
+    Column("watchlist", Integer, nullable=False, default=0),
+    Column("threshold_override", Float, nullable=True),
+    Column("avatar_path", Text, nullable=True),
     Column("created_at", Float, nullable=False),
     Column("updated_at", Float, nullable=False),
 )
@@ -203,13 +209,45 @@ def make_engine(path: Union[str, Path]) -> Engine:
     return engine
 
 
+# Columns added in schema 2. Older databases get them through ALTER TABLE so
+# an upgrade keeps existing people, photos, and events intact.
+PERSON_MIGRATIONS = (
+    ("alias", "TEXT"),
+    ("role", "VARCHAR(32) NOT NULL DEFAULT 'resident'"),
+    ("notify_enabled", "INTEGER NOT NULL DEFAULT 1"),
+    ("watchlist", "INTEGER NOT NULL DEFAULT 0"),
+    ("threshold_override", "FLOAT"),
+    ("avatar_path", "TEXT"),
+)
+
+
+def _migrate_person_columns(engine: Engine) -> None:
+    with engine.connect() as conn:
+        existing = {
+            row[1]
+            for row in conn.exec_driver_sql("PRAGMA table_info(person)").fetchall()
+        }
+    if not existing:
+        return
+    with engine.begin() as conn:
+        for name, declaration in PERSON_MIGRATIONS:
+            if name in existing:
+                continue
+            conn.exec_driver_sql(
+                "ALTER TABLE person ADD COLUMN %s %s" % (name, declaration)
+            )
+
+
 def create_schema(engine: Engine) -> Engine:
     Path(engine.url.database).parent.mkdir(parents=True, exist_ok=True)
     metadata.create_all(engine)
+    _migrate_person_columns(engine)
     with engine.begin() as conn:
         conn.execute(
             sqlite_insert(schema_meta)
             .values(key="schema_version", value=SCHEMA_VERSION)
-            .on_conflict_do_nothing(index_elements=["key"])
+            .on_conflict_do_update(
+                index_elements=["key"], set_={"value": SCHEMA_VERSION}
+            )
         )
     return engine
