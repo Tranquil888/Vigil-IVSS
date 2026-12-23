@@ -25,7 +25,7 @@ def placeholder_avatar(name: Optional[str], size: int = 64, scheme: str = "dark"
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.fillRect(0, 0, size, size, QColor(colors["panel_alt"]))
-    painter.setPen(QPen(QColor(colors["line"]), 1))
+    painter.setPen(QPen(QColor(colors["muted"]), 1))
     painter.drawRect(0, 0, size - 1, size - 1)
     font = QFont()
     font.setPixelSize(max(11, int(size * 0.32)))
@@ -67,7 +67,7 @@ def avatar_pixmap(
         (size - cropped.height()) // 2,
         cropped,
     )
-    painter.setPen(QPen(QColor(colors["line"]), 1))
+    painter.setPen(QPen(QColor(colors["muted"]), 1))
     painter.drawRect(0, 0, size - 1, size - 1)
     painter.end()
     return fallback

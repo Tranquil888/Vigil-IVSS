@@ -130,7 +130,7 @@ class VideoTile(QWidget):
         painter.fillRect(self.rect(), QColor(colors["bg"]))
 
         if not self.has_signal or self._image is None:
-            painter.setPen(QPen(QColor(colors["line"]), 1))
+            painter.setPen(QPen(QColor(colors["muted"]), 1))
             painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
             painter.setPen(QColor(colors["muted"]))
             painter.drawText(self.rect(), Qt.AlignCenter, "No signal")
@@ -143,7 +143,7 @@ class VideoTile(QWidget):
         painter.fillRect(target, QColor(colors["panel"]))
         painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
         painter.drawImage(target, self._image)
-        painter.setPen(QPen(QColor(colors["line"]), 1))
+        painter.setPen(QPen(QColor(colors["muted"]), 1))
         painter.drawRect(target.adjusted(0, 0, -1, -1))
         self._paint_overlays(painter, target, colors)
         self._paint_camera_tag(painter, target, colors)
@@ -156,7 +156,7 @@ class VideoTile(QWidget):
         width = metrics.horizontalAdvance(label) + 12
         box = QRect(area.left() + 8, area.top() + 8, width, 20)
         painter.fillRect(box, QColor(colors["panel"]))
-        painter.setPen(QPen(QColor(colors["line"]), 1))
+        painter.setPen(QPen(QColor(colors["muted"]), 1))
         painter.drawRect(box)
         painter.setPen(QColor(colors["text"]))
         painter.drawText(box.adjusted(6, 0, 0, 0), Qt.AlignVCenter, label)
@@ -171,7 +171,7 @@ class VideoTile(QWidget):
             return
         box = QRect(area.right() - 8 - width, area.top() + 8, width, 20)
         painter.fillRect(box, QColor(colors["panel"]))
-        painter.setPen(QPen(QColor(colors["line"]), 1))
+        painter.setPen(QPen(QColor(colors["muted"]), 1))
         painter.drawRect(box)
         indicator = QRect(box.left() + 6, box.top() + 7, 6, 6)
         painter.fillRect(

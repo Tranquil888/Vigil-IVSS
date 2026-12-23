@@ -156,12 +156,12 @@ QLabel#Mono {{
 }}
 QFrame#Panel, QWidget#Panel {{
     background: {panel};
-    border: 1px solid {line};
+    border: 1px solid {muted};
     border-radius: 0;
 }}
 QWidget#Rail {{
     background: {panel};
-    border-right: 1px solid {line};
+    border-right: 1px solid {muted};
 }}
 QWidget#RailBody {{
     background: transparent;
@@ -174,7 +174,7 @@ QToolButton#RailToggle {{
 }}
 QToolButton#RailToggle:hover {{
     background: {panel_alt};
-    border-color: {line};
+    border-color: {muted};
 }}
 QToolButton#RailToggle:pressed {{
     background: {line};
@@ -198,6 +198,7 @@ QToolButton#RailButton {{
 }}
 QToolButton#RailButton:hover {{
     background: {panel_alt};
+    border-color: {muted};
     color: {text};
 }}
 QToolButton#RailButton:pressed {{
@@ -214,7 +215,7 @@ QToolButton#RailButton:focus {{
 }}
 QPushButton {{
     background: {panel_alt};
-    border: 1px solid {line};
+    border: 1px solid {muted};
     border-radius: 0;
     padding: 6px 12px;
     color: {text};
@@ -260,7 +261,7 @@ QPushButton#Danger:pressed {{
 }}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{
     background: {panel};
-    border: 1px solid {line};
+    border: 1px solid {muted};
     border-radius: 0;
     padding: 5px 8px;
     selection-background-color: {accent};
@@ -273,28 +274,29 @@ QPlainTextEdit:focus, QTextEdit:focus {{
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled,
 QDoubleSpinBox:disabled, QPlainTextEdit:disabled {{
     background: {panel_alt};
+    border-color: {line};
     color: {muted};
 }}
 QComboBox QAbstractItemView {{
     background: {panel};
-    border: 1px solid {line};
-    selection-background-color: {panel_alt};
+    border: 1px solid {muted};
+    selection-background-color: {line};
     selection-color: {text};
 }}
 QTableWidget, QTableView, QListWidget, QTreeWidget {{
     background: {panel};
     alternate-background-color: {panel_alt};
-    border: 1px solid {line};
+    border: 1px solid {muted};
     border-radius: 0;
-    gridline-color: {line};
-    selection-background-color: {panel_alt};
+    gridline-color: {muted};
+    selection-background-color: {line};
     selection-color: {text};
 }}
 QListWidget::item, QTableWidget::item {{
     padding: 5px 6px;
 }}
 QListWidget::item:selected, QTableWidget::item:selected {{
-    background: {panel_alt};
+    background: {line};
     color: {text};
 }}
 QListWidget:focus, QTableWidget:focus, QTableView:focus {{
@@ -302,9 +304,10 @@ QListWidget:focus, QTableWidget:focus, QTableView:focus {{
 }}
 QHeaderView::section {{
     background: {panel_alt};
-    color: {muted};
+    color: {text};
     border: none;
-    border-bottom: 1px solid {line};
+    border-right: 1px solid {muted};
+    border-bottom: 1px solid {muted};
     padding: 6px 8px;
     font-weight: 600;
 }}
@@ -313,7 +316,7 @@ QScrollArea {{
     border: none;
 }}
 QSplitter::handle {{
-    background: {line};
+    background: {muted};
     border: none;
 }}
 QSplitter::handle:horizontal {{
@@ -327,13 +330,13 @@ QSplitter::handle:hover, QSplitter::handle:pressed {{
 }}
 QLabel#SnapshotPreview {{
     background: {panel_alt};
-    border: 1px solid {line};
+    border: 1px solid {muted};
     border-radius: 0;
     color: {muted};
 }}
 QWidget#TilePlaceholder {{
     background: {bg};
-    border: 1px solid {line};
+    border: 1px solid {muted};
 }}
 QScrollBar:vertical {{
     background: {bg};
@@ -341,12 +344,12 @@ QScrollBar:vertical {{
     margin: 0;
 }}
 QScrollBar::handle:vertical {{
-    background: {line};
+    background: {muted};
     border-radius: 0;
     min-height: 24px;
 }}
 QScrollBar::handle:vertical:hover {{
-    background: {muted};
+    background: {text};
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0;
@@ -357,16 +360,19 @@ QScrollBar:horizontal {{
     margin: 0;
 }}
 QScrollBar::handle:horizontal {{
-    background: {line};
+    background: {muted};
     border-radius: 0;
     min-width: 24px;
+}}
+QScrollBar::handle:horizontal:hover {{
+    background: {text};
 }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
     width: 0;
 }}
 QProgressBar {{
     background: {panel};
-    border: 1px solid {line};
+    border: 1px solid {muted};
     border-radius: 0;
     text-align: center;
     color: {muted};
@@ -380,7 +386,7 @@ QCheckBox {{
 QCheckBox::indicator {{
     width: 16px;
     height: 16px;
-    border: 1px solid {line};
+    border: 1px solid {muted};
     border-radius: 0;
     background: {panel};
 }}
@@ -402,7 +408,7 @@ QRadioButton {{
 QRadioButton::indicator {{
     width: 14px;
     height: 14px;
-    border: 1px solid {line};
+    border: 1px solid {muted};
     border-radius: 0;
     background: {panel};
 }}
@@ -426,12 +432,12 @@ QSlider::handle:horizontal {{
 QToolTip {{
     background: {panel};
     color: {text};
-    border: 1px solid {line};
+    border: 1px solid {muted};
     padding: 4px 6px;
 }}
 QMenu {{
     background: {panel};
-    border: 1px solid {line};
+    border: 1px solid {muted};
 }}
 QMenu::item {{
     padding: 6px 20px;
@@ -443,7 +449,7 @@ QMenu::item:selected {{
 QStatusBar {{
     background: {panel};
     color: {muted};
-    border-top: 1px solid {line};
+    border-top: 1px solid {muted};
 }}
 """
     return base.format(**colors)

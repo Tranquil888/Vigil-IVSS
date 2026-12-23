@@ -4,10 +4,13 @@ from pathlib import Path
 import pytest
 
 from vigil.gui.theme import (
+    DARK,
+    LIGHT,
     PALETTES,
     TEXT_PAIRS,
     build_theme,
     contrast_ratio,
+    palette,
 )
 
 
@@ -93,3 +96,63 @@ def test_check_indicator_has_a_real_image(scheme):
     )
     assert icon.is_file()
     assert icon.stat().st_size > 0
+
+
+def _rule(qss: str, header: str) -> str:
+    assert header in qss, "missing rule %r" % header
+    return qss.split(header, 1)[1].split("}", 1)[0]
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_high_contrast_fields_panels_and_grids_use_the_bright_border(scheme):
+    qss = build_theme(scheme)
+    border = palette(scheme)["muted"]
+
+    inputs = _rule(
+        qss,
+        "QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, "
+        "QTextEdit {",
+    )
+    assert "border: 1px solid %s" % border in inputs
+
+    panel = _rule(qss, "QFrame#Panel, QWidget#Panel {")
+    assert "border: 1px solid %s" % border in panel
+
+    tables = _rule(qss, "QTableWidget, QTableView, QListWidget, QTreeWidget {")
+    assert "border: 1px solid %s" % border in tables
+    assert "gridline-color: %s" % border in tables
+
+    splitter = _rule(qss, "QSplitter::handle {")
+    assert "background: %s" % border in splitter
+
+    checkbox = _rule(qss, "QCheckBox::indicator {")
+    assert "border: 1px solid %s" % border in checkbox
+
+
+def test_theme_color_palette_stays_unchanged():
+    assert DARK == {
+        "bg": "#0B0D0F",
+        "panel": "#15181B",
+        "panel_alt": "#1E2225",
+        "line": "#2E3337",
+        "text": "#E9ECEE",
+        "muted": "#A6ADB3",
+        "accent": "#34D058",
+        "accent_fill": "#34D058",
+        "warn": "#F05252",
+        "danger": "#F05252",
+        "on_accent": "#07110A",
+    }
+    assert LIGHT == {
+        "bg": "#F2F3F2",
+        "panel": "#FFFFFF",
+        "panel_alt": "#E9EBE9",
+        "line": "#C7CBC7",
+        "text": "#15181A",
+        "muted": "#555C60",
+        "accent": "#0B6B2E",
+        "accent_fill": "#1FA84F",
+        "warn": "#B42318",
+        "danger": "#B42318",
+        "on_accent": "#07110A",
+    }
