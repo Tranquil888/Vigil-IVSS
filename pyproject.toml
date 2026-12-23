@@ -55,6 +55,7 @@ markers = [
     "gpu: requires a working CUDA dlib build",
     "models: requires downloaded dlib model files",
     "gui: requires a Qt platform plugin",
+    "insightface: requires InsightFace and a local model pack",
     "e2e: end-to-end tests with real threads and a synthetic video",
 ]
 

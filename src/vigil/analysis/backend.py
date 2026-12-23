@@ -29,6 +29,9 @@ class BackendStatus:
     detector: str
     reason: str
     cudnn: bool = False
+    provider: str = ""
+    model: str = ""
+    recognition: bool = True
 
 
 def _cuda_available(dlib) -> bool:
@@ -60,7 +63,13 @@ def _cudnn_available() -> bool:
     return False
 
 
-def probe_backend(face: FaceConfig, models_dir: Path) -> BackendStatus:
+def probe_backend(
+    face: FaceConfig, models_dir: Path, device: str = "auto"
+) -> BackendStatus:
+    if face.detector == "insightface":
+        from .insightface_backend import probe_insightface
+
+        return probe_insightface(face, models_dir, device=device)
     if face.detector == "none":
         return BackendStatus(
             False, False, "none", "face recognition is disabled in config"
@@ -105,7 +114,37 @@ def probe_backend(face: FaceConfig, models_dir: Path) -> BackendStatus:
     return BackendStatus(True, cuda, detector, "; ".join(notes), cudnn)
 
 
+def backend_model_id(face: FaceConfig) -> str:
+    if face.detector == "insightface":
+        from .insightface_backend import insightface_model_id
+
+        return insightface_model_id(face.insightface_model)
+    return MODEL_ID
+
+
+def create_backend(face: FaceConfig, models_dir: Path, device: str = "auto"):
+    """Build the configured face backend, importing optional packages lazily."""
+    if face.detector == "insightface":
+        from .insightface_backend import InsightFaceBackend
+
+        return InsightFaceBackend(
+            Path(models_dir),
+            model=face.insightface_model,
+            device=device,
+            det_size=face.insightface_det_size,
+            det_thresh=face.insightface_det_thresh,
+        )
+    return DlibBackend(
+        Path(models_dir),
+        detector=face.detector,
+        device=device,
+        max_detect_side=face.max_detect_side,
+    )
+
+
 class DlibBackend:
+    model_id = MODEL_ID
+
     def __init__(
         self,
         models_dir: Path,
