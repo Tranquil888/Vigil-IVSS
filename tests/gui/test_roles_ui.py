@@ -59,6 +59,56 @@ def test_people_page_refreshes_role_choices_after_management(qapp, tmp_path):
         window.close()
 
 
+def test_manage_roles_stays_enabled_when_no_person_matches(qapp, tmp_path):
+    window, _context = build_window(tmp_path)
+    try:
+        page = window.people_page
+        page.search_edit.setText("no such person")
+        assert not page.name_edit.isEnabled()
+        assert page.manage_roles_button.isEnabled()
+    finally:
+        window._quitting = True
+        window.close()
+
+
+def test_people_page_does_not_overwrite_an_unknown_role(qapp, tmp_path):
+    config = VigilConfig(
+        cameras=[CameraConfig(id="front", name="Front door", source="0")]
+    )
+    context = FakeContext(config)
+    context.people_store._rows[1]["role"] = "ghost"
+    window = MainWindow(context, config, config_path=tmp_path / "config.toml")
+    try:
+        page = window.people_page
+        assert page.role_combo.currentData() == "ghost"
+        assert "unknown role" in page.role_hint.text().lower()
+
+        page.alias_edit.setText("Annie")
+        page.save_person()
+
+        assert context.people_store._rows[1]["role"] == "ghost"
+        assert page.feedback.objectName() == "FeedbackError"
+        assert "unknown role" in page.feedback.text().lower()
+    finally:
+        window._quitting = True
+        window.close()
+
+
+def test_role_dialog_renders_labels_as_plain_text(qapp):
+    roles = FakeRoleStore()
+    dialog = RoleManagerDialog(roles)
+    try:
+        dialog.new_role()
+        dialog.label_edit.setText("<b>Bold</b>")
+        dialog.slug_edit.setText("bold")
+        assert dialog.add_role() is True
+        assert "<b>Bold</b>" in dialog.feedback.text()
+        assert dialog.feedback.textFormat() == Qt.PlainText
+        assert dialog.hint_label.textFormat() == Qt.PlainText
+    finally:
+        dialog.close()
+
+
 def test_role_dialog_adds_updates_and_deletes_custom_roles(qapp, monkeypatch):
     people = FakePeopleStore()
     roles = FakeRoleStore(people)

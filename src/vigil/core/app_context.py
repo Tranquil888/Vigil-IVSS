@@ -325,9 +325,12 @@ class AppContext:
         self._sync_people_state(rows)
         return len(rows)
 
-    def _role_info(self, role) -> dict:
+    def _role_info(self, role, role_map: Optional[Dict[str, dict]] = None) -> dict:
         value = str(role or "resident").strip().lower() or "resident"
-        found = self.roles.get(value)
+        if role_map is not None:
+            found = role_map.get(value)
+        else:
+            found = self.roles.get(value)
         if found is not None:
             return found
         return {
@@ -337,8 +340,8 @@ class AppContext:
             "builtin": False,
         }
 
-    def _person_meta(self, row) -> dict:
-        role = self._role_info(row.get("role"))
+    def _person_meta(self, row, role_map: Optional[Dict[str, dict]] = None) -> dict:
+        role = self._role_info(row.get("role"), role_map)
         return {
             "id": int(row["id"]),
             "name": row.get("name") or "",
@@ -356,10 +359,16 @@ class AppContext:
     def _sync_people_state(self, rows) -> None:
         names: Dict[int, str] = {}
         meta: Dict[int, dict] = {}
+        try:
+            role_map = {
+                str(item["slug"]): item for item in self.roles.list()
+            }
+        except Exception:
+            role_map = None
         for row in rows:
             person_id = int(row["id"])
             names[person_id] = row.get("name") or ""
-            meta[person_id] = self._person_meta(row)
+            meta[person_id] = self._person_meta(row, role_map)
         # Mutate in place: inference and notifier share these dictionaries.
         self.names.clear()
         self.names.update(names)

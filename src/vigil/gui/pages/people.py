@@ -33,14 +33,6 @@ from ..widgets.avatar import avatar_icon, avatar_pixmap
 from ..widgets.roles import RoleManagerDialog
 from .base import Page
 
-ROLE_CHOICES = (
-    ("Resident", "resident"),
-    ("Visitor", "visitor"),
-    ("Staff", "staff"),
-    ("Blocked", "blocked"),
-)
-
-
 class PeoplePage(Page):
     def __init__(self, context, parent: Optional[QWidget] = None) -> None:
         super().__init__(
@@ -311,7 +303,6 @@ class PeoplePage(Page):
             self.name_edit,
             self.alias_edit,
             self.role_combo,
-            self.manage_roles_button,
             self.notes_edit,
             self.enabled_box,
             self.notify_box,
@@ -364,6 +355,8 @@ class PeoplePage(Page):
             if role.get("builtin"):
                 tip += " (built-in)"
             self.role_combo.setItemData(index, tip, Qt.ToolTipRole)
+        if current and self.role_combo.findData(current) < 0:
+            self.role_combo.addItem("%s (unknown role)" % current, current)
         if current:
             index = self.role_combo.findData(current)
             if index >= 0:
@@ -374,7 +367,16 @@ class PeoplePage(Page):
         self._update_role_hint()
 
     def _update_role_hint(self, _index: int = -1) -> None:
-        role = self._role_info(self.role_combo.currentData())
+        slug = self.role_combo.currentData()
+        known = any(
+            role.get("slug") == slug for role in self._role_choices()
+        )
+        if not known:
+            self.role_hint.setText(
+                "Unknown role: choose a valid role before saving."
+            )
+            return
+        role = self._role_info(slug)
         if role.get("alert"):
             self.role_hint.setText("Role alert: sightings raise an alert.")
         else:
@@ -397,12 +399,16 @@ class PeoplePage(Page):
         if self._role_store is None or not hasattr(self._role_store, "list"):
             self._report(False, "Role management is not available.")
             return
-        dialog = RoleManagerDialog(
-            self._role_store,
-            on_changed=self._on_roles_changed,
-            parent=self.window() or self,
-        )
-        dialog.exec()
+        try:
+            dialog = RoleManagerDialog(
+                self._role_store,
+                on_changed=self._on_roles_changed,
+                parent=self.window() or self,
+            )
+            dialog.exec()
+        except Exception as err:
+            self._report(False, "Could not open role management: %s" % err)
+            return
         self._reload_roles()
         self.refresh()
 
@@ -448,7 +454,13 @@ class PeoplePage(Page):
         self.watchlist_box.setChecked(bool(person.get("watchlist", 0)))
         role = person.get("role") or "resident"
         role_index = self.role_combo.findData(role)
-        self.role_combo.setCurrentIndex(role_index if role_index >= 0 else 0)
+        if role_index < 0:
+            self.role_combo.blockSignals(True)
+            self.role_combo.addItem("%s (unknown role)" % role, role)
+            role_index = self.role_combo.count() - 1
+            self.role_combo.blockSignals(False)
+        self.role_combo.setCurrentIndex(role_index)
+        self._update_role_hint()
         threshold = person.get("threshold_override")
         self.threshold_spin.setValue(float(threshold) if threshold is not None else 0.0)
 

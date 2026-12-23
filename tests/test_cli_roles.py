@@ -123,3 +123,13 @@ def test_roles_cli_refuses_bad_slug_and_unknown_update(tmp_path):
     )
     assert code == 1
     assert "does not exist" in err.lower()
+
+
+def test_roles_cli_update_requires_an_option(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text("", encoding="utf-8")
+    data = tmp_path / "data"
+    base = ["--config", str(config), "--data-dir", str(data)]
+    code, out, err = run_cli(["roles", "update", "resident"] + base, make_factory())
+    assert code == 2
+    assert "specify" in err.lower()

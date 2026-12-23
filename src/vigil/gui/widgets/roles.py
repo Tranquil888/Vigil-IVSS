@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from html import escape
 from typing import Callable, Optional
 
 from PySide6.QtCore import Qt
@@ -89,11 +90,13 @@ class RoleManagerDialog(QDialog):
         self.hint_label = QLabel("")
         self.hint_label.setObjectName("Muted")
         self.hint_label.setWordWrap(True)
+        self.hint_label.setTextFormat(Qt.PlainText)
         editor_layout.addWidget(self.hint_label)
 
         self.feedback = QLabel("")
         self.feedback.setObjectName("FeedbackInfo")
         self.feedback.setWordWrap(True)
+        self.feedback.setTextFormat(Qt.PlainText)
         self.feedback.setVisible(False)
         self.feedback.setAccessibleName("Role action status")
         editor_layout.addWidget(self.feedback)
@@ -137,7 +140,11 @@ class RoleManagerDialog(QDialog):
 
     def refresh(self, select: Optional[str] = None) -> None:
         target = select if select is not None else self._current_slug
-        roles = self.role_store.list()
+        try:
+            roles = self.role_store.list()
+        except Exception as err:
+            roles = []
+            self._report(False, "Could not read roles: %s" % err)
         self.list_widget.blockSignals(True)
         self.list_widget.clear()
         row_to_select = -1
@@ -183,7 +190,11 @@ class RoleManagerDialog(QDialog):
 
     def _sync_editor(self) -> None:
         slug = self._current_slug
-        role = self.role_store.get(slug) if slug else None
+        try:
+            role = self.role_store.get(slug) if slug else None
+        except Exception as err:
+            role = None
+            self._report(False, "Could not read the role: %s" % err)
         if role is None:
             self.label_edit.clear()
             self.slug_edit.clear()
@@ -309,7 +320,7 @@ class RoleManagerDialog(QDialog):
             self,
             "Delete role",
             "Delete role %s? Any person assigned to it will be moved to "
-            "Resident." % role["label"],
+            "Resident." % escape(str(role["label"])),
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )

@@ -42,6 +42,20 @@ def test_schema_2_person_columns_exist(engine):
     }.issubset(columns)
 
 
+def test_schema_3_creates_the_role_table(engine):
+    from vigil.storage.schema import role
+
+    assert "role" in inspect(engine).get_table_names()
+    with engine.connect() as conn:
+        version = conn.exec_driver_sql(
+            "SELECT value FROM schema_meta WHERE key='schema_version'"
+        ).scalar()
+    assert version == "3"
+    assert {"slug", "label", "alert", "created_at"} <= {
+        column["name"] for column in inspect(engine).get_columns(role.name)
+    }
+
+
 def test_schema_migrates_a_version_1_person_table(tmp_path):
     engine = make_engine(tmp_path / "old.db")
     with engine.begin() as conn:

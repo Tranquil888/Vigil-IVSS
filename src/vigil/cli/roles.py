@@ -5,8 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from pathlib import Path
-
 from ..paths import db_path
 from ..storage.db import Database
 from ..storage.roles import RoleStore
@@ -115,6 +113,12 @@ def cmd_roles_add(config, data_path, args, context_factory=None) -> int:
 
 
 def cmd_roles_update(config, data_path, args, context_factory=None) -> int:
+    if args.label is None and args.alert is None:
+        print(
+            "Vigil: specify --label, --alert, or --no-alert.",
+            file=sys.stderr,
+        )
+        return 2
     context = None
     try:
         context = _open_context(config, data_path, context_factory)
