@@ -234,12 +234,12 @@ InsightFace CPU fallback ran detection at p50 14.9 ms / p95 21.3 ms with a
 0.66 s init, still enough for ~9 streams at 5 FPS on this CPU.
 
 Four-camera probe (`data/latency-1080p`, 4 cameras x 5 analysis FPS, 10 s):
-197 inference frames, 0 drops, 0 errors, display p50 31 ms / p95 47 ms / p99
-63 ms, matching the existing display-latency budget. The inference worker
-processed the 4-stream demand (about 20 frames/s) with large headroom. Process
-RSS grew to ~1.2 GB with the CUDA provider (mostly ONNX Runtime/CUDA runtime);
-measured GPU memory increase was roughly 0.2-0.3 GB for the two active
-sessions.
+197-200 inference frames across repeat runs, 0 drops, 0 errors, display p50
+31 ms / p95 47 ms / p99 63 ms, matching the existing display-latency budget.
+The inference worker processed the 4-stream demand (about 20 frames/s) with
+large headroom. Process RSS grew to ~1.2-1.35 GB with the CUDA provider (mostly
+ONNX Runtime/CUDA runtime); measured GPU memory increase was roughly 0.1-0.3 GB
+for the two active sessions.
 
 ### Scope and limits
 

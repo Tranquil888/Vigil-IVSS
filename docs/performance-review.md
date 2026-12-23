@@ -285,11 +285,12 @@ ONNX Runtime GPU 1.19.2).
   3.6-3.8 ms embedding p50 / 3.8-5.2 ms p95, 13.0-15.8 ms per-frame p95, and
   12-15 estimated 5-FPS streams at p95 across repeat runs. dlib CNN detected no
   faces on the same frames and took 12.5-13.6 ms detect p50 / 18.3-23.6 ms p95.
-- Four-camera 1080p probe (4 x 5 FPS, 10 s): 197 inference frames, 0 drops,
-  0 errors, display p50/p95/p99 31/47/63 ms, within the display budget.
+- Four-camera 1080p probe (4 x 5 FPS, 10 s): 197-200 inference frames across
+  runs, 0 drops, 0 errors, display p50/p95/p99 31/47/63 ms, within the display
+  budget.
 - CPU fallback on 40 1080p frames: detect p50/p95 14.9/21.3 ms, init 0.66 s,
-  ~9 estimated streams at 5 FPS; GPU RSS ~1.2 GB process with CUDA runtime,
-  GPU memory delta roughly 0.2-0.3 GB.
+  ~9 estimated streams at 5 FPS; GPU RSS ~1.2-1.35 GB process with CUDA
+  runtime, GPU memory delta roughly 0.1-0.3 GB.
 
 ### Residual limits
 
