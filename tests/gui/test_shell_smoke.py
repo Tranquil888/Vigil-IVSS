@@ -138,11 +138,15 @@ def test_every_navigation_button_has_the_same_fixed_size(qapp, tmp_path):
 
 
 def test_page_panel_can_be_hidden_and_restored(qapp, tmp_path):
+    from PySide6.QtCore import QPoint
+
     window, _context = build_window(tmp_path)
     window.show()
     qapp.processEvents()
     assert window.rail_panel.width() == RAIL_WIDTH
     assert not window.rail.isHidden()
+    start_position = window.rail_toggle.mapTo(window, QPoint(0, 0))
+    start_size = window.rail_toggle.size()
 
     window.rail_toggle.click()
     qapp.processEvents()
@@ -151,6 +155,8 @@ def test_page_panel_can_be_hidden_and_restored(qapp, tmp_path):
     assert window.rail.isHidden()
     assert window.rail_panel.width() == RAIL_COLLAPSED_WIDTH
     assert "Show page panel" in window.rail_toggle.toolTip()
+    assert window.rail_toggle.mapTo(window, QPoint(0, 0)) == start_position
+    assert window.rail_toggle.size() == start_size
 
     window.rail_toggle.click()
     qapp.processEvents()
@@ -158,5 +164,7 @@ def test_page_panel_can_be_hidden_and_restored(qapp, tmp_path):
     assert window._rail_collapsed is False
     assert not window.rail.isHidden()
     assert window.rail_panel.width() == RAIL_WIDTH
+    assert window.rail_toggle.mapTo(window, QPoint(0, 0)) == start_position
+    assert window.rail_toggle.size() == start_size
     window._quitting = True
     window.close()

@@ -180,9 +180,15 @@ class MainWindow(QMainWindow):
         panel_layout = QVBoxLayout(self.rail_panel)
         panel_layout.setContentsMargins(0, 0, 0, 0)
         panel_layout.setSpacing(0)
+        self._panel_layout = panel_layout
 
-        self._toggle_layout = QHBoxLayout()
-        self._toggle_layout.setContentsMargins(6, 8, 6, 0)
+        # The toggle owns a fixed-height host pinned to the top-left, so it
+        # keeps the exact same window position whether the rail is open or
+        # collapsed to its restore strip.
+        self._toggle_host = QWidget()
+        self._toggle_host.setFixedHeight(36)
+        self._toggle_layout = QHBoxLayout(self._toggle_host)
+        self._toggle_layout.setContentsMargins(2, 8, 2, 0)
         self._toggle_layout.setSpacing(0)
         self.rail_toggle = QToolButton()
         self.rail_toggle.setObjectName("RailToggle")
@@ -191,10 +197,9 @@ class MainWindow(QMainWindow):
         self.rail_toggle.setToolTip("Hide page panel (Ctrl+B)")
         self.rail_toggle.setAccessibleName("Hide page panel")
         self.rail_toggle.clicked.connect(self.toggle_rail)
+        self._toggle_layout.addWidget(self.rail_toggle, 0, Qt.AlignLeft)
         self._toggle_layout.addStretch(1)
-        self._toggle_layout.addWidget(self.rail_toggle)
-        self._toggle_layout.addStretch(1)
-        panel_layout.addLayout(self._toggle_layout)
+        panel_layout.addWidget(self._toggle_host)
 
         self.rail = QWidget()
         self.rail.setObjectName("RailBody")
@@ -202,6 +207,8 @@ class MainWindow(QMainWindow):
         rail_layout.setContentsMargins(10, 6, 10, 12)
         rail_layout.setSpacing(6)
         panel_layout.addWidget(self.rail, 1)
+        panel_layout.addStretch(0)
+        self._rail_tail_stretch = panel_layout.count() - 1
 
         self.rail_shortcut = QShortcut(QKeySequence("Ctrl+B"), self)
         self.rail_shortcut.activated.connect(self.toggle_rail)
@@ -303,11 +310,10 @@ class MainWindow(QMainWindow):
         self.rail_panel.setFixedWidth(
             RAIL_COLLAPSED_WIDTH if collapsed else RAIL_WIDTH
         )
+        self._panel_layout.setStretch(self._rail_tail_stretch, 1 if collapsed else 0)
         if collapsed:
-            self._toggle_layout.setContentsMargins(2, 8, 2, 0)
             tip = "Show page panel (Ctrl+B)"
         else:
-            self._toggle_layout.setContentsMargins(6, 8, 6, 0)
             tip = "Hide page panel (Ctrl+B)"
         self.rail_toggle.setToolTip(tip)
         self.rail_toggle.setAccessibleName("Show page panel" if collapsed else "Hide page panel")
