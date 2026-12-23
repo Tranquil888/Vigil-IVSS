@@ -48,6 +48,10 @@ class StrangerGrouper:
         self.window_s = float(window_s)
         self.threshold = float(threshold)
 
+    def clear(self) -> None:
+        """Drop live clusters while keeping ids monotonic for the database."""
+        self._clusters.clear()
+
     def assign(self, camera_id: str, vector: np.ndarray, now: float) -> UnknownAssignment:
         query = _normalize(vector)
         best: Optional[_Cluster] = None
@@ -62,6 +66,8 @@ class StrangerGrouper:
 
         for cluster in self._clusters.values():
             if cluster.camera_id != camera_id:
+                continue
+            if cluster.centroid.shape != query.shape:
                 continue
             distance = float(np.linalg.norm(cluster.centroid - query))
             if distance <= best_distance:

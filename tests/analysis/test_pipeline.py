@@ -207,3 +207,54 @@ def test_a_reconnect_closes_only_that_cameras_tracklets():
     assert [record.camera_id for record in bus.records] == ["front"]
     assert not [key for key in worker._states if key[0] == "front"]
     assert [key for key in worker._states if key[0] == "back"]
+
+
+class InsightFaceFakeBackend(FakeBackend):
+    model_id = "insightface_buffalo_s"
+
+
+def gallery_with_distance(distance):
+    vector = np.array([0.75, float(np.sqrt(1.0 - 0.75 * 0.75)), 0.0], dtype=np.float32)
+    gallery = Gallery()
+    gallery.add(1, vector)
+    return gallery
+
+
+def test_insightface_backend_uses_its_calibrated_thresholds():
+    face_gallery = gallery_with_distance(0.707)
+    worker, _bus = make_worker(
+        InsightFaceFakeBackend(vector=[1, 0, 0]), gallery=face_gallery
+    )
+    assert worker._face.known_threshold == 0.95
+    assert worker._face.unknown_threshold == 1.10
+    assert worker._face.margin == 0.08
+    assert worker._grouper.threshold == 0.90
+
+    events = []
+    for index in range(2):
+        events += worker.process(frame(index, index * 0.2))
+    events += worker.process(frame(9, 5.0))
+    assert len(events) == 1
+    assert events[0].type == "known_face"
+    assert events[0].person_id == 1
+
+
+def test_insightface_reconfigure_keeps_effective_thresholds_in_sync():
+    worker, _bus = make_worker(InsightFaceFakeBackend(vector=[1, 0, 0]))
+    worker._config.face.insightface_known_threshold = 0.90
+    worker._config.face.insightface_unknown_threshold = 1.05
+    worker._config.face.insightface_margin = 0.07
+    worker._config.face.insightface_unknown_merge_threshold = 0.85
+    worker.reconfigure(worker._config)
+    assert worker._face.known_threshold == 0.90
+    assert worker._face.unknown_threshold == 1.05
+    assert worker._face.margin == 0.07
+    assert worker._grouper.threshold == 0.85
+
+
+def test_insightface_unknown_cluster_records_its_model_id():
+    worker, bus = make_worker(InsightFaceFakeBackend(vector=[0, 1, 0]))
+    worker.process(frame(0, 0.0))
+    events = worker.process(frame(9, 5.0))
+    assert len(events) == 1
+    assert events[0].detail["unknown_cluster"]["model_id"] == "insightface_buffalo_s"

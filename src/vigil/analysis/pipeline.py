@@ -26,6 +26,7 @@ from ..core.records import (
 )
 from ..storage.embeddings import to_blob
 from .backend import MODEL_ID
+from .thresholds import effective_face_config
 from .decisions import (
     ObservationVote,
     TrackletDecision,
@@ -128,10 +129,14 @@ class InferenceWorker(threading.Thread):
         super().__init__(name="vigil-inference", daemon=True)
         self._queue = queue
         self._config = config or VigilConfig()
-        self._face: FaceConfig = self._config.face
         self._backend = backend
+        self._face = effective_face_config(self._config.face, self._model_id())
         self._gallery = gallery or Gallery()
         self._grouper = grouper or StrangerGrouper(
+            self._face.unknown_merge_window_s,
+            self._face.unknown_merge_threshold,
+        )
+        self._grouper.configure(
             self._face.unknown_merge_window_s,
             self._face.unknown_merge_threshold,
         )
@@ -216,7 +221,24 @@ class InferenceWorker(threading.Thread):
         self._finalise_all()
 
     def set_backend(self, backend) -> None:
+        old_model = self._model_id()
         self._backend = backend
+        self._config_face_refresh(old_model)
+
+    def _config_face_refresh(self, old_model: Optional[str] = None) -> None:
+        self._face = effective_face_config(self._config.face, self._model_id())
+        self._grouper.configure(
+            self._face.unknown_merge_window_s,
+            self._face.unknown_merge_threshold,
+        )
+        if old_model is not None and old_model != self._model_id():
+            self._grouper.clear()
+
+    def clear_grouper(self) -> None:
+        self._grouper.clear()
+
+    def _model_id(self) -> str:
+        return str(getattr(self._backend, "model_id", MODEL_ID) or MODEL_ID)
 
     def request_camera_reset(self, camera_id: str) -> None:
         """Close this camera's tracklets on the worker thread.
@@ -251,7 +273,7 @@ class InferenceWorker(threading.Thread):
     def reconfigure(self, config: VigilConfig) -> None:
         """Adopt live config edits. Existing tracklets keep their state."""
         self._config = config
-        self._face = config.face
+        self._face = effective_face_config(config.face, self._model_id())
         self._cameras = {camera.id: camera for camera in config.cameras}
         # Keep the live clusters. Replacing the grouper would restart its id
         # counter and collide with cluster rows already in the database.
@@ -465,7 +487,7 @@ class InferenceWorker(threading.Thread):
                     "last_seen": assignment.last_seen,
                     "n_visits": assignment.n_visits,
                     "centroid": to_blob(assignment.centroid),
-                    "model_id": MODEL_ID,
+                    "model_id": self._model_id(),
                 }
 
         if event_type in (EventType.KNOWN_FACE, EventType.STRANGER):

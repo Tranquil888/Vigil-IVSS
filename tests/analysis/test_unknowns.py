@@ -74,3 +74,20 @@ def test_expired_clusters_are_dropped_to_bound_memory():
 
     assert second.id != first.id
     assert grouper.cluster_count() == 1
+
+
+def test_stranger_grouper_ignores_clusters_from_another_embedding_space():
+    grouper = StrangerGrouper(window_s=60.0, threshold=0.9)
+    first = grouper.assign("front", np.ones(128, dtype=np.float32) / np.sqrt(128), 0.0)
+    second = grouper.assign("front", np.ones(512, dtype=np.float32) / np.sqrt(512), 1.0)
+    assert first.id != second.id
+    assert second.is_new is True
+
+
+def test_stranger_grouper_clear_keeps_monotonic_ids():
+    grouper = StrangerGrouper(window_s=60.0, threshold=0.6)
+    first = grouper.assign("front", np.array([1.0, 0.0, 0.0], dtype=np.float32), 0.0)
+    grouper.clear()
+    assert grouper.cluster_count() == 0
+    second = grouper.assign("front", np.array([1.0, 0.0, 0.0], dtype=np.float32), 1.0)
+    assert second.id > first.id

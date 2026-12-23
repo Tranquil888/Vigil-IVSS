@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from ..analysis.backend import MODEL_ID, DlibBackend
+from ..analysis.backend import MODEL_ID, create_backend
 from ..analysis.detection import crop_face, detect_faces
 from ..analysis.gallery import Gallery
 from ..analysis.pipeline import InferenceWorker, OverlayStore
@@ -61,6 +61,9 @@ def _backend_signature(config: VigilConfig, data_path: Path):
         config.face.detector,
         config.inference.device,
         config.face.max_detect_side,
+        config.face.insightface_model,
+        config.face.insightface_det_size,
+        config.face.insightface_det_thresh,
         str(models_for(config, data_path)),
     )
 
@@ -115,30 +118,30 @@ class AppContext:
         self._sync_people_state(people)
         self.embeddings = EmbeddingStore(self.database.engine)
         self.people_store = PeopleStore(self.database.engine)
-        if gallery is not None:
-            self.gallery = gallery
-        else:
-            self.gallery = Gallery(
-                self.embeddings.gallery(MODEL_ID),
-                thresholds=self._gallery_thresholds(people),
-            )
 
         self._injected_backend = backend is not None
         self._backend_signature = _backend_signature(config, self.data_path)
         if backend is not None:
             self.backend = backend
         else:
-            self.backend = DlibBackend(
+            self.backend = create_backend(
+                config.face,
                 models_for(config, self.data_path),
-                detector=config.face.detector,
                 device=config.inference.device,
-                max_detect_side=config.face.max_detect_side,
             )
         self.status = self.backend.status
+        if gallery is not None:
+            self.gallery = gallery
+        else:
+            self.gallery = Gallery(
+                self.embeddings.gallery(self.model_id),
+                thresholds=self._gallery_thresholds(people),
+            )
         log.info(
-            "face backend selected: %s cuda=%s cudnn=%s %s"
+            "face backend selected: %s model=%s cuda=%s cudnn=%s %s"
             % (
                 self.status.detector,
+                getattr(self.status, "model", ""),
                 self.status.cuda,
                 getattr(self.status, "cudnn", False),
                 self.status.reason,
@@ -188,6 +191,11 @@ class AppContext:
         self._manager_signature = self.manager.runtime_signature()
 
     # -- lifecycle -----------------------------------------------------
+
+    @property
+    def model_id(self) -> str:
+        """Embedding model id of the active backend."""
+        return str(getattr(self.backend, "model_id", MODEL_ID) or MODEL_ID)
 
     def reload_config(self, path: Path) -> dict:
         """Read the TOML file again and apply it to the shared config object.
@@ -260,15 +268,25 @@ class AppContext:
         if not self._injected_backend:
             signature = _backend_signature(self.config, self.data_path)
             if signature != self._backend_signature:
-                self.backend = DlibBackend(
+                old_backend = self.backend
+                self.backend = create_backend(
+                    self.config.face,
                     models_for(self.config, self.data_path),
-                    detector=self.config.face.detector,
                     device=self.config.inference.device,
-                    max_detect_side=self.config.face.max_detect_side,
                 )
                 self._backend_signature = signature
                 self.status = self.backend.status
+                close = getattr(old_backend, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        log.exception("old face backend close failed")
                 self.inference.set_backend(self.backend)
+                self.inference.clear_grouper()
+                for camera_id in self.manager.camera_ids:
+                    self.inference.request_camera_reset(camera_id)
+                self.rebuild_gallery()
                 summary["backend_rebuilt"] = True
 
         self.inference.reconfigure(self.config)
@@ -328,6 +346,12 @@ class AppContext:
 
         self.bus.close()
         self.overlays.clear()
+        close_backend = getattr(self.backend, "close", None)
+        if callable(close_backend):
+            try:
+                close_backend()
+            except Exception:
+                log.exception("face backend close failed")
         self.reader.close()
         self.database.close()
 
@@ -338,7 +362,7 @@ class AppContext:
 
     def rebuild_gallery(self) -> int:
         rows = self.reader.people()
-        vectors = self.embeddings.gallery(MODEL_ID)
+        vectors = self.embeddings.gallery(self.model_id)
         self.gallery.replace(vectors, thresholds=self._gallery_thresholds(rows))
         self._sync_people_state(rows)
         return len(vectors)
@@ -615,13 +639,14 @@ class AppContext:
                 return False, "The recognition model returned no embedding."
 
         digest = hashlib.sha256(payload).hexdigest()
+        model_id = self.model_id
         existing = self.people_store.find_image(person_id, digest)
         if existing is not None:
             if (
                 vector is not None
-                and not self.embeddings.has_image(int(existing["id"]), MODEL_ID)
+                and not self.embeddings.has_image(int(existing["id"]), model_id)
             ):
-                self.embeddings.add(person_id, int(existing["id"]), MODEL_ID, vector)
+                self.embeddings.add(person_id, int(existing["id"]), model_id, vector)
                 self.rebuild_gallery()
                 return True, "That photo was already on file. The embedding was added."
             if largest is not None:
@@ -654,7 +679,7 @@ class AppContext:
                 "Photo saved. Recognition is unavailable, so it will be embedded "
                 "when the models are installed and you rebuild embeddings.",
             )
-        self.embeddings.add(person_id, image_id, MODEL_ID, vector)
+        self.embeddings.add(person_id, image_id, model_id, vector)
         self.rebuild_gallery()
         return True, "Photo added and the gallery was rebuilt."
 
@@ -673,7 +698,7 @@ class AppContext:
             )
             return result
 
-        indexed = self.embeddings.image_ids(MODEL_ID)
+        indexed = self.embeddings.image_ids(self.model_id)
         avatar_missing: Dict[int, bool] = {}
         try:
             for person in self.reader.people():
@@ -723,7 +748,7 @@ class AppContext:
                 if vector is None:
                     result["failed"] += 1
                     continue
-                self.embeddings.add(person_id, image_id, MODEL_ID, vector)
+                self.embeddings.add(person_id, image_id, self.model_id, vector)
                 result["embedded"] += 1
             except Exception:
                 result["failed"] += 1
