@@ -37,6 +37,7 @@ class Notifier(threading.Thread):
         self._bus = bus
         self._stop_event = threading.Event()
         self._last_shown: Dict[Tuple[str, str, Optional[int], Optional[int]], float] = {}
+        self._last_prune = 0.0
         self.shown = 0
         self.suppressed = 0
         self.disabled = 0
@@ -51,6 +52,7 @@ class Notifier(threading.Thread):
         if record.type not in _WORTH_A_TOAST:
             return None
         now = self._clock() if now is None else float(now)
+        self._prune_cooldowns(now)
         if record.type == EventType.KNOWN_FACE and record.person_id is not None:
             meta = self._meta.get(int(record.person_id)) or {}
             if not bool(meta.get("notify_enabled", True)):
@@ -104,6 +106,20 @@ class Notifier(threading.Thread):
 
         self._publish(notification)
         return notification
+
+    def _prune_cooldowns(self, now: float) -> None:
+        cooldown = float(self._config.stranger_cooldown_s)
+        interval = max(60.0, cooldown)
+        if now - self._last_prune < interval:
+            return
+        cutoff = now - cooldown
+        if self._last_shown:
+            self._last_shown = {
+                key: timestamp
+                for key, timestamp in self._last_shown.items()
+                if timestamp > cutoff
+            }
+        self._last_prune = now
 
     def run(self) -> None:
         while True:

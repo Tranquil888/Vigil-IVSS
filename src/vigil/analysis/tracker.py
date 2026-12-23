@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
 Rect = Tuple[int, int, int, int]
+MAX_TRACK_HISTORY = 32
 
 
 def iou(a: Rect, b: Rect) -> float:
@@ -61,6 +62,8 @@ class IouTracker:
             track.last_seen = now
             track.observations += 1
             track.history.append(track.rect)
+            if len(track.history) > MAX_TRACK_HISTORY:
+                del track.history[0]
             matched_detections.add(detection_index)
             matched_tracks.add(track_id)
             assignments[detection_index] = track

@@ -52,11 +52,16 @@ class StrangerGrouper:
         query = _normalize(vector)
         best: Optional[_Cluster] = None
         best_distance = self.threshold
+        expired = [
+            cluster_id
+            for cluster_id, cluster in self._clusters.items()
+            if now - cluster.last_seen > self.window_s
+        ]
+        for cluster_id in expired:
+            del self._clusters[cluster_id]
 
         for cluster in self._clusters.values():
             if cluster.camera_id != camera_id:
-                continue
-            if now - cluster.last_seen > self.window_s:
                 continue
             distance = float(np.linalg.norm(cluster.centroid - query))
             if distance <= best_distance:

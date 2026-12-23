@@ -60,3 +60,34 @@ def test_replace_with_an_empty_gallery_leaves_nothing_to_score():
     gallery = Gallery({1: np.atleast_2d(unit([1, 0, 0]))})
     gallery.replace({})
     assert gallery.score(unit([1, 0, 0])) == []
+
+
+def test_gallery_scores_match_brute_force_for_many_people():
+    rng = np.random.default_rng(7)
+    vectors = {}
+    gallery = Gallery()
+    for person_id in range(1, 41):
+        count = 1 + (person_id % 5)
+        rows = rng.normal(size=(count, 16)).astype(np.float32)
+        rows /= np.linalg.norm(rows, axis=1, keepdims=True)
+        vectors[person_id] = rows
+        gallery.add_person(person_id, rows)
+
+    queries = rng.normal(size=(5, 16)).astype(np.float32)
+    queries /= np.linalg.norm(queries, axis=1, keepdims=True)
+    for query in queries:
+        for mode in ("min", "top3_mean"):
+            scores = gallery.score(query, mode=mode)
+            expected = {}
+            for person_id, rows in vectors.items():
+                distances = np.linalg.norm(rows - query, axis=1)
+                expected[person_id] = (
+                    float(np.min(distances))
+                    if mode == "min"
+                    else float(np.mean(np.sort(distances)[:3]))
+                )
+            assert [score.person_id for score in scores] == sorted(
+                expected, key=lambda pid: expected[pid]
+            )
+            for score in scores:
+                assert abs(score.distance - expected[score.person_id]) < 1e-5

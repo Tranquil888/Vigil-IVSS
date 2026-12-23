@@ -63,3 +63,14 @@ def test_seed_next_id_never_reuses_an_existing_cluster():
     assignment = grouper.assign("front", unit([1, 0, 0]), now=1.0)
 
     assert assignment.id == 40
+
+
+def test_expired_clusters_are_dropped_to_bound_memory():
+    grouper = StrangerGrouper(window_s=60, threshold=0.6)
+    first = grouper.assign("front", unit([1, 0, 0]), now=100.0)
+    assert grouper.cluster_count() == 1
+
+    second = grouper.assign("front", unit([0, 1, 0]), now=300.0)
+
+    assert second.id != first.id
+    assert grouper.cluster_count() == 1

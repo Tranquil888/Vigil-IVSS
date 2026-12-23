@@ -143,3 +143,16 @@ def test_headless_notifier_records_unavailable_instead_of_shown():
     assert record.status == "unavailable"
     assert record.reason == "no_notification_channel"
     assert notifier.stats()["unavailable"] == 1
+
+
+def test_expired_cooldown_entries_are_pruned():
+    notifier = Notifier(
+        config=NotifyConfig(desktop_enabled=True, stranger_cooldown_s=10.0),
+        toast_callback=lambda title, body: None,
+    )
+    notifier.handle(stranger(cluster_id=1), now=100.0)
+    assert len(notifier._last_shown) == 1
+
+    notifier.handle(stranger(cluster_id=2), now=250.0)
+
+    assert len(notifier._last_shown) == 1

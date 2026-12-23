@@ -37,3 +37,11 @@ def test_two_faces_keep_separate_ids():
     tracker = IouTracker(iou_threshold=0.3, max_gap_s=1.0)
     tracks = tracker.update([(0, 0, 40, 40), (200, 0, 40, 40)], now=0.0)
     assert tracks[0].id != tracks[1].id
+
+
+def test_track_history_is_bounded_for_a_long_lived_track():
+    tracker = IouTracker(iou_threshold=0.3, max_gap_s=1.0)
+    for index in range(500):
+        tracks = tracker.update([(10, 10, 50, 50)], now=index * 0.1)
+    assert len(tracks[0].history) <= 32
+    assert tracks[0].observations == 500
