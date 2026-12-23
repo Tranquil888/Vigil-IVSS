@@ -105,6 +105,7 @@ class _TrackState:
     best_image: Any = None
     best_weight: float = 0.0
     embedding: Optional[np.ndarray] = None
+    model_id: str = ""
     # Set when the backend can detect faces but cannot embed them. Such a
     # tracklet has no gallery evidence, so it is a stranger, not an ambiguous
     # match.
@@ -152,6 +153,7 @@ class InferenceWorker(threading.Thread):
         self._stop_event = threading.Event()
         self._finalised = False
         self._lock = threading.Lock()
+        self._process_lock = threading.RLock()
         self._reset_lock = threading.Lock()
         self._reset_cameras: List[str] = []
         self._counters = {
@@ -170,6 +172,10 @@ class InferenceWorker(threading.Thread):
 
     def process(self, frame: Frame) -> List[EventRecord]:
         """Handle one sampled frame. Returns the events this frame closed."""
+        with self._process_lock:
+            return self._process(frame)
+
+    def _process(self, frame: Frame) -> List[EventRecord]:
         self._counters["frames"] += 1
         if frame.image is None:
             return []
@@ -218,12 +224,48 @@ class InferenceWorker(threading.Thread):
             self._queue.close()
         if self.is_alive() and threading.current_thread() is not self:
             self.join(timeout)
+        self._drain_camera_resets()
         self._finalise_all()
 
     def set_backend(self, backend) -> None:
-        old_model = self._model_id()
-        self._backend = backend
-        self._config_face_refresh(old_model)
+        with self._process_lock:
+            old_model = self._model_id()
+            self._backend = backend
+            self._config_face_refresh(old_model)
+
+    def activate_backend(
+        self,
+        backend,
+        vectors: Dict[int, np.ndarray],
+        thresholds: Optional[Dict[int, float]] = None,
+        config: Optional[VigilConfig] = None,
+    ) -> int:
+        """Atomically switch backend, gallery and thresholds on the worker.
+
+        Open tracklets are finalized under the old backend/model first, then
+        the worker state is cleared before any frame can use the new model.
+        The caller closes the old backend after this returns.
+        """
+        with self._process_lock:
+            events: List[EventRecord] = []
+            for state in list(self._states.values()):
+                self._finalise(state, events)
+            self._states.clear()
+            for tracker in self._trackers.values():
+                tracker.close_all()
+            self._trackers.clear()
+            self._grouper.clear()
+            if config is not None:
+                self._config = config
+            self._backend = backend
+            self._face = effective_face_config(self._config.face, self._model_id())
+            self._gallery.replace(vectors or {}, thresholds=thresholds)
+            self._grouper.configure(
+                self._face.unknown_merge_window_s,
+                self._face.unknown_merge_threshold,
+            )
+            self._publish(events)
+            return len(events)
 
     def _config_face_refresh(self, old_model: Optional[str] = None) -> None:
         self._face = effective_face_config(self._config.face, self._model_id())
@@ -235,7 +277,8 @@ class InferenceWorker(threading.Thread):
             self._grouper.clear()
 
     def clear_grouper(self) -> None:
-        self._grouper.clear()
+        with self._process_lock:
+            self._grouper.clear()
 
     def _model_id(self) -> str:
         return str(getattr(self._backend, "model_id", MODEL_ID) or MODEL_ID)
@@ -251,39 +294,41 @@ class InferenceWorker(threading.Thread):
                 self._reset_cameras.append(camera_id)
 
     def _drain_camera_resets(self) -> None:
-        with self._reset_lock:
-            pending = list(self._reset_cameras)
-            self._reset_cameras = []
-        if not pending:
-            return
-        events: List[EventRecord] = []
-        for camera_id in pending:
-            for key in [key for key in self._states if key[0] == camera_id]:
-                state = self._states.pop(key)
-                self._finalise(state, events)
-            if self._trackers.pop(camera_id, None) is not None:
-                # Dropping the tracker also drops its id counter, so the next
-                # tracklet starts fresh instead of reusing an old id.
-                log.debug(
-                    "tracklets closed after reconnect",
-                    extra={"event": "inference.reset", "camera_id": camera_id},
-                )
-        self._publish(events)
+        with self._process_lock:
+            with self._reset_lock:
+                pending = list(self._reset_cameras)
+                self._reset_cameras = []
+            if not pending:
+                return
+            events: List[EventRecord] = []
+            for camera_id in pending:
+                for key in [key for key in self._states if key[0] == camera_id]:
+                    state = self._states.pop(key)
+                    self._finalise(state, events)
+                if self._trackers.pop(camera_id, None) is not None:
+                    # Dropping the tracker also drops its id counter, so the next
+                    # tracklet starts fresh instead of reusing an old id.
+                    log.debug(
+                        "tracklets closed after reconnect",
+                        extra={"event": "inference.reset", "camera_id": camera_id},
+                    )
+            self._publish(events)
 
     def reconfigure(self, config: VigilConfig) -> None:
         """Adopt live config edits. Existing tracklets keep their state."""
-        self._config = config
-        self._face = effective_face_config(config.face, self._model_id())
-        self._cameras = {camera.id: camera for camera in config.cameras}
-        # Keep the live clusters. Replacing the grouper would restart its id
-        # counter and collide with cluster rows already in the database.
-        self._grouper.configure(
-            self._face.unknown_merge_window_s,
-            self._face.unknown_merge_threshold,
-        )
-        for tracker in self._trackers.values():
-            tracker.iou_threshold = float(self._face.track_iou)
-            tracker.max_gap_s = float(self._face.track_max_gap_s)
+        with self._process_lock:
+            self._config = config
+            self._face = effective_face_config(config.face, self._model_id())
+            self._cameras = {camera.id: camera for camera in config.cameras}
+            # Keep the live clusters. Replacing the grouper would restart its id
+            # counter and collide with cluster rows already in the database.
+            self._grouper.configure(
+                self._face.unknown_merge_window_s,
+                self._face.unknown_merge_threshold,
+            )
+            for tracker in self._trackers.values():
+                tracker.iou_threshold = float(self._face.track_iou)
+                tracker.max_gap_s = float(self._face.track_max_gap_s)
 
     def stats(self) -> dict:
         stats = dict(self._counters)
@@ -317,6 +362,7 @@ class InferenceWorker(threading.Thread):
             except Exception:
                 self._counters["errors"] += 1
                 log.exception("inference failed", extra={"event": "inference.failed"})
+        self._drain_camera_resets()
         self._finalise_all()
 
     # -- internals -----------------------------------------------------
@@ -361,6 +407,7 @@ class InferenceWorker(threading.Thread):
                 first_captured=float(frame.captured_at),
                 last_captured=float(frame.captured_at),
                 rect=track.rect,
+                model_id=self._model_id(),
             )
             self._states[key] = state
         state.rect = track.rect
@@ -419,17 +466,18 @@ class InferenceWorker(threading.Thread):
         return "Check", Decision.UNCERTAIN
 
     def _finalise_all(self) -> None:
-        with self._lock:
-            if self._finalised:
-                return
-            self._finalised = True
-        events: List[EventRecord] = []
-        for state in list(self._states.values()):
-            self._finalise(state, events)
-        self._states.clear()
-        for tracker in self._trackers.values():
-            tracker.close_all()
-        self._publish(events)
+        with self._process_lock:
+            with self._lock:
+                if self._finalised:
+                    return
+                self._finalised = True
+            events: List[EventRecord] = []
+            for state in list(self._states.values()):
+                self._finalise(state, events)
+            self._states.clear()
+            for tracker in self._trackers.values():
+                tracker.close_all()
+            self._publish(events)
 
     def _finalise(self, state: _TrackState, events: List[EventRecord]) -> None:
         if state.observations < self._face.min_tracklet_observations:
@@ -487,7 +535,7 @@ class InferenceWorker(threading.Thread):
                     "last_seen": assignment.last_seen,
                     "n_visits": assignment.n_visits,
                     "centroid": to_blob(assignment.centroid),
-                    "model_id": self._model_id(),
+                    "model_id": state.model_id or self._model_id(),
                 }
 
         if event_type in (EventType.KNOWN_FACE, EventType.STRANGER):

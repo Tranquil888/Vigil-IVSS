@@ -91,3 +91,36 @@ def test_stranger_grouper_clear_keeps_monotonic_ids():
     assert grouper.cluster_count() == 0
     second = grouper.assign("front", np.array([1.0, 0.0, 0.0], dtype=np.float32), 1.0)
     assert second.id > first.id
+
+
+def test_stranger_grouper_survives_concurrent_clear_and_assign():
+    import threading
+
+    grouper = StrangerGrouper(window_s=60.0, threshold=0.9)
+    errors = []
+
+    def assign_many():
+        try:
+            for index in range(300):
+                grouper.assign(
+                    "front",
+                    np.array([1.0, float(index % 3), 0.0], dtype=np.float32),
+                    float(index),
+                )
+        except Exception as err:
+            errors.append(err)
+
+    def clear_many():
+        try:
+            for _index in range(300):
+                grouper.clear()
+        except Exception as err:
+            errors.append(err)
+
+    first = threading.Thread(target=assign_many)
+    second = threading.Thread(target=clear_many)
+    first.start()
+    second.start()
+    first.join(3.0)
+    second.join(3.0)
+    assert errors == []

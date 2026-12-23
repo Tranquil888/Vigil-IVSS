@@ -258,3 +258,94 @@ def test_insightface_unknown_cluster_records_its_model_id():
     events = worker.process(frame(9, 5.0))
     assert len(events) == 1
     assert events[0].detail["unknown_cluster"]["model_id"] == "insightface_buffalo_s"
+
+
+def test_activate_backend_serializes_with_frame_processing(monkeypatch):
+    import threading
+    import time
+
+    class BlockingBackend(FakeBackend):
+        model_id = "dlib_resnet_v1"
+
+        def __init__(self):
+            super().__init__(vector=[1, 0, 0])
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def detect(self, image):
+            self.started.set()
+            self.release.wait(2.0)
+            return super().detect(image)
+
+    class NewBackend(FakeBackend):
+        model_id = "insightface_buffalo_s"
+
+        def __init__(self):
+            super().__init__(vector=[0, 1, 0])
+
+    old_backend = BlockingBackend()
+    gallery = Gallery()
+    gallery.add(1, unit([1, 0, 0]))
+    worker, bus = make_worker(old_backend, gallery=gallery)
+    frame_image = np.zeros((120, 120, 3), dtype=np.uint8)
+    result = {}
+
+    def run_frame():
+        result["events"] = worker.process(frame(0, 1.0, image=frame_image))
+
+    worker_thread = threading.Thread(target=run_frame)
+    worker_thread.start()
+    assert old_backend.started.wait(1.0)
+
+    new_backend = NewBackend()
+    activated = threading.Event()
+
+    def activate():
+        worker.activate_backend(
+            new_backend,
+            {2: unit([0, 1, 0])},
+            thresholds={2: 0.99},
+            config=worker._config,
+        )
+        activated.set()
+
+    switch_thread = threading.Thread(target=activate)
+    switch_thread.start()
+    time.sleep(0.05)
+    assert not activated.is_set()
+    assert worker._backend is old_backend
+    assert 1 in worker._gallery.person_ids()
+    assert 2 not in worker._gallery.person_ids()
+
+    old_backend.release.set()
+    worker_thread.join(2.0)
+    switch_thread.join(2.0)
+
+    assert activated.is_set()
+    assert worker._backend is new_backend
+    assert worker._gallery.person_ids() == [2]
+    assert worker._states == {}
+    assert worker._trackers == {}
+    assert worker._face.known_threshold == 1.0
+
+
+def test_activate_backend_finalizes_old_tracklets_with_old_model_id():
+    class OldBackend(FakeBackend):
+        model_id = "dlib_resnet_v1"
+
+        def __init__(self):
+            super().__init__(vector=[0, 1, 0])
+
+    class NewBackend(FakeBackend):
+        model_id = "insightface_buffalo_s"
+
+        def __init__(self):
+            super().__init__(vector=[0, 1, 0])
+
+    worker, bus = make_worker(OldBackend(), gallery=Gallery())
+    worker.process(frame(0, 1.0))
+    worker.activate_backend(
+        NewBackend(), {}, thresholds={}, config=worker._config
+    )
+    assert len(bus.records) == 1
+    assert bus.records[0].detail["unknown_cluster"]["model_id"] == "dlib_resnet_v1"

@@ -269,24 +269,33 @@ class AppContext:
             signature = _backend_signature(self.config, self.data_path)
             if signature != self._backend_signature:
                 old_backend = self.backend
-                self.backend = create_backend(
+                new_backend = create_backend(
                     self.config.face,
                     models_for(self.config, self.data_path),
                     device=self.config.inference.device,
                 )
+                new_model_id = str(
+                    getattr(new_backend, "model_id", MODEL_ID) or MODEL_ID
+                )
+                rows = self.reader.people()
+                vectors = self.embeddings.gallery(new_model_id)
+                thresholds = self._gallery_thresholds(rows)
                 self._backend_signature = signature
-                self.status = self.backend.status
+                self.inference.activate_backend(
+                    new_backend,
+                    vectors,
+                    thresholds=thresholds,
+                    config=self.config,
+                )
+                self.backend = new_backend
+                self.status = new_backend.status
+                self._sync_people_state(rows)
                 close = getattr(old_backend, "close", None)
                 if callable(close):
                     try:
                         close()
                     except Exception:
                         log.exception("old face backend close failed")
-                self.inference.set_backend(self.backend)
-                self.inference.clear_grouper()
-                for camera_id in self.manager.camera_ids:
-                    self.inference.request_camera_reset(camera_id)
-                self.rebuild_gallery()
                 summary["backend_rebuilt"] = True
 
         self.inference.reconfigure(self.config)

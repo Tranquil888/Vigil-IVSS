@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
@@ -42,17 +43,26 @@ class StrangerGrouper:
         self.threshold = float(threshold)
         self._clusters: Dict[int, _Cluster] = {}
         self._next_id = 1
+        self._lock = threading.RLock()
 
     def configure(self, window_s: float, threshold: float) -> None:
         """Adopt new grouping limits without losing live clusters or ids."""
-        self.window_s = float(window_s)
-        self.threshold = float(threshold)
+        with self._lock:
+            self.window_s = float(window_s)
+            self.threshold = float(threshold)
 
     def clear(self) -> None:
         """Drop live clusters while keeping ids monotonic for the database."""
-        self._clusters.clear()
+        with self._lock:
+            self._clusters.clear()
 
     def assign(self, camera_id: str, vector: np.ndarray, now: float) -> UnknownAssignment:
+        with self._lock:
+            return self._assign_locked(camera_id, vector, now)
+
+    def _assign_locked(
+        self, camera_id: str, vector: np.ndarray, now: float
+    ) -> UnknownAssignment:
         query = _normalize(vector)
         best: Optional[_Cluster] = None
         best_distance = self.threshold
@@ -109,8 +119,10 @@ class StrangerGrouper:
         )
 
     def cluster_count(self) -> int:
-        return len(self._clusters)
+        with self._lock:
+            return len(self._clusters)
 
     def seed_next_id(self, next_id: int) -> None:
         """Avoid reusing cluster ids that already exist in the database."""
-        self._next_id = max(self._next_id, int(next_id))
+        with self._lock:
+            self._next_id = max(self._next_id, int(next_id))
