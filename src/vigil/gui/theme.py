@@ -259,6 +259,16 @@ QPushButton#Danger:pressed {{
     border-color: {danger};
     color: {danger};
 }}
+QPushButton#Primary:disabled {{
+    background: {panel};
+    border-color: {line};
+    color: {muted};
+}}
+QPushButton#Danger:disabled {{
+    background: {panel};
+    border-color: {line};
+    color: {muted};
+}}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{
     background: {panel};
     border: 1px solid {muted};

@@ -129,6 +129,20 @@ def test_high_contrast_fields_panels_and_grids_use_the_bright_border(scheme):
     assert "border: 1px solid %s" % border in checkbox
 
 
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_disabled_primary_and_danger_buttons_look_disabled(scheme):
+    qss = build_theme(scheme)
+    colors = palette(scheme)
+    for selector in (
+        "QPushButton#Primary:disabled {",
+        "QPushButton#Danger:disabled {",
+    ):
+        block = _rule(qss, selector)
+        assert "background: %s" % colors["panel"] in block
+        assert "border-color: %s" % colors["line"] in block
+        assert "color: %s" % colors["muted"] in block
+
+
 def test_theme_color_palette_stays_unchanged():
     assert DARK == {
         "bg": "#0B0D0F",

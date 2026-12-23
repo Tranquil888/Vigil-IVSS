@@ -10,7 +10,11 @@ A professional, high-density surveillance interface. The design must prioritize 
 *   **Palette:** Strictly grayscale (backgrounds, panels, text) paired with a single, high-visibility **Green** accent. Use Green only for active states, primary actions, slider thumbs.
 *   **Forbidden Colors:** No blue, no purple, no pastels.
 *   **Typography:** Clean sans-serif for general text. Use a monospace font for data-heavy elements (timestamps, IDs) to keep columns aligned.
-*   **Separators:** Use thin, solid lines to separate panels and elements. Never use drop shadows for depth.
+*   **Separators:** Use thin, solid lines to separate panels and elements. Structural
+    borders, field outlines, table gridlines, and splitter handles use the
+    palette's brightest neutral (`muted`) so grids and fields remain clearly
+    visible in both schemes; the palette hex values themselves stay fixed.
+    Never use drop shadows for depth.
 
 ## 3. Layout & Components
 *   **Buttons & Inputs:** Solid backgrounds with sharp edges. Primary buttons use the Green accent with dark text. Checkboxes and radio buttons are strictly square.

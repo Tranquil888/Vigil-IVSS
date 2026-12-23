@@ -39,7 +39,8 @@ inference changes apply without a restart.
 
 - Live view of every enabled camera in a grid or a single-camera view. The
   grid dividers are draggable, a double-click on a tile opens its single view,
-  and Reset layout returns every tile to an equal size.
+  the Columns selector can force 1-4 columns or Auto, and Reset layout returns
+  every tile to an equal size.
 - Motion gating: recognition runs only when a camera sees movement, so an
   idle camera costs almost nothing.
 - Face detection with dlib CNN (or HOG when the CNN model is missing) and
@@ -49,13 +50,15 @@ inference changes apply without a restart.
 - Tracklet decisions: a person is reported only after several observations
   agree, not after one lucky frame.
 - Event log with camera, type, person, zone, score, and snapshot. The Events
-  page filters by time range, auto-refreshes, shows a snapshot preview, and
-  exports CSV.
+  page filters by time range and alerts only, auto-refreshes, shows a snapshot
+  preview, and exports CSV.
 - People gallery with square face avatars cropped from imported photos,
   photo import that works even before the models are installed, enable/disable,
   and an embedding rebuild that fills missing vectors and takes effect without
   a restart. Each person also has an alias, role, notification toggle,
   watchlist alert flag, and optional per-person recognition threshold.
+- Custom roles managed from People or `vigil roles`: add site roles with an
+  optional alert flag, rename or remove them, and assign any person to them.
 - Grouping of repeated unknown visitors into clusters, with one event row per
   visit.
 - Desktop tray notifications for known people and strangers, with a
@@ -189,7 +192,8 @@ data.
 
 On a headless Linux server use the same management operations from the CLI:
 `vigil serve`, `vigil doctor`, `vigil config validate`, `vigil secrets ...`,
-`vigil people ...`, and `vigil events ...`. See `docs/linux-server.md`.
+`vigil roles ...`, `vigil people ...`, and `vigil events ...`. See
+`docs/linux-server.md`.
 
 `app.start_minimized = true` keeps the window in the tray for background
 launches such as autostart. A terminal launch always opens the main window,
@@ -268,8 +272,11 @@ without deleting their data.
 A person's editable parameters are:
 
 - `name` and optional `alias`.
-- `role`: resident, visitor, staff, or blocked. Blocked people and people on
-  the watchlist produce an alert-style toast.
+- `role`: built-in resident, visitor, staff, or blocked, or any custom role
+  added from Manage roles or `vigil roles add`. Each custom role can raise an
+  alert on sighting. Blocked people, alert roles, and people on the watchlist
+  produce an alert-style toast. Deleting a custom role moves its people to
+  resident.
 - `enabled`: include the person in matching.
 - `notify_enabled`: show desktop notifications for this person.
 - `watchlist`: flag sightings as alerts.
@@ -394,11 +401,14 @@ that the bundle selected the CNN backend on CUDA.
 
 The operator console follows `docs/DESIGN.md`: grayscale surfaces, one green
 accent for active states and primary actions, red for alerts, square corners,
-and both a dark and a light scheme. The `gui` extra provides the PySide6
-desktop console and `vigil-gui`; the headless server uses the `vigil` CLI
-instead. The theme is a stylesheet plus square monochrome icons. Editor panes,
-the Events table and detail preview, and the Live camera grid are separated by
-draggable splitters; table columns are resizable too.
+and both a dark and a light scheme. Structural borders, grid lines, splitter
+handles, and field outlines use the high-contrast palette token so every grid
+and field stays clearly visible. The left-panel toggle stays pinned at the
+same window position whether the panel is open or collapsed. The `gui` extra
+provides the PySide6 desktop console and `vigil-gui`; the headless server uses
+the `vigil` CLI instead. The theme is a stylesheet plus square monochrome
+icons. Editor panes, the Events table and detail preview, and the Live camera
+grid are separated by draggable splitters; table columns are resizable too.
 
 ## Development
 

@@ -41,8 +41,16 @@ How Vigil applies it:
   back to original image coordinates.
 - The live pipeline still makes only one detector pass per sampled frame, so
   the display latency invariant and inference budget are unchanged.
-- The People editor shows a thumbnail strip of every imported photo next to
-  the avatar, and Rebuild embeddings fills missing vectors and missing avatars.
+- The People page renders the role list from storage, showing built-in and
+  custom roles with an alert marker. Manage roles opens a modal editor for
+  adding, renaming, flagging, or deleting custom roles; built-ins stay fixed,
+  and removing a role moves its people to resident.
+- The Events page adds an Alerts only filter over strangers, uncertain faces,
+  watchlist people, and alert roles, and event details show the role label.
+- The Live page adds a Columns selector (Auto or 1-4) while keeping draggable
+  dividers, Reset layout, and double-click single view.
+- The left-rail toggle is pinned to one fixed window position in both expanded
+  and collapsed states so the control never jumps under the pointer.
 
 ## Live layouts and event review
 
