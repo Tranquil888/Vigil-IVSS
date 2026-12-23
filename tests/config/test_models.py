@@ -65,3 +65,38 @@ def test_zone_accepts_normalized_polygon():
     )
     assert zone.threshold_pct == 3.0
     assert zone.exclude is False
+
+
+def test_face_config_exposes_insightface_defaults():
+    cfg = VigilConfig()
+    assert cfg.face.detector in ("dlib_cnn", "dlib_hog", "none", "insightface")
+    assert cfg.face.insightface_model == "buffalo_s"
+    assert cfg.face.insightface_det_size == 640
+    assert cfg.face.insightface_det_thresh == 0.5
+    assert cfg.face.insightface_known_threshold == 0.95
+    assert cfg.face.insightface_unknown_threshold == 1.10
+    assert cfg.face.insightface_margin == 0.08
+    assert cfg.face.insightface_unknown_merge_threshold == 0.90
+
+
+def test_insightface_detector_and_model_are_validated():
+    config = VigilConfig.model_validate(
+        {"face": {"detector": "insightface", "insightface_model": "buffalo_l"}}
+    )
+    assert config.face.detector == "insightface"
+    assert config.face.insightface_model == "buffalo_l"
+
+    with pytest.raises(ValidationError):
+        VigilConfig.model_validate({"face": {"insightface_model": "unknown_pack"}})
+
+
+def test_insightface_thresholds_need_a_band():
+    with pytest.raises(ValidationError):
+        VigilConfig.model_validate(
+            {
+                "face": {
+                    "insightface_known_threshold": 1.1,
+                    "insightface_unknown_threshold": 1.0,
+                }
+            }
+        )
