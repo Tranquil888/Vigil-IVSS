@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Iterable, List, Optional, Union
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.engine import Engine
 
 from .schema import (
@@ -39,6 +39,8 @@ class Reader:
         camera_id: Optional[str] = None,
         event_type: Optional[str] = None,
         since: Optional[float] = None,
+        alerts_only: bool = False,
+        alert_person_ids: Optional[Iterable[int]] = None,
     ) -> List[Dict[str, Any]]:
         stmt = select(event).order_by(event.c.ts_start.desc()).limit(limit)
         if camera_id:
@@ -47,6 +49,20 @@ class Reader:
             stmt = stmt.where(event.c.type == event_type)
         if since is not None:
             stmt = stmt.where(event.c.ts_start >= since)
+        if alerts_only:
+            condition = event.c.type.in_(("stranger", "uncertain_face"))
+            alert_ids = sorted(
+                {int(value) for value in (alert_person_ids or ())}
+            )
+            if alert_ids:
+                condition = or_(
+                    condition,
+                    and_(
+                        event.c.type == "known_face",
+                        event.c.person_id.in_(alert_ids),
+                    ),
+                )
+            stmt = stmt.where(condition)
         return self._rows(stmt)
 
     def tracklets(self, limit: int = 100, camera_id: Optional[str] = None):

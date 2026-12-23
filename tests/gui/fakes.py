@@ -233,7 +233,15 @@ class FakeReader:
     def people(self):
         return self.store.rows()
 
-    def events(self, limit=200, camera_id=None, event_type=None, since=None):
+    def events(
+        self,
+        limit=200,
+        camera_id=None,
+        event_type=None,
+        since=None,
+        alerts_only=False,
+        alert_person_ids=None,
+    ):
         rows = self._events
         if camera_id:
             rows = [row for row in rows if row["camera_id"] == camera_id]
@@ -241,6 +249,18 @@ class FakeReader:
             rows = [row for row in rows if row["type"] == event_type]
         if since is not None:
             rows = [row for row in rows if row["ts_start"] >= since]
+        if alerts_only:
+            alert_ids = {int(value) for value in (alert_person_ids or [])}
+            rows = [
+                row
+                for row in rows
+                if row["type"] in ("stranger", "uncertain_face")
+                or (
+                    row["type"] == "known_face"
+                    and row.get("person_id") is not None
+                    and int(row["person_id"]) in alert_ids
+                )
+            ]
         return rows[:limit]
 
     def person_images(self, person_id):

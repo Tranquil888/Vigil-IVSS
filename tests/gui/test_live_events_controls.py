@@ -98,6 +98,33 @@ def event(event_id, event_type, person_id=None, cluster_id=None):
     }
 
 
+def test_events_alerts_only_filters_before_the_limit(qapp, tmp_path):
+    window, context = build_window(tmp_path, ["front"])
+    try:
+        page = window.events_page
+        context.names[2] = "Bob"
+        context.people_meta[2] = {
+            "id": 2,
+            "name": "Bob",
+            "role": "visitor",
+            "role_label": "Visitor",
+            "role_alert": False,
+            "watchlist": False,
+        }
+        context.reader._events = [
+            event(index, "motion") for index in range(1, 13)
+        ] + [event(13, "stranger", cluster_id=9)]
+        page.limit_spin.setValue(10)
+        page.alerts_box.setChecked(True)
+
+        assert page.refresh() == 1
+        assert page.table.rowCount() == 1
+        assert page.table.item(0, 2).text() == "Stranger"
+    finally:
+        window._quitting = True
+        window.close()
+
+
 def test_events_alerts_only_filter_keeps_strangers_uncertain_and_alert_roles(
     qapp, tmp_path
 ):

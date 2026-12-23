@@ -240,20 +240,32 @@ class EventsPage(Page):
         if self.isVisible():
             self.refresh()
 
+    def _alert_person_ids(self):
+        people_meta = getattr(self.context, "people_meta", {}) or {}
+        ids = []
+        for person_id, meta in people_meta.items():
+            role = str(meta.get("role") or "").strip().lower()
+            if (
+                bool(meta.get("watchlist"))
+                or bool(meta.get("role_alert"))
+                or role == "blocked"
+            ):
+                try:
+                    ids.append(int(person_id))
+                except (TypeError, ValueError):
+                    continue
+        return sorted(ids)
+
     def _is_alert(self, row) -> bool:
         event_type = row.get("type")
         if event_type in (EventType.STRANGER, EventType.UNCERTAIN_FACE):
             return True
         if event_type == EventType.KNOWN_FACE and row.get("person_id") is not None:
-            meta = (
-                getattr(self.context, "people_meta", {}) or {}
-            ).get(int(row["person_id"])) or {}
-            role = str(meta.get("role") or "").strip().lower()
-            return (
-                bool(meta.get("watchlist"))
-                or bool(meta.get("role_alert"))
-                or role == "blocked"
-            )
+            try:
+                person_id = int(row["person_id"])
+            except (TypeError, ValueError):
+                return False
+            return person_id in self._alert_person_ids()
         return False
 
     def refresh_from_button(self) -> None:
@@ -275,24 +287,41 @@ class EventsPage(Page):
         current_row = self.table.currentRow()
         if 0 <= current_row < len(self._rows):
             previous_id = self._rows[current_row].get("id")
+        alerts_only = self.alerts_box.isChecked()
+        base_kwargs = {
+            "limit": limit,
+            "camera_id": camera_id,
+            "event_type": event_type,
+        }
+        kwargs = dict(base_kwargs)
+        if alerts_only:
+            kwargs["alerts_only"] = True
+            kwargs["alert_person_ids"] = self._alert_person_ids()
         try:
-            kwargs = {
-                "limit": limit,
-                "camera_id": camera_id,
-                "event_type": event_type,
-            }
             if since is not None:
                 try:
                     rows = self.context.reader.events(since=since, **kwargs)
                 except TypeError:
-                    rows = self.context.reader.events(**kwargs)
+                    try:
+                        rows = self.context.reader.events(**kwargs)
+                    except TypeError:
+                        if not alerts_only:
+                            raise
+                        rows = self.context.reader.events(
+                            since=since, **base_kwargs
+                        )
+                        rows = [row for row in rows if self._is_alert(row)]
             else:
-                rows = self.context.reader.events(**kwargs)
+                try:
+                    rows = self.context.reader.events(**kwargs)
+                except TypeError:
+                    if not alerts_only:
+                        raise
+                    rows = self.context.reader.events(**base_kwargs)
+                    rows = [row for row in rows if self._is_alert(row)]
         except Exception as err:
             self.show_error("Could not read events: %s" % err)
             return None
-        if self.alerts_box.isChecked():
-            rows = [row for row in rows if self._is_alert(row)]
         self._rows = rows
         self.table.blockSignals(True)
         self.table.setRowCount(len(rows))
