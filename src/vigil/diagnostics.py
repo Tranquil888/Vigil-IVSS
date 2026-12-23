@@ -28,9 +28,18 @@ def _model_state(directory: Path, config=None) -> Dict[str, bool]:
             spec = PACKS.get(config.face.insightface_model)
             if spec is not None:
                 pack_dir = resolve_model_dir(directory, spec.name)
+                minimums = {
+                    spec.detector: spec.detector_min_bytes,
+                    spec.recognizer: spec.recognizer_min_bytes,
+                }
                 for name in (spec.detector, spec.recognizer):
                     key = "insightface/%s/%s" % (spec.name, name)
-                    state[key] = bool(pack_dir and (pack_dir / name).is_file())
+                    path = pack_dir / name if pack_dir else None
+                    state[key] = bool(
+                        path
+                        and path.is_file()
+                        and path.stat().st_size >= minimums[name]
+                    )
         except Exception:
             pass
     return state

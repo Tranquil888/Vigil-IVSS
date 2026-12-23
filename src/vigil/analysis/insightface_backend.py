@@ -244,12 +244,15 @@ def probe_insightface(
             False,
             "none",
             "InsightFace is not installed: %s" % err,
+            recognition=False,
         )
 
     try:
         spec = _pack_spec(face.insightface_model)
     except ValueError as err:
-        return BackendStatus(False, False, "none", str(err))
+        return BackendStatus(
+            False, False, "none", str(err), recognition=False
+        )
 
     pack_dir = resolve_model_dir(models_dir, spec.name, home=home)
     if pack_dir is None:
@@ -307,10 +310,55 @@ def probe_insightface(
         choice.used_cuda,
         "insightface",
         "; ".join(notes),
+        cudnn=choice.used_cuda,
         provider=provider,
         model=spec.name,
         recognition=recognition_ok,
     )
+
+
+def _load_one_model(
+    model_zoo: Any,
+    path: Path,
+    kind: str,
+    attribute: str,
+    providers: Sequence[str],
+    provider_options: Any,
+    ctx_id: int,
+    prepare,
+) -> Tuple[Any, Optional[str]]:
+    """Load one ONNX model, retrying once on CPU if a CUDA session fails."""
+    provider_list = list(providers)
+    kwargs: Dict[str, Any] = {"providers": provider_list}
+    if provider_options is not None:
+        kwargs["provider_options"] = provider_options
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            model = model_zoo.get_model(str(path), **kwargs)
+            if model is None or not hasattr(model, attribute):
+                raise RuntimeError(
+                    "model file was not recognized as a %s model" % kind
+                )
+            prepare(model, int(ctx_id))
+        return model, None
+    except Exception as primary:
+        if "CUDAExecutionProvider" not in provider_list:
+            raise
+        log.warning(
+            "InsightFace %s CUDA load failed; retrying on CPU: %s",
+            kind,
+            primary,
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            model = model_zoo.get_model(
+                str(path), providers=["CPUExecutionProvider"]
+            )
+            if model is None or not hasattr(model, attribute):
+                raise RuntimeError(
+                    "model file was not recognized as a %s model" % kind
+                )
+            prepare(model, -1)
+        return model, "CUDA %s load failed; retried on CPU: %s" % (kind, primary)
 
 
 def _load_models(
@@ -325,57 +373,78 @@ def _load_models(
 ) -> LoadedModels:
     from insightface import model_zoo
 
-    kwargs: Dict[str, Any] = {"providers": list(providers)}
-    if provider_options is not None:
-        kwargs["provider_options"] = provider_options
-    # InsightFace's model loader prints provider/model lines to stdout. That
-    # would corrupt JSON CLI output and leak noise into the desktop app.
-    with contextlib.redirect_stdout(io.StringIO()):
-        detector = model_zoo.get_model(str(Path(pack_dir) / spec.detector), **kwargs)
-        if detector is None or not hasattr(detector, "detect"):
-            raise RuntimeError("model file was not recognized as a face detector")
-        side = max(160, (int(det_size) // 32) * 32)
-        detector.prepare(
-            ctx_id=int(ctx_id), input_size=(side, side), det_thresh=float(det_thresh)
+    side = max(160, (int(det_size) // 32) * 32)
+    notes: List[str] = []
+
+    def prepare_detector(model, device_id):
+        model.prepare(
+            ctx_id=device_id,
+            input_size=(side, side),
+            det_thresh=float(det_thresh),
         )
 
-        recognizer = None
-        notes: List[str] = []
-        if load_recognizer:
-            try:
-                candidate = model_zoo.get_model(
-                    str(Path(pack_dir) / spec.recognizer), **kwargs
-                )
-                if candidate is None or not hasattr(candidate, "get_feat"):
-                    raise RuntimeError(
-                        "model file was not recognized as a recognizer"
-                    )
-                candidate.prepare(ctx_id=int(ctx_id))
-                recognizer = candidate
-            except Exception as err:
-                notes.append("recognition model failed to load: %s" % err)
-                log.exception(
-                    "InsightFace recognition model failed to load",
-                    extra={
-                        "event": "face.model_load_failed",
-                        "detail": spec.recognizer,
-                    },
-                )
+    detector, detector_note = _load_one_model(
+        model_zoo,
+        Path(pack_dir) / spec.detector,
+        "detector",
+        "detect",
+        providers,
+        provider_options,
+        ctx_id,
+        prepare_detector,
+    )
+    if detector_note:
+        notes.append(detector_note)
+
+    recognizer = None
+    if load_recognizer:
+        rec_providers = (
+            ["CPUExecutionProvider"]
+            if detector_note
+            else list(providers)
+        )
+        rec_options = None if detector_note else provider_options
+        rec_ctx = -1 if detector_note else int(ctx_id)
+
+        def prepare_recognizer(model, device_id):
+            model.prepare(ctx_id=device_id)
+
+        try:
+            recognizer, rec_note = _load_one_model(
+                model_zoo,
+                Path(pack_dir) / spec.recognizer,
+                "recognition",
+                "get_feat",
+                rec_providers,
+                rec_options,
+                rec_ctx,
+                prepare_recognizer,
+            )
+            if rec_note:
+                notes.append(rec_note)
+        except Exception as err:
+            notes.append("recognition model failed to load: %s" % err)
+            log.exception(
+                "InsightFace recognition model failed to load",
+                extra={
+                    "event": "face.model_load_failed",
+                    "detail": spec.recognizer,
+                },
+            )
 
     det_providers = list(detector.session.get_providers())
     rec_providers = list(recognizer.session.get_providers()) if recognizer else []
     det_cuda = "CUDAExecutionProvider" in det_providers
-    rec_cuda = (not recognizer) or ("CUDAExecutionProvider" in rec_providers)
-    cuda = det_cuda and rec_cuda
-    if cuda:
+    rec_cuda = ("CUDAExecutionProvider" in rec_providers) if recognizer else None
+    if det_cuda and (rec_cuda is None or rec_cuda):
         provider = "CUDAExecutionProvider"
-    elif recognizer and (
-        det_cuda != ("CUDAExecutionProvider" in rec_providers)
-    ):
+        cuda = True
+    elif recognizer is not None and det_cuda != rec_cuda:
         provider = "mixed"
         cuda = False
     else:
         provider = "CPUExecutionProvider"
+        cuda = False
     return LoadedModels(
         detector=detector,
         recognizer=recognizer,
@@ -563,14 +632,16 @@ class InsightFaceBackend:
         self._detector = loaded.detector
         self._recognizer = loaded.recognizer
         notes = list(loaded.notes)
-        if choice.used_cuda and not loaded.cuda:
-            notes.append("CUDA provider failed to initialize; running on CPU")
         if not probe.recognition:
             notes.append(probe.reason)
         if loaded.cuda:
             notes.append("ready on GPU via %s" % loaded.provider)
         elif loaded.provider == "mixed":
-            notes.append("running with mixed ONNX Runtime providers")
+            notes.append(
+                "running with mixed ONNX Runtime providers (CUDA + CPU)"
+            )
+        elif choice.used_cuda:
+            notes.append("CUDA provider failed to initialize; running on CPU")
         else:
             notes.append("ready on CPU via %s" % loaded.provider)
         self.status = BackendStatus(
@@ -578,6 +649,7 @@ class InsightFaceBackend:
             loaded.cuda,
             "insightface",
             "; ".join(notes),
+            cudnn=loaded.cuda,
             provider=loaded.provider,
             model=self.model,
             recognition=self.can_embed,
@@ -712,16 +784,17 @@ class InsightFaceBackend:
         with self._lock:
             if self._recognizer is None:
                 return None
-            cached = self._cached_for(image)
-            if not cached:
+            cached_entry = self._cached_entry(image)
+            if cached_entry is None:
                 self.detect(image)
-                cached = self._cached_for(image)
+                cached_entry = self._cached_entry(image)
+            cached = cached_entry or []
             kps = None
             if cached:
                 best = max(cached, key=lambda item: _iou(item.rect, rect))
                 if best.kps is not None and _iou(best.rect, rect) > 0.0:
                     kps = best.kps
-            if kps is None and not cached:
+            if kps is None:
                 try:
                     kps = self._landmarks_in_region(image, rect)
                 except Exception:
@@ -760,14 +833,19 @@ class InsightFaceBackend:
         while len(self._cache) > MAX_CACHE_IMAGES:
             self._cache.popitem(last=False)
 
-    def _cached_for(self, image: np.ndarray) -> List[_CachedDetection]:
+    def _cached_entry(
+        self, image: np.ndarray
+    ) -> Optional[List[_CachedDetection]]:
         key = id(image)
         entry = self._cache.get(key)
         if entry is None:
-            return []
+            return None
         reference, detections = entry
         if reference() is image:
             self._cache.move_to_end(key)
             return detections
         self._cache.pop(key, None)
-        return []
+        return None
+
+    def _cached_for(self, image: np.ndarray) -> List[_CachedDetection]:
+        return self._cached_entry(image) or []

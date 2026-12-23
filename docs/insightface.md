@@ -165,16 +165,24 @@ Machine: Windows 11, RTX 3050 8 GB, Python 3.9.23, InsightFace 1.0.1,
 ONNX Runtime GPU 1.19.2. Reproduce with:
 
 ```powershell
+$models = "$env:LOCALAPPDATA\Vigil\models"
 .\dlib-env\Scripts\python.exe scripts\eval_recognition.py `
     --detector insightface --insightface-model buffalo_s `
-    --dataset data\chokepoint\faces --models models `
+    --dataset data\chokepoint\faces --models $models `
     --limit-per-person 12 --gallery-score min --require-cnn --json
 .\dlib-env\Scripts\python.exe tools\recognition_benchmark.py `
-    --backend all --video-dir data\live-videos --frames 80 --stride 10 --json
+    --backend all --video-dir data\live-videos --frames 80 --stride 10 `
+    --models $models --json
 .\dlib-env\Scripts\python.exe tools\four_camera_probe.py `
     --video-dir data\latency-1080p --detector insightface `
-    --insightface-model buffalo_s --models models --seconds 10 --json
+    --insightface-model buffalo_s --seconds 10 --json
 ```
+
+`four_camera_probe.py` uses the same data model directory by default; pass
+`--models models` when testing a checkout-local dlib folder, or use the
+default when the setup script installed models under `%LOCALAPPDATA%`. The
+evaluation and benchmark commands need the images/videos from this repository,
+which are not redistributed.
 
 ### Accuracy and recall
 
@@ -184,37 +192,39 @@ available (ChokePoint `P1E`/`P1L` have 25 people x 12):
 | Dataset | Backend | Embeddings | Skipped | Top-1 | Genuine mean / p90 / max | Impostor mean / min | EER |
 |---|---|---:|---:|---:|---|---|---:|
 | ChokePoint P1E | dlib CNN | 272/300 | 28 | 98.2% | 0.201 / 0.294 / 0.426 | 0.378 / 0.258 | 8.3% @ 0.30 |
-| ChokePoint P1E | InsightFace `buffalo_s` | 298/300 | 2 | **100.0%** | 0.652 / 0.907 / 1.157 | 1.220 / 1.053 | **1.3% @ 1.05** |
+| ChokePoint P1E | InsightFace `buffalo_s` | 298/300 | 2 | **100.0%** | 0.652 / 0.907 / 1.157 | 1.220 / 1.053 | **1.2% @ 1.06** |
 | ChokePoint P1L | dlib CNN | 292/300 | 8 | 100.0% | 0.204 / 0.268 / 0.341 | 0.362 / 0.227 | 9.2% @ 0.28 |
-| ChokePoint P1L | InsightFace `buffalo_s` | 300/300 | 0 | **100.0%** | 0.664 / 0.797 / 0.984 | 1.213 / 0.997 | **0.0% @ 1.00** |
+| ChokePoint P1L | InsightFace `buffalo_s` | 300/300 | 0 | **100.0%** | 0.664 / 0.797 / 0.984 | 1.213 / 0.997 | **0.0% @ 0.99** |
 | Local `data/dataset` | dlib CNN | 21/24 | 3 | 100.0% | 0.136 / 0.208 / 0.258 | 0.447 / 0.430 | 0.0% @ 0.43 |
-| Local `data/dataset` | InsightFace `buffalo_s` | 24/24 | 0 | 100.0% | 0.476 / 0.675 / 0.990 | 1.296 / 1.271 | 2.1% @ 0.99 |
+| Local `data/dataset` | InsightFace `buffalo_s` | 24/24 | 0 | 100.0% | 0.476 / 0.675 / 0.990 | 1.296 / 1.271 | **0.0% @ 1.00** |
 | Local `data/captured_faces` | dlib CNN | 6/24 | 18 | 100.0% | 0.299 / 0.335 / 0.341 | 0.467 / 0.445 | 0.0% @ 0.33 |
-| Local `data/captured_faces` | InsightFace `buffalo_s` | 24/24 | 0 | 100.0% | 0.459 / 0.951 / 1.103 | 1.260 / 1.149 | 0.0% @ 1.15 |
+| Local `data/captured_faces` | InsightFace `buffalo_s` | 24/24 | 0 | 100.0% | 0.459 / 0.951 / 1.103 | 1.260 / 1.149 | **0.0% @ 1.11** |
 
 With the shipped defaults (known 1.00, unknown 1.10), InsightFace accepts
 96.6% of P1E genuine pairs at 0% impostors, 100% of P1L genuine pairs with
 92.7% of impostors rejected, 100% of local dataset genuine pairs at 0%
 impostors, and 91.7% of captured-face genuine pairs at 0% impostors. On the
 sampled real camera videos in `data/live-videos`, InsightFace detected faces
-in 20 of 66 frames while dlib CNN detected none in the same 66 frames
-(64% of frames had no face at all); on 120 ChokePoint crops InsightFace
-detected 119 and dlib 108.
+in 18 of 80 frames while dlib CNN detected none in the same 80 frames; on 120
+ChokePoint crops InsightFace detected 119 and dlib 108.
 
 ### Speed and multi-stream capacity
 
-`tools/recognition_benchmark.py` on 66 frames sampled across the four
+`tools/recognition_benchmark.py` sampled 80 frames across the four
 `data/live-videos` clips (RTX 3050, `HEURISTIC` cuDNN search, `buffalo_s`):
+
+One representative run (repeat runs varied by roughly 1-3 ms and 12-15
+estimated streams):
 
 | Measure | dlib CNN | InsightFace `buffalo_s` |
 |---|---:|---:|
-| Backend init | 0.87 s | 0.57 s |
-| Frames with a face | 0/66 | 20/66 |
-| Face embedding calls | 0 | 20 |
-| Detection p50 / p95 | 12.5 / 18.1 ms | 9.1 / 9.6 ms |
-| Embedding p50 / p95 | not reached | 3.6 / 3.9 ms |
-| Per-frame p50 / p95 | 12.5 / 18.1 ms | 9.2 / 13.0 ms |
-| Capacity at p95 (5 FPS streams) | 11* | **15** |
+| Backend init | 0.86 s | 0.56-1.40 s |
+| Frames with a detection | 0/80 | 18/80 |
+| Face embedding calls | 0 | 18 |
+| Detection p50 / p95 | 12.5 / 18.3 ms | 9.1 / 11.1 ms |
+| Embedding p50 / p95 | not reached | 3.6 / 3.8 ms |
+| Per-frame p50 / p95 | 12.5 / 18.3 ms | 9.2 / 13.0 ms |
+| Capacity at p95 (5 FPS streams) | 10* | **15** |
 
 \* dlib's estimate is detection-only because it found no faces to embed.
 On the 120 tight ChokePoint crops dlib's detector is faster (0.91 ms p50 vs

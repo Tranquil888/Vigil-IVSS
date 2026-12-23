@@ -19,6 +19,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+import urllib.parse
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,6 +86,18 @@ def existing_files(dest: Path, pack: Pack) -> List[Path]:
     return [directory / name for name, _size in pack.members if (directory / name).is_file()]
 
 
+def existing_archives(dest: Path, pack: Pack) -> List[Path]:
+    archive = Path(dest) / "insightface" / (pack.name + ".zip")
+    return [archive] if archive.is_file() else []
+
+
+class _HttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlparse(newurl).scheme.lower() != "https":
+            raise OSError("refusing a redirect to a non-HTTPS URL")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
@@ -108,7 +121,11 @@ def download(url: str, target: Path, max_bytes: int) -> None:
 
 def _download_urllib(url: str, target: Path, max_bytes: int) -> None:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=120) as response:
+    opener = urllib.request.build_opener(_HttpsRedirectHandler())
+    with opener.open(request, timeout=120) as response:
+        final_url = response.geturl() if hasattr(response, "geturl") else url
+        if urllib.parse.urlparse(final_url).scheme.lower() != "https":
+            raise OSError("refusing a non-HTTPS response URL")
         expected = response.headers.get("Content-Length")
         total = int(expected) if expected and expected.isdigit() else 0
         if total > max_bytes:
@@ -139,6 +156,8 @@ def _download_curl(url: str, target: Path, max_bytes: int) -> bool:
             "--retry",
             "3",
             "--proto",
+            "=https",
+            "--proto-redir",
             "=https",
             "--tlsv1.2",
             "--max-filesize",
@@ -204,6 +223,8 @@ def extract_pack(
 
         target.mkdir(parents=True, exist_ok=True)
         temporary: List[Tuple[Path, Path]] = []
+        backups: List[Tuple[Path, Path]] = []
+        replaced: List[Path] = []
         try:
             for name, expected_size in expected:
                 handle, temp_name = tempfile.mkstemp(
@@ -229,14 +250,56 @@ def extract_pack(
                         "%s extracted %d bytes, expected %d"
                         % (name, written, expected_size)
                     )
-            for temp_path, final_path in temporary:
-                os.replace(str(temp_path), str(final_path))
+            # Stage both files before replacing, and keep backups so a failure
+            # during the backup/replace phase cannot leave mixed model files.
+            try:
+                for _temp_path, final_path in temporary:
+                    if final_path.exists():
+                        backup_handle, backup_name = tempfile.mkstemp(
+                            prefix=final_path.name + ".",
+                            suffix=".bak",
+                            dir=str(target),
+                        )
+                        os.close(backup_handle)
+                        backup_path = Path(backup_name)
+                        os.replace(str(final_path), str(backup_path))
+                        backups.append((backup_path, final_path))
+                for temp_path, final_path in temporary:
+                    os.replace(str(temp_path), str(final_path))
+                    replaced.append(final_path)
+            except Exception:
+                for final_path in replaced:
+                    try:
+                        final_path.unlink()
+                    except OSError:
+                        pass
+                for backup_path, final_path in reversed(backups):
+                    if backup_path.exists():
+                        try:
+                            os.replace(str(backup_path), str(final_path))
+                        except OSError:
+                            pass
+                backups = []
+                raise
+            for backup_path, _final in backups:
+                try:
+                    if backup_path.exists():
+                        backup_path.unlink()
+                except OSError:
+                    pass
+            backups = []
             temporary = []
         finally:
             for temp_path, _final in temporary:
                 try:
                     if temp_path.exists():
                         temp_path.unlink()
+                except OSError:
+                    pass
+            for backup_path, _final in backups:
+                try:
+                    if backup_path.exists():
+                        backup_path.unlink()
                 except OSError:
                     pass
     return target
@@ -260,6 +323,10 @@ def fetch_pack(
     archive_dir = dest / "insightface"
     archive_dir.mkdir(parents=True, exist_ok=True)
     archive = archive_dir / (pack.name + ".zip")
+    if keep_archive and archive.exists() and not force:
+        raise OSError(
+            "refusing to overwrite existing archive: %s" % archive
+        )
     handle, temp_name = tempfile.mkstemp(
         prefix=pack.name + ".", suffix=".zip.part", dir=str(archive_dir)
     )
@@ -318,6 +385,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         blocked = []
         for pack in packs:
             blocked.extend(existing_files(dest, pack))
+            if args.keep_archive:
+                blocked.extend(existing_archives(dest, pack))
         if blocked:
             print("Refusing to overwrite %d existing file(s):" % len(blocked))
             for path in blocked:

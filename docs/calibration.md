@@ -67,17 +67,17 @@ defaults blindly. Measured on the local ChokePoint sets:
 
 | Dataset | Embeddings | Top-1 | Genuine mean / p90 | Impostor mean / min | EER |
 |---|---:|---:|---|---|---:|
-| P1E (25 people x 12) | 298/300 | 100.0% | 0.652 / 0.907 | 1.220 / 1.053 | 1.3% @ 1.05 |
-| P1L holdout | 300/300 | 100.0% | 0.664 / 0.797 | 1.213 / 0.997 | 0.0% @ 1.00 |
-| Local `data/dataset` | 24/24 | 100.0% | 0.476 / 0.675 | 1.296 / 1.271 | 2.1% @ 0.99 |
-| Local `data/captured_faces` | 24/24 | 100.0% | 0.459 / 0.951 | 1.260 / 1.149 | 0.0% @ 1.15 |
+| P1E (25 people x 12) | 298/300 | 100.0% | 0.652 / 0.907 | 1.220 / 1.053 | 1.2% @ 1.06 |
+| P1L holdout | 300/300 | 100.0% | 0.664 / 0.797 | 1.213 / 0.997 | 0.0% @ 0.99 |
+| Local `data/dataset` | 24/24 | 100.0% | 0.476 / 0.675 | 1.296 / 1.271 | 0.0% @ 1.00 |
+| Local `data/captured_faces` | 24/24 | 100.0% | 0.459 / 0.951 | 1.260 / 1.149 | 0.0% @ 1.11 |
 
 At the shipped defaults InsightFace accepts 96.6% of P1E genuine pairs with no
 impostors, 100% of P1L genuine pairs with 92.7% of impostors rejected, 100% of
 the local dataset genuine pairs with no impostors, and 91.7% of captured-face
 pairs with no impostors. On `data/captured_faces` some same-person pairs sit
-near 1.10, so a gallery dominated by that camera can justify a known threshold
-around 1.05-1.10 after checking its own impostors.
+near 1.10-1.15, so a gallery dominated by that camera can justify a known
+threshold around 1.10-1.15 after checking its own impostors.
 
 ## Leave-one-out measurement
 

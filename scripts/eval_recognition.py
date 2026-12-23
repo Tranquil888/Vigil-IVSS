@@ -209,15 +209,23 @@ def calibrate(
     """
     if not genuine or not impostor:
         return None
-    candidates = sorted({round(float(value), 4) for value in genuine + impostor})
+    # Report thresholds on a 2-decimal grid and compute every rate at exactly
+    # that grid value, so the numbers in the report match what the app uses.
+    candidates = set()
+    for value in list(genuine) + list(impostor):
+        scaled = float(value) * 100.0
+        low = max(0.0, min(2.0, int(scaled // 1) / 100.0))
+        high = max(0.0, min(2.0, int(-(-scaled // 1)) / 100.0))
+        candidates.add(round(low, 2))
+        candidates.add(round(high, 2))
     rows = []
-    for threshold in candidates:
-        genuine_accept = sum(1 for value in genuine if value <= threshold) / float(
-            len(genuine)
-        )
-        impostor_accept = sum(1 for value in impostor if value <= threshold) / float(
-            len(impostor)
-        )
+    for threshold in sorted(candidates):
+        genuine_accept = sum(
+            1 for value in genuine if value <= threshold
+        ) / float(len(genuine))
+        impostor_accept = sum(
+            1 for value in impostor if value <= threshold
+        ) / float(len(impostor))
         rows.append((threshold, genuine_accept, impostor_accept))
 
     youden = max(rows, key=lambda row: row[1] - row[2])
@@ -229,11 +237,23 @@ def calibrate(
     unknown = round(unknown_row[0], 2)
     if unknown <= known:
         unknown = round(known + 0.05, 2)
+    known_genuine = sum(1 for value in genuine if value <= known) / float(
+        len(genuine)
+    )
+    known_impostor = sum(1 for value in impostor if value <= known) / float(
+        len(impostor)
+    )
+    unknown_genuine = sum(1 for value in genuine if value <= unknown) / float(
+        len(genuine)
+    )
+    unknown_impostor = sum(1 for value in impostor if value <= unknown) / float(
+        len(impostor)
+    )
 
     sweep = []
     max_step = max(60, int(round(float(sweep_max) * 100)))
     for step in range(20, max_step + 1, 2):
-        threshold = step / 100.0
+        threshold = round(step / 100.0, 2)
         sweep.append(
             {
                 "threshold": threshold,
@@ -258,7 +278,11 @@ def calibrate(
         "youden_genuine_accept": round(youden[1], 4),
         "youden_impostor_accept": round(youden[2], 4),
         "suggested_known": known,
+        "suggested_known_genuine_accept": round(known_genuine, 4),
+        "suggested_known_impostor_accept": round(known_impostor, 4),
         "suggested_unknown": unknown,
+        "suggested_unknown_genuine_accept": round(unknown_genuine, 4),
+        "suggested_unknown_impostor_accept": round(unknown_impostor, 4),
         "target_genuine": target_genuine,
         "sweep": sweep,
     }
@@ -326,6 +350,19 @@ def main(argv=None) -> int:
         return 2
 
     backend = build_backend(args)
+    try:
+        return _run_evaluation(args, dataset, backend)
+    finally:
+        _close_backend(backend)
+
+
+def _close_backend(backend) -> None:
+    close = getattr(backend, "close", None)
+    if callable(close):
+        close()
+
+
+def _run_evaluation(args, dataset, backend) -> int:
     status = backend.status
     if not status.available or not backend.can_embed:
         print("Backend cannot embed: %s" % status.reason, file=sys.stderr)

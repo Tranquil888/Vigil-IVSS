@@ -102,6 +102,7 @@ def test_probe_reports_missing_package(tmp_path, monkeypatch):
     )
     assert status.available is False
     assert status.detector == "none"
+    assert status.recognition is False
     assert "insightface" in status.reason.lower()
     assert "installed" in status.reason.lower()
 
@@ -341,8 +342,9 @@ def test_backend_embed_without_cache_runs_detection_or_returns_none(tmp_path, mo
         tmp_path, monkeypatch, loader=lambda *a, **k: fake_loaded(detector)
     )
     image = np.zeros((120, 120, 3), dtype=np.uint8)
-    assert backend.embed(image, (0, 0, 10, 10)) is None
-    assert detector.calls, "embedding should run detection when no frame is cached"
+    vector = backend.embed(image, (10, 15, 50, 55))
+    assert vector is not None
+    assert len(detector.calls) == 1
 
     empty_detector = FakeDetector(
         boxes=np.zeros((0, 5), dtype=np.float32), kpss=np.zeros((0, 5, 2))
@@ -354,6 +356,64 @@ def test_backend_embed_without_cache_runs_detection_or_returns_none(tmp_path, mo
     )
     assert backend2.detect(image) == []
     assert backend2.embed(image, (10, 15, 50, 55)) is None
+
+
+def test_cached_empty_detection_is_not_recomputed_on_full_image(tmp_path, monkeypatch):
+    detector = FakeDetector(
+        boxes=np.zeros((0, 5), dtype=np.float32), kpss=np.zeros((0, 5, 2))
+    )
+    backend = make_backend(
+        tmp_path, monkeypatch, loader=lambda *a, **k: fake_loaded(detector)
+    )
+    image = np.zeros((120, 120, 3), dtype=np.uint8)
+    assert backend.detect(image) == []
+    assert len(detector.calls) == 1
+    assert backend.embed(image, (10, 15, 50, 55)) is None
+    # One initial detect plus one tight-region recovery, not another full pass.
+    assert len(detector.calls) == 2
+    assert detector.calls[0][0] == detector.calls[0][1]
+
+
+def test_cached_non_overlapping_detection_falls_back_to_region(tmp_path, monkeypatch):
+    detector = FakeDetector()
+    backend = make_backend(
+        tmp_path, monkeypatch, loader=lambda *a, **k: fake_loaded(detector)
+    )
+    image = np.zeros((160, 160, 3), dtype=np.uint8)
+    assert backend.detect(image) == [(10, 15, 50, 55)]
+    vector = backend.embed(image, (120, 120, 24, 24))
+    assert vector is not None
+    assert len(detector.calls) == 2
+
+
+class MissingKpsOnFullFrameDetector(FakeDetector):
+    def detect(self, image, input_size=None, max_num=0, metric="default"):
+        self.calls.append(tuple(input_size) if input_size else None)
+        height, width = image.shape[:2]
+        if width >= 100:
+            boxes = np.array([[10, 15, 60, 70, 0.9]], dtype=np.float32)
+            return boxes, None
+        boxes = np.array([[5, 8, 35, 40, 0.92]], dtype=np.float32)
+        kpss = np.array(
+            [[[12, 22], [30, 22], [21, 30], [14, 36], [28, 36]]],
+            dtype=np.float32,
+        )
+        return boxes, kpss
+
+
+def test_cached_detection_without_keypoints_recovers_region_landmarks(
+    tmp_path, monkeypatch
+):
+    detector = MissingKpsOnFullFrameDetector()
+    backend = make_backend(
+        tmp_path, monkeypatch, loader=lambda *a, **k: fake_loaded(detector)
+    )
+    image = np.zeros((120, 120, 3), dtype=np.uint8)
+    rects = backend.detect(image)
+    assert rects == [(10, 15, 50, 55)]
+    vector = backend.embed(image, rects[0])
+    assert vector is not None
+    assert len(detector.calls) == 2
 
 
 def test_backend_reports_actual_cuda_provider_after_load(tmp_path, monkeypatch):
@@ -450,3 +510,170 @@ def test_embedding_recovers_landmarks_from_a_tight_region(tmp_path, monkeypatch)
     assert vector is not None
     assert vector.shape == (512,)
     assert len(detector.calls) >= 2
+
+
+class _FakeOrtModel:
+    def __init__(self, filename, providers, ctx_id):
+        self.filename = filename
+        self.session = FakeSession(providers)
+        self.input_size = (112, 112)
+        self.ctx_id = ctx_id
+        self.prepared = []
+
+    def prepare(self, ctx_id, **kwargs):
+        self.ctx_id = ctx_id
+        self.prepared.append((ctx_id, kwargs))
+
+    def detect(self, image, input_size=None, max_num=0, metric="default"):
+        return np.zeros((0, 5), dtype=np.float32), np.zeros((0, 5, 2))
+
+    def get_feat(self, crops):
+        return np.ones((len(crops), 512), dtype=np.float32)
+
+
+class _FakeModelZoo:
+    def __init__(self, fail_cuda=(), fail_cpu=()):
+        self.fail_cuda = tuple(fail_cuda)
+        self.fail_cpu = tuple(fail_cpu)
+        self.calls = []
+
+    def get_model(self, path, providers=None, provider_options=None):
+        filename = Path(path).name
+        providers = list(providers or [])
+        self.calls.append((filename, providers, provider_options))
+        if "CUDAExecutionProvider" in providers and any(
+            token in filename for token in self.fail_cuda
+        ):
+            raise RuntimeError("CUDA session initialization failed")
+        if providers == ["CPUExecutionProvider"] and any(
+            token in filename for token in self.fail_cpu
+        ):
+            raise RuntimeError("CPU session initialization failed")
+        ctx_id = 0 if "CUDAExecutionProvider" in providers else -1
+        return _FakeOrtModel(filename, providers, ctx_id)
+
+
+def _install_fake_model_zoo(monkeypatch, zoo):
+    import sys
+    import types
+
+    package = types.ModuleType("insightface")
+    package.model_zoo = zoo
+    monkeypatch.setitem(sys.modules, "insightface", package)
+
+
+def test_load_models_retries_cpu_when_cuda_session_fails(tmp_path, monkeypatch):
+    zoo = _FakeModelZoo(fail_cuda=("det_500m", "w600k_mbf"))
+    _install_fake_model_zoo(monkeypatch, zoo)
+    loaded = ifb._load_models(
+        tmp_path,
+        ifb.PACKS["buffalo_s"],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        provider_options=[{"device_id": "0"}, {}],
+        ctx_id=0,
+        det_size=640,
+        det_thresh=0.5,
+    )
+    assert loaded.cuda is False
+    assert loaded.provider == "CPUExecutionProvider"
+    assert loaded.detector.session.get_providers() == ["CPUExecutionProvider"]
+    assert loaded.recognizer.session.get_providers() == ["CPUExecutionProvider"]
+    assert loaded.detector.ctx_id == -1
+    assert any("CUDA" in note and "CPU" in note for note in loaded.notes)
+    assert len(zoo.calls) == 3
+
+
+def test_load_models_reports_mixed_when_only_recognizer_falls_back(
+    tmp_path, monkeypatch
+):
+    zoo = _FakeModelZoo(fail_cuda=("w600k_mbf",))
+    _install_fake_model_zoo(monkeypatch, zoo)
+    loaded = ifb._load_models(
+        tmp_path,
+        ifb.PACKS["buffalo_s"],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        provider_options=[{"device_id": "0"}, {}],
+        ctx_id=0,
+        det_size=640,
+        det_thresh=0.5,
+    )
+    assert loaded.cuda is False
+    assert loaded.provider == "mixed"
+    assert loaded.detector.session.get_providers()[0] == "CUDAExecutionProvider"
+    assert loaded.recognizer.session.get_providers() == ["CPUExecutionProvider"]
+    assert len(zoo.calls) == 3
+
+
+def test_load_models_keeps_detection_when_recognizer_cpu_retry_also_fails(
+    tmp_path, monkeypatch
+):
+    zoo = _FakeModelZoo(fail_cuda=("w600k_mbf",), fail_cpu=("w600k_mbf",))
+    _install_fake_model_zoo(monkeypatch, zoo)
+    loaded = ifb._load_models(
+        tmp_path,
+        ifb.PACKS["buffalo_s"],
+        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+        provider_options=[{"device_id": "0"}, {}],
+        ctx_id=0,
+        det_size=640,
+        det_thresh=0.5,
+    )
+    assert loaded.recognizer is None
+    assert loaded.detector is not None
+    assert loaded.cuda is True
+    assert any("recognition model failed to load" in note for note in loaded.notes)
+
+
+def test_probe_reports_cuda_and_cudnn_when_provider_is_available(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        ifb,
+        "_runtime_modules",
+        lambda: (
+            object(),
+            FakeOrt(("CUDAExecutionProvider", "CPUExecutionProvider")),
+        ),
+    )
+    monkeypatch.setenv("VIGIL_INSIGHTFACE_HOME", str(tmp_path / "empty-home"))
+    make_pack(tmp_path / "models")
+    status = ifb.probe_insightface(
+        FaceConfig(detector="insightface"), tmp_path / "models", device="auto"
+    )
+    assert status.available is True
+    assert status.cuda is True
+    assert status.cudnn is True
+    assert status.provider == "CUDAExecutionProvider"
+    assert status.recognition is True
+
+
+def test_backend_reports_mixed_provider_without_claiming_cpu_only(tmp_path, monkeypatch):
+    loaded = fake_loaded()
+    loaded.detector.session = FakeSession(
+        ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    )
+    loaded.recognizer.session = FakeSession(["CPUExecutionProvider"])
+    loaded.provider = "mixed"
+    loaded.cuda = False
+    loaded.notes = ["CUDA recognition load failed; retried on CPU: boom"]
+    status = BackendStatus(
+        True,
+        True,
+        "insightface",
+        "ready on GPU",
+        cudnn=True,
+        provider="CUDAExecutionProvider",
+        model="buffalo_s",
+    )
+    pack_dir = tmp_path / "insightface" / "buffalo_s"
+    pack_dir.mkdir(parents=True)
+    monkeypatch.setattr(ifb, "resolve_model_dir", lambda *a, **k: pack_dir)
+    monkeypatch.setattr(
+        ifb, "probe_insightface", lambda face, models_dir, device="auto": status
+    )
+    monkeypatch.setattr(ifb, "_load_models", lambda *a, **k: loaded)
+    monkeypatch.setattr(ifb, "_warmup", lambda *a, **k: None)
+    backend = ifb.InsightFaceBackend(tmp_path, warmup=False)
+    assert backend.status.provider == "mixed"
+    assert backend.status.cuda is False
+    assert backend.status.cudnn is False
+    assert "mixed" in backend.status.reason
+    assert "running on CPU" not in backend.status.reason

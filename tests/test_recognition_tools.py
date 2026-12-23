@@ -91,3 +91,61 @@ def test_four_camera_build_config_selects_insightface(tmp_path):
     assert config.face.models_dir == str(tmp_path)
     assert config.inference.device == "cpu"
     assert len(config.cameras) == 2
+
+
+def test_iter_video_frames_redistributes_and_spreads_positions(tmp_path):
+    short = tmp_path / "short.avi"
+    long = tmp_path / "long.avi"
+    for path, count in ((short, 2), (long, 20)):
+        writer = cv2.VideoWriter(
+            str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (32, 32)
+        )
+        assert writer.isOpened()
+        try:
+            for index in range(count):
+                frame = np.full((32, 32, 3), min(255, index * 10), dtype=np.uint8)
+                writer.write(frame)
+        finally:
+            writer.release()
+    frames = bench.iter_video_frames([short, long], max_frames=6, stride=1)
+    assert len(frames) == 6
+    names = [name for name, _image in frames]
+    assert names.count("short.avi") == 2
+    assert names.count("long.avi") == 4
+
+
+def test_benchmark_reports_detection_only_state(tmp_path, monkeypatch):
+    class FakeStatus:
+        available = True
+        provider = ""
+        model = ""
+        cuda = False
+        reason = "fake"
+
+    class FakeBackend:
+        status = FakeStatus()
+        can_embed = False
+
+        def __init__(self):
+            self.model_id = "dlib_resnet_v1"
+
+        def detect(self, image):
+            return [(1, 1, 10, 10)]
+
+        def embed(self, image, rect):
+            raise AssertionError("recognition disabled")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(bench, "create_backend", lambda *a, **k: FakeBackend())
+    monkeypatch.setattr(bench, "rss_mb", lambda: 10.0)
+    monkeypatch.setattr(bench, "gpu_memory_mb", lambda: None)
+    frames = [("a.avi", np.zeros((32, 32, 3), dtype=np.uint8))]
+    result = bench.benchmark_backend(
+        "dlib_cnn", frames, tmp_path, device="cpu"
+    )
+    assert result["can_embed"] is False
+    assert result["detection_only"] is True
+    assert result["embedding_calls"] == 0
+    assert result["frames_with_faces"] == 0

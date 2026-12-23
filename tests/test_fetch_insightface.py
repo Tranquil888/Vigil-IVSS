@@ -116,3 +116,22 @@ def test_extract_pack_refuses_existing_files_unless_forced(fetcher, tmp_path):
 
     fetcher.extract_pack(archive, target, pack, force=True)
     assert (target / "det_500m.onnx").read_bytes() == payload
+
+
+def test_https_redirect_handler_rejects_plain_http(fetcher):
+    import urllib.request
+
+    handler = fetcher._HttpsRedirectHandler()
+    request = urllib.request.Request("https://example.test/a.zip")
+    with pytest.raises(OSError, match="non-HTTPS"):
+        handler.redirect_request(
+            request, None, 302, "Found", {}, "http://example.test/a.zip"
+        )
+
+
+def test_existing_archives_reported_for_keep_archive(fetcher, tmp_path):
+    pack = fetcher.PACKS["buffalo_s"]
+    archive = tmp_path / "insightface" / (pack.name + ".zip")
+    archive.parent.mkdir(parents=True)
+    archive.write_bytes(b"existing")
+    assert fetcher.existing_archives(tmp_path, pack) == [archive]

@@ -137,34 +137,80 @@ def rss_mb() -> float:
 def iter_video_frames(
     paths: Sequence[Path], max_frames: int, stride: int
 ) -> List[Tuple[str, np.ndarray]]:
-    """Read seeded frames evenly across the videos instead of only the first."""
+    """Read frames spread across every video's duration.
+
+    Quotas are redistributed when a short clip cannot fill its share, and
+    positions are spread across the clip instead of always starting at frame 0.
+    """
     frames: List[Tuple[str, np.ndarray]] = []
     stride = max(1, int(stride))
     limit = max(1, int(max_frames))
-    paths = list(paths)
-    if not paths:
+    infos = []
+    for path in list(paths):
+        capture = cv2.VideoCapture(str(path))
+        total = 0
+        if capture.isOpened():
+            total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+        capture.release()
+        capacity = (
+            max(1, ((total - 1) // stride) + 1) if total > 0 else limit
+        )
+        infos.append((path, total, capacity))
+    if not infos:
         return frames
-    base = limit // len(paths)
-    extra = limit % len(paths)
-    for position, path in enumerate(paths):
-        quota = base + (1 if position < extra else 0)
+
+    quotas = [0] * len(infos)
+    remaining = limit
+    while remaining > 0:
+        progressed = False
+        for index, (_path, _total, capacity) in enumerate(infos):
+            if remaining <= 0:
+                break
+            if quotas[index] < capacity:
+                quotas[index] += 1
+                remaining -= 1
+                progressed = True
+        if not progressed:
+            break
+
+    for (path, total, _capacity), quota in zip(infos, quotas):
         if quota <= 0:
             continue
         capture = cv2.VideoCapture(str(path))
         if not capture.isOpened():
             capture.release()
             continue
-        taken = 0
         try:
-            index = 0
-            while taken < quota:
-                ok, image = capture.read()
-                if not ok:
-                    break
-                if index % stride == 0:
-                    frames.append((path.name, image))
-                    taken += 1
-                index += 1
+            if total > 0:
+                positions = list(range(0, total, stride))
+                if not positions:
+                    positions = [0]
+                if len(positions) > quota:
+                    chosen = []
+                    for offset in range(quota):
+                        position_index = min(
+                            len(positions) - 1,
+                            int((offset + 0.5) * len(positions) / quota),
+                        )
+                        chosen.append(positions[position_index])
+                else:
+                    chosen = positions
+                for position in chosen:
+                    capture.set(cv2.CAP_PROP_POS_FRAMES, int(position))
+                    ok, image = capture.read()
+                    if ok:
+                        frames.append((path.name, image))
+            else:
+                taken = 0
+                index = 0
+                while taken < quota:
+                    ok, image = capture.read()
+                    if not ok:
+                        break
+                    if index % stride == 0:
+                        frames.append((path.name, image))
+                        taken += 1
+                    index += 1
         finally:
             capture.release()
     return frames
@@ -200,6 +246,7 @@ def benchmark_backend(
             "reason": getattr(status, "reason", ""),
         },
         "init_s": round(init_s, 3),
+        "can_embed": bool(getattr(backend, "can_embed", False)),
         "rss_before_mb": round(rss_before, 1),
         "rss_after_init_mb": round(rss_mb(), 1),
         "gpu_before_mb": gpu_before,
@@ -214,11 +261,14 @@ def benchmark_backend(
         result["error"] = getattr(status, "reason", "backend unavailable")
         return result
 
+    can_embed = bool(getattr(backend, "can_embed", False))
     detect_ms: List[float] = []
     embed_ms: List[float] = []
     frame_ms: List[float] = []
     faces_per_frame: List[int] = []
     frames_with_faces = 0
+    frames_with_detections = 0
+    detected_boxes = 0
     for _source, image in frames:
         detect_start = time.perf_counter()
         rects = backend.detect(image)
@@ -226,7 +276,10 @@ def benchmark_backend(
         detect_ms.append(detect_elapsed)
         total = detect_elapsed
         count = 0
-        for rect in rects:
+        if rects:
+            detected_boxes += len(rects)
+            frames_with_detections += 1
+        for rect in (rects if can_embed else []):
             embed_start = time.perf_counter()
             vector = backend.embed(image, rect)
             embedding_elapsed = (time.perf_counter() - embed_start) * 1000.0
@@ -238,12 +291,17 @@ def benchmark_backend(
         if count:
             frames_with_faces += 1
         frame_ms.append(total)
+    result["can_embed"] = can_embed
 
     gpu_after = gpu_memory_mb()
     result["gpu_after_mb"] = gpu_after
     result["frames"] = len(frame_ms)
     result["frames_with_faces"] = frames_with_faces
+    result["frames_with_detections"] = frames_with_detections
+    result["detected_boxes"] = detected_boxes
     result["faces"] = sum(faces_per_frame)
+    result["embedding_calls"] = len(embed_ms)
+    result["detection_only"] = not can_embed or len(embed_ms) == 0
     result["faces_per_frame"] = {
         "mean": round(float(np.mean(faces_per_frame)), 2),
         "max": int(max(faces_per_frame)),
@@ -371,12 +429,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                 )
             )
             print(
-                "  frames=%d with_faces=%d faces=%d (%.2f/frame)"
+                "  frames=%d with_faces=%d faces=%d embeds=%d (%.2f/frame)%s"
                 % (
                     result["frames"],
                     result["frames_with_faces"],
                     result["faces"],
+                    result["embedding_calls"],
                     result["faces_per_frame"]["mean"],
+                    " [detection-only]"
+                    if result.get("detection_only")
+                    else "",
                 )
             )
             for label in ("detect_ms", "embed_ms", "frame_ms"):

@@ -725,3 +725,32 @@ def test_backend_signature_tracks_insightface_model_and_detector_settings():
     config.face.insightface_det_size = 640
     config.face.insightface_det_thresh = 0.6
     assert _backend_signature(config, Path("data")) != base
+
+
+def test_backend_will_rebuild_tracks_prepared_backend_signature(tmp_path, monkeypatch):
+    import vigil.core.app_context as app_context_module
+
+    class Backend:
+        def __init__(self, face, models_dir, device="auto"):
+            self.models_dir = models_dir
+            self.model_id = (
+                "insightface_%s" % face.insightface_model
+                if face.detector == "insightface"
+                else MODEL_ID
+            )
+            self.status = __import__(
+                "vigil.analysis.backend", fromlist=["BackendStatus"]
+            ).BackendStatus(True, False, "fake", "fake")
+            self.can_embed = True
+
+    monkeypatch.setattr(app_context_module, "create_backend", Backend)
+    config = build_config()
+    context = AppContext(config, data_path=tmp_path)
+    try:
+        assert context.backend_will_rebuild() is False
+        config.face.detector = "insightface"
+        assert context.backend_will_rebuild() is True
+        context.apply_config()
+        assert context.backend_will_rebuild() is False
+    finally:
+        context.shutdown(timeout=1.0)

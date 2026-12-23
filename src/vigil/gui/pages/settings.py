@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from PySide6.QtCore import QLocale
+from PySide6.QtCore import QLocale, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -217,6 +218,11 @@ class SettingsPage(Page):
         self.rows: List[FieldRow] = []
         self._bindings: List[Tuple[str, str, FieldRow]] = []
         self.defaults = VigilConfig()
+        self._apply_thread: Optional[threading.Thread] = None
+        self._apply_result = None
+        self._apply_timer = QTimer(self)
+        self._apply_timer.setInterval(50)
+        self._apply_timer.timeout.connect(self._poll_apply)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -319,26 +325,72 @@ class SettingsPage(Page):
             self._report(False, "The settings were not saved: %s" % err)
             return
 
-        message = "Saved and applied to the running workers."
         apply_config = getattr(self.context, "apply_config", None)
         if callable(apply_config):
+            will_rebuild = getattr(self.context, "backend_will_rebuild", None)
+            if callable(will_rebuild) and will_rebuild():
+                self._start_async_apply(apply_config)
+                return
             try:
                 summary = apply_config()
             except Exception as err:
                 self._report(False, "Saved, but could not apply: %s" % err)
                 return
-            if summary.get("cameras_rebuilt"):
-                message = "Saved and applied. Capture restarted for %d camera(s)." % int(
-                    summary.get("cameras", 0)
-                )
-            if summary.get("backend_rebuilt"):
-                message += " The face backend was reloaded."
+            self._report_applied(summary)
         else:
-            message = "Saved. The running app was not changed."
+            self._report(True, "Saved. The running app was not changed.")
+            if callable(self.on_saved):
+                self.on_saved()
 
+    def _report_applied(self, summary) -> None:
+        message = "Saved and applied to the running workers."
+        if summary.get("cameras_rebuilt"):
+            message = "Saved and applied. Capture restarted for %d camera(s)." % int(
+                summary.get("cameras", 0)
+            )
+        if summary.get("backend_rebuilt"):
+            message += " The face backend was reloaded."
         self._report(True, message)
         if callable(self.on_saved):
             self.on_saved()
+
+    def _start_async_apply(self, apply_config) -> None:
+        if self._apply_thread is not None and self._apply_thread.is_alive():
+            self._report(False, "Settings are already being applied.")
+            return
+        self.save_button.setEnabled(False)
+        self._apply_result = None
+        self._report(
+            True,
+            "Saving settings and reloading the face backend in the background...",
+        )
+
+        def work():
+            try:
+                result = ("ok", apply_config())
+            except Exception as err:  # surfaced on the GUI thread
+                result = ("error", err)
+            self._apply_result = result
+
+        self._apply_thread = threading.Thread(
+            target=work, name="vigil-settings-apply", daemon=True
+        )
+        self._apply_thread.start()
+        self._apply_timer.start()
+
+    def _poll_apply(self) -> None:
+        result = self._apply_result
+        if result is None:
+            return
+        self._apply_result = None
+        self._apply_timer.stop()
+        self._apply_thread = None
+        self.save_button.setEnabled(True)
+        status, payload = result
+        if status == "ok":
+            self._report_applied(payload)
+        else:
+            self._report(False, "Saved, but could not apply: %s" % payload)
 
     def reload(self) -> None:
         """Re-read the live config after an external reload."""

@@ -197,6 +197,12 @@ class AppContext:
         """Embedding model id of the active backend."""
         return str(getattr(self.backend, "model_id", MODEL_ID) or MODEL_ID)
 
+    def backend_will_rebuild(self) -> bool:
+        """True when applying the current config would reload the backend."""
+        if self._injected_backend:
+            return False
+        return _backend_signature(self.config, self.data_path) != self._backend_signature
+
     def reload_config(self, path: Path) -> dict:
         """Read the TOML file again and apply it to the shared config object.
 

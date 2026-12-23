@@ -54,13 +54,22 @@ def test_report_includes_insightface_provider_and_model_files(tmp_path):
     )
     pack = tmp_path / "models" / "insightface" / "buffalo_s"
     pack.mkdir(parents=True)
-    for name in ("det_500m.onnx", "w600k_mbf.onnx"):
-        with (pack / name).open("wb") as handle:
-            handle.truncate(1024)
+    from vigil.analysis.insightface_backend import PACKS
+
+    spec = PACKS["buffalo_s"]
+    with (pack / "det_500m.onnx").open("wb") as handle:
+        handle.truncate(spec.detector_min_bytes)
+    with (pack / "w600k_mbf.onnx").open("wb") as handle:
+        handle.truncate(spec.recognizer_min_bytes)
 
     report = build_report(FakeContext(config, tmp_path))
     assert report["backend"]["provider"] == "CUDAExecutionProvider"
     assert report["backend"]["model"] == "buffalo_s"
+    assert all(
+        value
+        for name, value in report["models"].items()
+        if name.startswith("insightface/")
+    )
     assert any("det_500m.onnx" in key for key in report["models"])
     text = format_report(report)
     assert "CUDAExecutionProvider" in text

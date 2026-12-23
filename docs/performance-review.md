@@ -274,16 +274,17 @@ Commands are recorded in [InsightFace](insightface.md) and reproduced locally on
 ONNX Runtime GPU 1.19.2).
 
 - ChokePoint P1E (25 people x 12): InsightFace 298/300 embeddings, 100% top-1,
-  EER 1.3% @ 1.05, default known 1.00 accepts 96.6% genuine at 0% impostors;
+  EER 1.2% @ 1.06, default known 1.00 accepts 96.6% genuine at 0% impostors;
   dlib CNN 272/300 embeddings, 98.2% top-1, EER 8.3% @ 0.30.
-- ChokePoint P1L holdout: InsightFace 300/300, 100% top-1, EER 0% @ 1.00;
+- ChokePoint P1L holdout: InsightFace 300/300, 100% top-1, EER 0% @ 0.99;
   dlib CNN 292/300, 100% top-1, EER 9.2% @ 0.28.
 - Local datasets: InsightFace 24/24 embeddings on both `data/dataset` and
   `data/captured_faces` (dlib: 21/24 and 6/24 respectively) with 100% top-1.
-- Real videos (`data/live-videos`, 66 sampled frames): InsightFace detected
-  faces in 20/66 frames, 9.1/9.6 ms detect p50/p95, 3.6/3.9 ms embed p50/p95,
-  13.0 ms per-frame p95, 15 estimated 5-FPS streams at p95. dlib CNN detected
-  no faces on the same frames and took 12.5/18.1 ms detect p50/p95.
+- Real videos (`data/live-videos`, 80 sampled frames): InsightFace detected
+  faces in 18/80 frames, with 9.1-9.8 ms detection p50 / 11.1-13.0 ms p95,
+  3.6-3.8 ms embedding p50 / 3.8-5.2 ms p95, 13.0-15.8 ms per-frame p95, and
+  12-15 estimated 5-FPS streams at p95 across repeat runs. dlib CNN detected no
+  faces on the same frames and took 12.5-13.6 ms detect p50 / 18.3-23.6 ms p95.
 - Four-camera 1080p probe (4 x 5 FPS, 10 s): 197 inference frames, 0 drops,
   0 errors, display p50/p95/p99 31/47/63 ms, within the display budget.
 - CPU fallback on 40 1080p frames: detect p50/p95 14.9/21.3 ms, init 0.66 s,
@@ -298,7 +299,7 @@ ONNX Runtime GPU 1.19.2).
   will lower the stream estimate.
 - Threshold defaults are calibrated on ChokePoint and the local captured sets;
   every real gallery should be recalibrated. `captured_faces` suggests some
-  cameras benefit from a known threshold near 1.05-1.10.
+  cameras benefit from a known threshold near 1.10-1.15.
 - `buffalo_s` runs through ONNX Runtime CPU/CUDA; TensorRT and model
   quantization were not enabled. Model weights carry InsightFace's
   non-commercial research terms.
@@ -308,8 +309,9 @@ ONNX Runtime GPU 1.19.2).
 ### Verification
 
 ```powershell
+$models = "$env:LOCALAPPDATA\Vigil\models"
 .\dlib-env\Scripts\python.exe -m pytest -q
-.\dlib-env\Scripts\python.exe tools\recognition_benchmark.py --backend all --video-dir data\live-videos --frames 80 --stride 10 --json
-.\dlib-env\Scripts\python.exe tools\four_camera_probe.py --video-dir data\latency-1080p --detector insightface --insightface-model buffalo_s --models models --seconds 10 --json
-.\dlib-env\Scripts\python.exe scripts\eval_recognition.py --detector insightface --insightface-model buffalo_s --dataset data\chokepoint\faces --models models --limit-per-person 12 --gallery-score min --require-cnn --json
+.\dlib-env\Scripts\python.exe tools\recognition_benchmark.py --backend all --video-dir data\live-videos --frames 80 --stride 10 --models $models --json
+.\dlib-env\Scripts\python.exe tools\four_camera_probe.py --video-dir data\latency-1080p --detector insightface --insightface-model buffalo_s --seconds 10 --json
+.\dlib-env\Scripts\python.exe scripts\eval_recognition.py --detector insightface --insightface-model buffalo_s --dataset data\chokepoint\faces --models $models --limit-per-person 12 --gallery-score min --require-cnn --json
 ```
