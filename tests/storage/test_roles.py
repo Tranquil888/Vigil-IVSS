@@ -51,6 +51,22 @@ def test_invalid_or_builtin_role_slugs_are_rejected(engine, label, slug):
         RoleStore(engine).add(label, slug=slug)
 
 
+def test_unicode_role_labels_get_a_deterministic_safe_slug(engine):
+    store = RoleStore(engine)
+
+    role = store.add("Охрана", alert=True)
+    visitor = store.add("访客")
+
+    assert role["label"] == "Охрана"
+    assert role["slug"].startswith("role-")
+    assert len(role["slug"]) <= 32
+    assert visitor["slug"].startswith("role-")
+    assert visitor["slug"] != role["slug"]
+    assert store.add("Café")["slug"] == "cafe"
+    with pytest.raises(ValueError):
+        store.add("Охрана")
+
+
 def test_duplicate_custom_role_is_rejected_case_insensitively(engine):
     store = RoleStore(engine)
     store.add("Escort", slug="escort")

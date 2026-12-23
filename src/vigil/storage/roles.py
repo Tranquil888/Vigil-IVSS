@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
+import unicodedata
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import delete, select, update
@@ -36,11 +38,17 @@ def _clean_label(label: Any) -> str:
 
 
 def slugify_role(label: Any) -> str:
-    value = re.sub(r"[^a-z0-9]+", "-", str(label or "").strip().lower())
+    raw = str(label or "").strip()
+    if not raw:
+        raise ValueError("A role needs a label.")
+    normalized = unicodedata.normalize("NFKD", raw)
+    ascii_text = normalized.encode("ascii", "ignore").decode("ascii")
+    value = re.sub(r"[^a-z0-9]+", "-", ascii_text.lower())
     value = value.strip("-")[:32].strip("-")
-    if not value:
-        raise ValueError("Role label must contain at least one letter or digit.")
-    return value
+    if value:
+        return value
+    digest = hashlib.sha256(raw.casefold().encode("utf-8")).hexdigest()[:8]
+    return "role-" + digest
 
 
 def normalize_role_slug(role: Any) -> str:
