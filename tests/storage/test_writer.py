@@ -253,3 +253,47 @@ def test_writer_survives_a_bad_record(tmp_path):
 def test_writer_does_not_shadow_thread_internal_handle():
     assert not hasattr(DBWriterThread, "_handle")
     assert callable(getattr(DBWriterThread, "_handle_record"))
+
+
+def test_writer_batches_queued_records_and_isolates_bad_ones(tmp_path):
+    db = tmp_path / "vigil.db"
+    create_schema(make_engine(db))
+    bus = EventBus()
+    writer = DBWriterThread(bus, db)
+    writer.start()
+    try:
+        bus.publish(object())
+        bus.publish(
+            EventRecord(
+                camera_id="front",
+                type=EventType.MOTION,
+                ts_start=1.0,
+                dedupe_key="batch:1",
+            )
+        )
+        bus.publish(
+            NotificationRecord(
+                event_id=None,
+                channel="desktop",
+                status="shown",
+                body="One",
+            )
+        )
+        bus.publish(
+            EventRecord(
+                camera_id="front",
+                type=EventType.MOTION,
+                ts_start=2.0,
+                dedupe_key="batch:2",
+            )
+        )
+        reader = Reader(db)
+        assert wait_for(
+            lambda: reader.count_events() == 2
+            and reader.count_notifications() == 1
+        )
+        assert writer.errors >= 1
+        assert writer.batches >= 1
+        reader.close()
+    finally:
+        writer.stop()

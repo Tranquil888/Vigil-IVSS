@@ -47,6 +47,7 @@ class DBWriterThread(threading.Thread):
         self.merged = 0
         self.pruned = 0
         self.errors = 0
+        self.batches = 0
 
     def run(self) -> None:
         engine = make_engine(self.db_path)
@@ -56,15 +57,24 @@ class DBWriterThread(threading.Thread):
             while not self._stop_event.is_set():
                 record = self._queue.get(timeout=0.2)
                 if record is not None:
-                    self._handle_record(engine, record)
+                    self._handle_batch(engine, self._drain_batch(record))
                 self._maybe_prune(engine)
             while True:
                 record = self._queue.get(timeout=0)
                 if record is None:
                     break
-                self._handle_record(engine, record)
+                self._handle_batch(engine, self._drain_batch(record))
         finally:
             engine.dispose()
+
+    def _drain_batch(self, first: Any, limit: int = 128) -> list:
+        batch = [first]
+        while len(batch) < limit:
+            record = self._queue.get(timeout=0)
+            if record is None:
+                break
+            batch.append(record)
+        return batch
 
     def _maybe_prune(self, engine: Engine) -> None:
         if self.retention_days <= 0:
@@ -133,76 +143,185 @@ class DBWriterThread(threading.Thread):
         return removed
 
     def _handle_record(self, engine: Engine, record: Any) -> None:
-        try:
-            if isinstance(record, EventRecord):
-                self._write_event(engine, record)
-            elif isinstance(record, NotificationRecord):
-                self._write_notification(engine, record)
+        self._handle_batch(engine, [record])
+
+    def _handle_batch(self, engine: Engine, batch: list) -> None:
+        valid = []
+        for record in batch:
+            if isinstance(record, (EventRecord, NotificationRecord)):
+                valid.append(record)
             else:
                 self.errors += 1
-                log.warning("db writer ignored an unknown record", extra={"event": "db.unknown_record"})
+                log.warning(
+                    "db writer ignored an unknown record",
+                    extra={"event": "db.unknown_record"},
+                )
+        if not valid:
+            return
+        self.batches += 1
+        before = (self.inserted, self.duplicates, self.merged, self.errors)
+        try:
+            with engine.begin() as conn:
+                self._write_batch(conn, valid)
         except Exception:
-            self.errors += 1
-            log.exception("db write failed", extra={"event": "db.write_failed"})
+            self.inserted, self.duplicates, self.merged, self.errors = before
+            if len(valid) == 1:
+                self.errors += 1
+                log.exception(
+                    "db write failed", extra={"event": "db.write_failed"}
+                )
+                return
+            log.exception(
+                "db batch failed; retrying records",
+                extra={"event": "db.batch_failed"},
+            )
+            for record in valid:
+                try:
+                    with engine.begin() as conn:
+                        self._write_batch(conn, [record])
+                except Exception:
+                    self.errors += 1
+                    log.exception(
+                        "db write failed",
+                        extra={"event": "db.write_failed"},
+                    )
 
-    def _write_event(self, engine: Engine, record: EventRecord) -> None:
+    def _write_batch(self, conn, records: list) -> None:
+        existing_map = {}
+        keys = [
+            record.dedupe_key
+            for record in records
+            if isinstance(record, EventRecord) and record.dedupe_key
+        ]
+        if keys:
+            rows = conn.execute(
+                select(
+                    event_table.c.id,
+                    event_table.c.ts_end,
+                    event_table.c.dedupe_key,
+                ).where(event_table.c.dedupe_key.in_(keys))
+            ).all()
+            existing_map = {
+                row.dedupe_key: (row.id, row.ts_end) for row in rows
+            }
+        simple_events = []
+        simple_notifications = []
+        for record in records:
+            if isinstance(record, NotificationRecord):
+                simple_notifications.append(
+                    {
+                        "event_id": record.event_id,
+                        "channel": record.channel,
+                        "status": record.status,
+                        "reason": record.reason,
+                        "created_at": time.time(),
+                    }
+                )
+                continue
+            detail = record.detail or {}
+            simple = (
+                not record.dedupe_key
+                and record.tracklet_id is None
+                and record.snapshot_id is None
+                and record.unknown_cluster_id is None
+                and not detail.get("tracklet")
+                and not detail.get("snapshot")
+                and not detail.get("unknown_cluster")
+            )
+            if simple:
+                simple_events.append(
+                    {
+                        "ts_start": record.ts_start,
+                        "ts_end": record.ts_end,
+                        "camera_id": record.camera_id,
+                        "type": record.type,
+                        "zone": record.zone,
+                        "person_id": record.person_id,
+                        "tracklet_id": None,
+                        "unknown_cluster_id": None,
+                        "score": record.score,
+                        "snapshot_id": None,
+                        "dedupe_key": None,
+                    }
+                )
+                continue
+            self._write_event(conn, record, existing_map)
+        if simple_events:
+            conn.execute(event_table.insert(), simple_events)
+            self.inserted += len(simple_events)
+        if simple_notifications:
+            conn.execute(notification_table.insert(), simple_notifications)
+
+    def _write_event(self, conn, record: EventRecord, existing_map=None) -> None:
         detail = record.detail or {}
-        with engine.begin() as conn:
-            if record.dedupe_key:
-                existing = conn.execute(
+        if record.dedupe_key:
+            if existing_map is not None:
+                existing = existing_map.get(record.dedupe_key)
+            else:
+                row = conn.execute(
                     select(event_table.c.id, event_table.c.ts_end).where(
                         event_table.c.dedupe_key == record.dedupe_key
                     )
                 ).first()
-                if existing is not None:
-                    self.duplicates += 1
-                    self._merge_visit(conn, existing, record)
-                    return
-
-            tracklet_id = record.tracklet_id
-            tracklet_values = detail.get("tracklet")
-            if tracklet_values:
-                result = conn.execute(tracklet_table.insert().values(**tracklet_values))
-                tracklet_id = result.inserted_primary_key[0]
-
-            snapshot_id = record.snapshot_id
-            snapshot_values = detail.get("snapshot")
-            if snapshot_values:
-                result = conn.execute(snapshot_table.insert().values(**snapshot_values))
-                snapshot_id = result.inserted_primary_key[0]
-
-            cluster_id = record.unknown_cluster_id
-            cluster_values = detail.get("unknown_cluster")
-            if cluster_values:
-                cluster_id = self._upsert_cluster(conn, cluster_values)
-            elif cluster_id is not None:
-                conn.execute(
-                    unknown_cluster_table.update()
-                    .where(unknown_cluster_table.c.id == cluster_id)
-                    .values(
-                        last_seen=record.ts_end or record.ts_start,
-                        n_visits=unknown_cluster_table.c.n_visits + 1,
-                    )
+                existing = (row.id, row.ts_end) if row is not None else None
+            if existing is not None:
+                self.duplicates += 1
+                self._merge_visit(
+                    conn, existing[0], existing[1], record
                 )
+                return
 
+        tracklet_id = record.tracklet_id
+        tracklet_values = detail.get("tracklet")
+        if tracklet_values:
+            result = conn.execute(tracklet_table.insert().values(**tracklet_values))
+            tracklet_id = result.inserted_primary_key[0]
+
+        snapshot_id = record.snapshot_id
+        snapshot_values = detail.get("snapshot")
+        if snapshot_values:
+            result = conn.execute(snapshot_table.insert().values(**snapshot_values))
+            snapshot_id = result.inserted_primary_key[0]
+
+        cluster_id = record.unknown_cluster_id
+        cluster_values = detail.get("unknown_cluster")
+        if cluster_values:
+            cluster_id = self._upsert_cluster(conn, cluster_values)
+        elif cluster_id is not None:
             conn.execute(
-                event_table.insert().values(
-                    ts_start=record.ts_start,
-                    ts_end=record.ts_end,
-                    camera_id=record.camera_id,
-                    type=record.type,
-                    zone=record.zone,
-                    person_id=record.person_id,
-                    tracklet_id=tracklet_id,
-                    unknown_cluster_id=cluster_id,
-                    score=record.score,
-                    snapshot_id=snapshot_id,
-                    dedupe_key=record.dedupe_key,
+                unknown_cluster_table.update()
+                .where(unknown_cluster_table.c.id == cluster_id)
+                .values(
+                    last_seen=record.ts_end or record.ts_start,
+                    n_visits=unknown_cluster_table.c.n_visits + 1,
                 )
             )
-            self.inserted += 1
 
-    def _merge_visit(self, conn, existing, record: EventRecord) -> None:
+        result = conn.execute(
+            event_table.insert().values(
+                ts_start=record.ts_start,
+                ts_end=record.ts_end,
+                camera_id=record.camera_id,
+                type=record.type,
+                zone=record.zone,
+                person_id=record.person_id,
+                tracklet_id=tracklet_id,
+                unknown_cluster_id=cluster_id,
+                score=record.score,
+                snapshot_id=snapshot_id,
+                dedupe_key=record.dedupe_key,
+            )
+        )
+        self.inserted += 1
+        if existing_map is not None and record.dedupe_key:
+            existing_map[record.dedupe_key] = (
+                int(result.inserted_primary_key[0]),
+                record.ts_end,
+            )
+
+    def _merge_visit(
+        self, conn, existing_id: int, existing_ts_end, record: EventRecord
+    ) -> None:
         """Fold a later tracklet of the same unknown visit into one event row."""
         if record.unknown_cluster_id is None:
             return
@@ -216,10 +335,10 @@ class DBWriterThread(threading.Thread):
                 n_visits=unknown_cluster_table.c.n_visits + 1,
             )
         )
-        if existing.ts_end is None or end > existing.ts_end:
+        if existing_ts_end is None or end > existing_ts_end:
             conn.execute(
                 event_table.update()
-                .where(event_table.c.id == existing.id)
+                .where(event_table.c.id == existing_id)
                 .values(ts_end=end)
             )
 
@@ -228,17 +347,6 @@ class DBWriterThread(threading.Thread):
         result = conn.execute(unknown_cluster_table.insert().values(**values))
         return result.inserted_primary_key[0]
 
-    def _write_notification(self, engine: Engine, record: NotificationRecord) -> None:
-        with engine.begin() as conn:
-            conn.execute(
-                notification_table.insert().values(
-                    event_id=record.event_id,
-                    channel=record.channel,
-                    status=record.status,
-                    reason=record.reason,
-                    created_at=time.time(),
-                )
-            )
 
     def stats(self) -> dict:
         return {
@@ -246,6 +354,7 @@ class DBWriterThread(threading.Thread):
             "duplicates": self.duplicates,
             "merged": self.merged,
             "errors": self.errors,
+            "batches": self.batches,
             "queued": self._queue.qsize(),
             "dropped": self._queue.dropped,
         }

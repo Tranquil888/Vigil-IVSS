@@ -25,7 +25,7 @@ from sqlalchemy.engine import Engine
 
 from ..permissions import private_dir, private_file
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 
 EXPECTED_TABLES = frozenset(
     {
@@ -115,6 +115,7 @@ embedding = Table(
     Column("dim", Integer, nullable=False),
     Column("vector", LargeBinary, nullable=False),
     Index("ix_embedding_person_model", "person_id", "model_id"),
+    Index("ix_embedding_model_person", "model_id", "person_id"),
 )
 
 tracklet = Table(
@@ -188,6 +189,10 @@ event = Table(
     Index("ix_event_camera_ts", "camera_id", "ts_start"),
     Index("ix_event_type_ts", "type", "ts_start"),
     Index("ix_event_dedupe", "dedupe_key", unique=True),
+    Index("ix_event_person_ts", "person_id", "ts_start"),
+    Index("ix_event_tracklet", "tracklet_id"),
+    Index("ix_event_snapshot", "snapshot_id"),
+    Index("ix_event_unknown_cluster", "unknown_cluster_id"),
 )
 
 notification = Table(
@@ -280,6 +285,13 @@ def _migrate_person_columns(engine: Engine) -> None:
             )
 
 
+def _ensure_indexes(engine: Engine) -> None:
+    with engine.begin() as conn:
+        for table in metadata.sorted_tables:
+            for index in table.indexes:
+                index.create(conn, checkfirst=True)
+
+
 def create_schema(engine: Engine) -> Engine:
     database = engine.url.database
     if database and database != ":memory:":
@@ -287,6 +299,7 @@ def create_schema(engine: Engine) -> Engine:
         if str(parent) not in ("", "."):
             private_dir(parent)
     metadata.create_all(engine)
+    _ensure_indexes(engine)
     _migrate_person_columns(engine)
     with engine.begin() as conn:
         conn.execute(
