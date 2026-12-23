@@ -54,7 +54,7 @@ allowlisted snapshot into a root-owned staging directory, runs the model
 downloader as `vigil`, and keeps `/opt/vigil` root-owned and non-writable by
 the service. The service unit
 applies `UMask=0077`, empty capability bounding sets, and kernel/control-group
-protections. See `docs/security-review.md` for the v2.1.0 hardening changes.
+protections. See `SECURITY.md` for the security model and reporting process.
 
 ```sh
 sudo nano /etc/vigil/config.toml
@@ -218,39 +218,21 @@ python3 -m venv ~/.venv-vigil
 Debian 13 amd64/arm64; on Ubuntu 22.04 / Debian 12 arm64 it resolves PySide6
 6.8.0.2, which still satisfies `PySide6-Essentials>=6.7`.
 
-## Verification performed
+## Verification
 
-Full results and qualification boundaries are recorded in
-`docs/linux-certification.md` (2026-12-23, baseline `bcfdc2f` and v2.1.0
-security re-verification), and the security findings are in
-`docs/security-review.md`:
+The verified compatibility table above is the support boundary. CI
+(`.github/workflows/ci.yml`) runs:
 
-- Full non-GUI suites passed in containers on Ubuntu 22.04/24.04/26.04 and
-  Debian 12/13 (`267 passed, 5 skipped` baseline; the v2.1.0 security
-  hardening release passed `304 passed, 5 skipped` on all five images), along
-  with CLI and `serve` SIGTERM/SIGHUP smoke tests.
-- systemd end-to-end install, start, reload, motion event, service-user
-  management, ownership, `systemd-analyze verify`, stop, and disable passed
-  on Ubuntu 24.04; the v2.1.0 hardened installer additionally verified that a
-  group-writable checkout is rejected, `/opt/vigil` stays root-owned, runtime
-  state files are private, and secrets/person lifecycle works.
-- Ubuntu 24.04 GUI tests passed offscreen and under Xvfb/xcb (46 passed each
-  baseline; 47 passed each on v2.1.0).
-- RTSP ingest passed with MediaMTX + FFmpeg publishing a real sample clip.
-- dlib 20.0.1 built CPU-only on Ubuntu 24.04 and imported as `dlib_hog`.
-- arm64 wheel resolution and runtime smoke passed; native arm64 CI job is
-  configured.
-- Windows regression passed (`307 passed, 1 skipped` baseline; `343 passed,
-  3 skipped` on v2.1.0; e2e `13 passed`).
+- Windows GUI and full suite on Python 3.9 and 3.12.
+- Headless distro containers (Ubuntu 22.04/24.04/26.04, Debian 12/13) on
+  amd64 and arm64 with non-GUI tests, Qt-absence assertions, and CLI/server
+  SIGTERM/SIGHUP smoke checks.
+- A CPU-only dlib build and backend import check on Ubuntu 24.04.
+- Optional GUI offscreen tests on Ubuntu 24.04.
 
-CI (`.github/workflows/ci.yml`) runs:
-- Windows GUI/full suite on Python 3.9 and 3.12;
-- headless distro-container matrix (Ubuntu 22.04/24.04/26.04, Debian
-  12/13) on amd64 and arm64 with non-GUI tests, Qt-absence assertions, and
-  CLI/server SIGTERM/SIGHUP smoke checks;
-- a CPU-only dlib build and backend import check on Ubuntu 24.04;
-- optional GUI offscreen tests on Ubuntu 24.04.
-
-If you are on Windows and want to run the Linux checks locally, start Docker
-Desktop/WSL2 and run the distro containers listed in CI, or let the Linux CI
-workflow run after pushing the branch.
+The root installer has been exercised on Ubuntu 24.04 through install, start,
+SIGHUP reload, service-user CLI management, stop, and disable, including
+ownership and private runtime-state checks. RTSP ingest was verified locally
+with MediaMTX and FFmpeg, and dlib 20.0.1 built CPU-only on Ubuntu 24.04 and
+imported as `dlib_hog`. The clean-VM Windows run and physical 1080p camera
+run remain manual release checks.

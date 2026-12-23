@@ -79,9 +79,10 @@ Measured on the same machine, 2 s per run:
 
 The p95 delta is 1.0 ms. The absolute values are higher than the synthetic
 numbers because decode is included. Use the synthetic harness for structural
-regressions and the burned-clock test for the end-to-end claim. The manual
-matrix for four 1080p cameras on the reference GPU is in
-`docs/e2e-test-plan.md`.
+regressions and the burned-clock test in `tests/e2e/test_latency.py` for the
+end-to-end claim. A four-camera hardware run on the reference GPU remains a
+manual release check; `tools/video_latency_probe.py` measures the file-backed
+display path on any machine.
 
 ## Regression tests
 
