@@ -16,11 +16,24 @@ from .analysis.backend import CNN_MODEL, FACE_MODEL, SHAPE_MODEL
 from .paths import db_path, models_for, people_dir, snapshots_dir
 
 
-def _model_state(directory: Path) -> Dict[str, bool]:
-    return {
+def _model_state(directory: Path, config=None) -> Dict[str, bool]:
+    state = {
         name: (directory / name).is_file()
         for name in (CNN_MODEL, SHAPE_MODEL, FACE_MODEL)
     }
+    if config is not None and getattr(config.face, "detector", None) == "insightface":
+        try:
+            from .analysis.insightface_backend import PACKS, resolve_model_dir
+
+            spec = PACKS.get(config.face.insightface_model)
+            if spec is not None:
+                pack_dir = resolve_model_dir(directory, spec.name)
+                for name in (spec.detector, spec.recognizer):
+                    key = "insightface/%s/%s" % (spec.name, name)
+                    state[key] = bool(pack_dir and (pack_dir / name).is_file())
+        except Exception:
+            pass
+    return state
 
 
 def _count(reader, method: str):
@@ -54,12 +67,16 @@ def build_report(context) -> Dict[str, Any]:
             if config is not None
             else "",
         },
-        "models": _model_state(models),
+        "models": _model_state(models, config),
         "backend": {
             "available": getattr(status, "available", None),
             "cuda": getattr(status, "cuda", None),
             "cudnn": getattr(status, "cudnn", None),
             "detector": getattr(status, "detector", None),
+            "provider": getattr(status, "provider", None),
+            "model": getattr(status, "model", None),
+            "model_id": getattr(context, "model_id", None),
+            "recognition": getattr(status, "recognition", None),
             "reason": getattr(status, "reason", None),
             "can_embed": bool(getattr(getattr(context, "backend", None), "can_embed", False)),
         },
@@ -124,6 +141,10 @@ def format_report(report: Dict[str, Any]) -> str:
     lines.append("")
     lines.append("Backend")
     lines.append("  detector   %s" % _fmt(backend.get("detector")))
+    lines.append("  provider   %s" % _fmt(backend.get("provider")))
+    lines.append("  model      %s" % _fmt(backend.get("model")))
+    if backend.get("model_id"):
+        lines.append("  model id   %s" % _fmt(backend.get("model_id")))
     lines.append("  CUDA       %s" % _fmt(backend.get("cuda")))
     lines.append("  cuDNN      %s" % _fmt(backend.get("cudnn")))
     lines.append("  embedding  %s" % _fmt(backend.get("can_embed")))

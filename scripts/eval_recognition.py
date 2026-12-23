@@ -28,6 +28,27 @@ from vigil.analysis.backend import DlibBackend
 SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
+def _insightface_backend_class():
+    from vigil.analysis.insightface_backend import InsightFaceBackend
+
+    return InsightFaceBackend
+
+
+def build_backend(args):
+    if args.detector == "insightface":
+        return _insightface_backend_class()(
+            Path(args.models),
+            model=args.insightface_model,
+            device=args.device,
+            det_size=args.det_size,
+        )
+    return DlibBackend(
+        Path(args.models),
+        detector=args.detector,
+        max_detect_side=args.max_detect_side,
+    )
+
+
 def gather(root: Path, limit: int) -> Dict[str, List[Path]]:
     groups: Dict[str, List[Path]] = {}
     for person_dir in sorted(path for path in root.iterdir() if path.is_dir()):
@@ -248,10 +269,22 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--detector",
         default="dlib_cnn",
-        choices=["dlib_cnn", "dlib_hog"],
-        help="requested detector; the probe may fall back to HOG",
+        choices=["dlib_cnn", "dlib_hog", "insightface"],
+        help="face backend to evaluate; dlib_cnn may fall back to HOG",
+    )
+    parser.add_argument(
+        "--insightface-model",
+        default="buffalo_s",
+        choices=["buffalo_s", "buffalo_sc", "buffalo_l"],
+        help="InsightFace model pack when --detector insightface",
+    )
+    parser.add_argument(
+        "--device",
+        default="auto",
+        help="Inference device for InsightFace: auto, cpu, cuda, or cuda:N",
     )
     parser.add_argument("--max-detect-side", type=int, default=800)
+    parser.add_argument("--det-size", type=int, default=640)
     parser.add_argument("--limit-per-person", type=int, default=8)
     parser.add_argument(
         "--gallery-score",
@@ -276,22 +309,20 @@ def main(argv=None) -> int:
         print("Dataset directory not found: %s" % dataset, file=sys.stderr)
         return 2
 
-    backend = DlibBackend(
-        Path(args.models),
-        detector=args.detector,
-        max_detect_side=args.max_detect_side,
-    )
+    backend = build_backend(args)
     status = backend.status
     if not status.available or not backend.can_embed:
         print("Backend cannot embed: %s" % status.reason, file=sys.stderr)
         return 3
-    if args.require_cnn and status.detector != "dlib_cnn":
-        print(
-            "CNN was required but the backend chose %s: %s"
-            % (status.detector, status.reason),
-            file=sys.stderr,
-        )
-        return 3
+    if args.require_cnn:
+        required = "insightface" if args.detector == "insightface" else "dlib_cnn"
+        if status.detector != required:
+            print(
+                "A full detector was required but the backend chose %s: %s"
+                % (status.detector, status.reason),
+                file=sys.stderr,
+            )
+            return 3
 
     groups = gather(dataset, int(args.limit_per_person))
     if not groups:
@@ -312,6 +343,9 @@ def main(argv=None) -> int:
             "detector": status.detector,
             "cuda": status.cuda,
             "cudnn": status.cudnn,
+            "provider": getattr(status, "provider", ""),
+            "model": getattr(status, "model", ""),
+            "model_id": getattr(backend, "model_id", ""),
             "reason": status.reason,
         },
         "dataset": str(dataset.resolve()),
@@ -348,6 +382,11 @@ def main(argv=None) -> int:
         "  backend    detector=%s cuda=%s cudnn=%s"
         % (status.detector, status.cuda, status.cudnn)
     )
+    if getattr(status, "provider", ""):
+        print(
+            "             provider=%s model=%s"
+            % (status.provider, getattr(status, "model", ""))
+        )
     print("  reason     %s" % status.reason)
     print("  dataset    %s" % payload["dataset"])
     print("  scoring    %s" % payload["gallery_score"])

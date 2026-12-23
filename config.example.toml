@@ -14,7 +14,15 @@ queue_size = 4          # sampled frames waiting for inference; oldest is droppe
 max_frame_age_s = 2     # ignore frames older than this
 
 [face]
-detector = "dlib_cnn"   # dlib_cnn | dlib_hog | none
+detector = "dlib_cnn"   # dlib_cnn | dlib_hog | insightface | none
+# Thresholds used when an InsightFace model is active (distances, 0..2).
+insightface_model = "buffalo_s" # buffalo_s | buffalo_sc | buffalo_l
+insightface_det_size = 640      # SCRFD input side; rounded to a multiple of 32
+insightface_det_thresh = 0.5    # detector confidence cutoff
+insightface_known_threshold = 0.95
+insightface_unknown_threshold = 1.10
+insightface_margin = 0.08
+insightface_unknown_merge_threshold = 0.90
 known_threshold = 0.28  # calibrate against your gallery; see docs/calibration.md
 unknown_threshold = 0.38 # must stay above known_threshold
 margin = 0.05
