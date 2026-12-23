@@ -72,6 +72,15 @@ class PrerollBuffer:
     def clear(self) -> None:
         self._frames.clear()
 
+    def configure_rate(self, analysis_fps: float) -> None:
+        if self.seconds > 0:
+            computed = max(
+                1, int(math.ceil(self.seconds * max(1.0, float(analysis_fps))))
+            )
+            self.max_frames = min(PREROLL_MAX_FRAMES, computed)
+            while len(self._frames) > self.max_frames:
+                self._frames.popleft()
+
     def prune(self, now: float) -> None:
         cutoff = float(now) - self.seconds
         while self._frames and self._frames[0].captured_at < cutoff:
@@ -213,7 +222,12 @@ class CameraSupervisor(threading.Thread):
     # -- state ---------------------------------------------------------
 
     def set_analysis_fps(self, analysis_fps: float) -> None:
-        self._sampler.interval = 1.0 / float(analysis_fps)
+        interval = 1.0 / float(analysis_fps)
+        self._sampler.interval = interval
+        self._sampler.reset()
+        self._preroll_sampler.interval = interval
+        self._preroll_sampler.reset()
+        self._preroll.configure_rate(analysis_fps)
 
     def _set_state(self, state: CameraState) -> None:
         if state == self.state:

@@ -314,3 +314,39 @@ def test_people_page_edits_extended_fields_and_shows_avatar(
     assert row["watchlist"] == 1
     assert row["threshold_override"] == 0.22
     assert page.feedback.text().startswith("Saved")
+
+
+def test_settings_spec_covers_every_section_field():
+    from vigil.config.models import (
+        AppConfig,
+        CaptureConfig,
+        DisplayConfig,
+        FaceConfig,
+        InferenceConfig,
+        MotionConfig,
+        NotifyConfig,
+        StorageConfig,
+    )
+    from vigil.gui.pages.settings import SPEC
+
+    sections = {
+        "app": AppConfig,
+        "inference": InferenceConfig,
+        "face": FaceConfig,
+        "motion": MotionConfig,
+        "display": DisplayConfig,
+        "notify": NotifyConfig,
+        "capture": CaptureConfig,
+        "storage": StorageConfig,
+    }
+    covered = {
+        (section_name, attribute)
+        for _title, section_name, fields in SPEC
+        for _label, attribute, *_rest in fields
+    }
+    expected = {
+        (section_name, name)
+        for section_name, model in sections.items()
+        for name in model.model_fields
+    }
+    assert expected <= covered

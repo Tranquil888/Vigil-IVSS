@@ -2,12 +2,32 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import os
+from typing import Dict, Optional, Tuple
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 
 from ..theme import palette
+
+_AVATAR_CACHE: Dict[Tuple, QPixmap] = {}
+_AVATAR_CACHE_LIMIT = 512
+
+
+def _file_stamp(path: Optional[str]) -> int:
+    if not path:
+        return -1
+    try:
+        return int(os.stat(str(path)).st_mtime_ns)
+    except OSError:
+        return -1
+
+
+def _cache_put(key: Tuple, pixmap: QPixmap) -> QPixmap:
+    if len(_AVATAR_CACHE) >= _AVATAR_CACHE_LIMIT:
+        _AVATAR_CACHE.pop(next(iter(_AVATAR_CACHE)))
+    _AVATAR_CACHE[key] = pixmap
+    return pixmap
 
 
 def initials(name: Optional[str]) -> str:
@@ -43,12 +63,22 @@ def avatar_pixmap(
     size: int = 64,
     scheme: str = "dark",
 ) -> QPixmap:
+    key = (
+        str(path or ""),
+        _file_stamp(path),
+        str(name or ""),
+        int(size),
+        str(scheme),
+    )
+    cached = _AVATAR_CACHE.get(key)
+    if cached is not None:
+        return cached
     fallback = placeholder_avatar(name, size=size, scheme=scheme)
     if not path:
-        return fallback
+        return _cache_put(key, fallback)
     source = QPixmap(str(path))
     if source.isNull():
-        return fallback
+        return _cache_put(key, fallback)
     colors = palette(scheme)
     size = int(size)
     painter = QPainter(fallback)
@@ -56,7 +86,7 @@ def avatar_pixmap(
     side = min(source.width(), source.height())
     if side <= 0:
         painter.end()
-        return fallback
+        return _cache_put(key, fallback)
     left = (source.width() - side) // 2
     top = (source.height() - side) // 2
     cropped = source.copy(left, top, side, side).scaled(
@@ -70,7 +100,7 @@ def avatar_pixmap(
     painter.setPen(QPen(QColor(colors["muted"]), 1))
     painter.drawRect(0, 0, size - 1, size - 1)
     painter.end()
-    return fallback
+    return _cache_put(key, fallback)
 
 
 def avatar_icon(

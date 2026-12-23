@@ -297,3 +297,47 @@ def test_writer_batches_queued_records_and_isolates_bad_ones(tmp_path):
         reader.close()
     finally:
         writer.stop()
+
+
+def test_failed_batch_rolls_back_and_retries_good_records_without_duplicates(
+    tmp_path,
+):
+    db = tmp_path / "vigil.db"
+    create_schema(make_engine(db))
+    bus = EventBus()
+    writer = DBWriterThread(bus, db)
+    writer.start()
+    try:
+        bus.publish(
+            EventRecord(
+                camera_id="front",
+                type=EventType.MOTION,
+                ts_start=2.0,
+                dedupe_key="good:1",
+            )
+        )
+        bus.publish(
+            EventRecord(
+                camera_id="front",
+                type=EventType.KNOWN_FACE,
+                ts_start=1.0,
+                person_id=999,
+                dedupe_key="bad:fk",
+            )
+        )
+        bus.publish(
+            EventRecord(
+                camera_id="front",
+                type=EventType.MOTION,
+                ts_start=3.0,
+            )
+        )
+        reader = Reader(db)
+        assert wait_for(lambda: reader.count_events() == 2)
+        assert writer.errors >= 1
+        keys = {row["dedupe_key"] for row in reader.events()}
+        assert "good:1" in keys
+        assert "bad:fk" not in keys
+        reader.close()
+    finally:
+        writer.stop()
