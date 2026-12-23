@@ -173,8 +173,32 @@ class LivePage(Page):
             return
         if camera_ids != self._camera_ids:
             self._rebuild(camera_ids)
+        self._sync_labels()
         self._sync_tile_rates()
         self.show_content()
+
+    def _sync_labels(self) -> None:
+        names = {
+            camera.id: camera.name for camera in self.context.config.cameras
+        }
+        for camera_id, tile in self.tiles.items():
+            label = names.get(camera_id, camera_id)
+            if tile.label != label:
+                tile.label = label
+                tile.setToolTip("%s — double-click for single view" % label)
+                tile.update()
+        for camera_id, tile in self.single_tiles.items():
+            label = names.get(camera_id, camera_id)
+            if tile.label != label:
+                tile.label = label
+                tile.update()
+        self.camera_combo.blockSignals(True)
+        for index in range(self.camera_combo.count()):
+            camera_id = self.camera_combo.itemData(index)
+            label = names.get(camera_id)
+            if label is not None and self.camera_combo.itemText(index) != label:
+                self.camera_combo.setItemText(index, label)
+        self.camera_combo.blockSignals(False)
 
     def _sync_tile_rates(self) -> None:
         display = self.context.config.display

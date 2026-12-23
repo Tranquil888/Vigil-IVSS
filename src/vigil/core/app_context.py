@@ -253,8 +253,7 @@ class AppContext:
             summary["cameras_rebuilt"] = True
         else:
             self.manager.inference_queue.resize(self.config.inference.queue_size)
-            for supervisor in self.manager._supervisors:
-                supervisor.set_analysis_fps(self.config.inference.analysis_fps)
+            self.manager.apply_inference_config(self.config.inference)
 
         if not self._injected_backend:
             signature = _backend_signature(self.config, self.data_path)

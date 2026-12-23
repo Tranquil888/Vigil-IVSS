@@ -236,6 +236,24 @@ def test_apply_config_updates_fps_and_queue_size_in_place(tmp_path):
         context.shutdown(timeout=1.0)
 
 
+def test_apply_config_refreshes_supervisor_inference_section(tmp_path):
+    from vigil.config.models import InferenceConfig
+
+    context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
+    try:
+        context.config.inference = InferenceConfig(
+            analysis_fps=12.0, queue_size=8, max_frame_age_s=1.5
+        )
+        summary = context.apply_config()
+
+        assert summary["cameras_rebuilt"] is False
+        supervisor = context.manager._supervisors[0]
+        assert supervisor.inference_config.max_frame_age_s == 1.5
+        assert supervisor._sampler.interval == 1.0 / 12.0
+    finally:
+        context.shutdown(timeout=1.0)
+
+
 def test_apply_config_pushes_face_thresholds_into_the_worker(tmp_path):
     context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
     try:

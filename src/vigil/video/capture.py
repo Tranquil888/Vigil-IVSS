@@ -221,6 +221,10 @@ class CameraSupervisor(threading.Thread):
 
     # -- state ---------------------------------------------------------
 
+    def set_inference_config(self, inference_config) -> None:
+        self.inference_config = inference_config
+        self.set_analysis_fps(inference_config.analysis_fps)
+
     def set_analysis_fps(self, analysis_fps: float) -> None:
         interval = 1.0 / float(analysis_fps)
         self._sampler.interval = interval

@@ -96,6 +96,9 @@ class EventsPage(Page):
         self.camera_combo.addItem("All cameras", "")
         for camera in context.config.cameras:
             self.camera_combo.addItem(camera.name, camera.id)
+        self._camera_signature = [
+            (camera.id, camera.name) for camera in context.config.cameras
+        ]
         self.toolbar.addWidget(self.camera_combo)
 
         self.toolbar.addWidget(QLabel("Type"))
@@ -240,6 +243,23 @@ class EventsPage(Page):
         if self.isVisible():
             self.refresh()
 
+    def _sync_camera_filter(self) -> None:
+        cameras = [
+            (camera.id, camera.name) for camera in self.context.config.cameras
+        ]
+        if cameras == self._camera_signature:
+            return
+        previous = self.camera_combo.currentData()
+        self.camera_combo.blockSignals(True)
+        self.camera_combo.clear()
+        self.camera_combo.addItem("All cameras", "")
+        for camera_id, name in cameras:
+            self.camera_combo.addItem(name, camera_id)
+        index = self.camera_combo.findData(previous) if previous else -1
+        self.camera_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.camera_combo.blockSignals(False)
+        self._camera_signature = cameras
+
     def _alert_person_ids(self):
         people_meta = getattr(self.context, "people_meta", {}) or {}
         ids = []
@@ -278,6 +298,7 @@ class EventsPage(Page):
             self.report_action("No events match the current filters.")
 
     def refresh(self) -> Optional[int]:
+        self._sync_camera_filter()
         camera_id = self.camera_combo.currentData() or None
         event_type = self.type_combo.currentData() or None
         limit = int(self.limit_spin.value())

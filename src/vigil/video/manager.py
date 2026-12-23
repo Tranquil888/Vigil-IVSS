@@ -125,6 +125,10 @@ class CameraManager:
         if was_running:
             self.start_all()
 
+    def apply_inference_config(self, inference_config) -> None:
+        for supervisor in self._supervisors:
+            supervisor.set_inference_config(inference_config)
+
     def display_queue(self, camera_id: str) -> LatestFrame:
         return self._display[camera_id]
 

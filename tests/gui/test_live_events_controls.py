@@ -27,6 +27,50 @@ def grid_positions(page, camera_ids):
     return positions
 
 
+def test_camera_rename_updates_live_tiles_without_a_rebuild(qapp, tmp_path):
+    window, context = build_window(tmp_path, ["front"])
+    try:
+        page = window.live_page
+        before_tile = page.tiles["front"]
+        context.config.cameras[0].name = "Porch"
+
+        page.refresh()
+
+        assert page.tiles["front"] is before_tile
+        assert page.tiles["front"].label == "Porch"
+        assert page.single_tiles["front"].label == "Porch"
+        index = page.camera_combo.findData("front")
+        assert page.camera_combo.itemText(index) == "Porch"
+    finally:
+        window._quitting = True
+        window.close()
+
+
+def test_events_camera_filter_follows_config_changes(qapp, tmp_path):
+    from vigil.config.models import CameraConfig
+
+    window, context = build_window(tmp_path, ["front"])
+    try:
+        page = window.events_page
+        assert page.camera_combo.findData("front") >= 0
+        context.config.cameras.append(
+            CameraConfig(id="gate", name="Gate", source="0")
+        )
+        page.refresh()
+        assert page.camera_combo.findData("gate") >= 0
+
+        page.camera_combo.setCurrentIndex(page.camera_combo.findData("gate"))
+        context.config.cameras = [
+            camera for camera in context.config.cameras if camera.id != "gate"
+        ]
+        page.refresh()
+        assert page.camera_combo.findData("gate") < 0
+        assert page.camera_combo.currentData() == ""
+    finally:
+        window._quitting = True
+        window.close()
+
+
 def test_live_grid_stays_visible_with_no_enabled_cameras(qapp, tmp_path):
     from PySide6.QtWidgets import QLabel
 
