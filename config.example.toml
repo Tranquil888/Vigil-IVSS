@@ -15,8 +15,8 @@ max_frame_age_s = 2     # ignore frames older than this
 
 [face]
 detector = "dlib_cnn"   # dlib_cnn | dlib_hog | none
-known_threshold = 0.6   # calibrate against your gallery; see docs/calibration.md
-unknown_threshold = 0.7 # must stay above known_threshold
+known_threshold = 0.28  # calibrate against your gallery; see docs/calibration.md
+unknown_threshold = 0.38 # must stay above known_threshold
 margin = 0.05
 min_votes = 2
 min_tracklet_observations = 1

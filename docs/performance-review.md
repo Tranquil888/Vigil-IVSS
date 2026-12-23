@@ -14,7 +14,7 @@ The review found and fixed three classes of issues:
 3. **Stability gaps** around camera reconfiguration, motion-disabled capture,
    batch write failures, and partial settings saves.
 
-All 421 tests pass on Windows CPython 3.9.23 with `PySide6` and the local
+All 435 tests pass on Windows CPython 3.9.23 with `PySide6` and the local
 `dlib-cuda` environment (3 POSIX-only permission tests skip on Windows).
 
 ## Measured improvements
@@ -75,14 +75,28 @@ lighter algorithms. Motion was intentionally not approximated.
   next assignment; ids still advance monotonically.
 - **Notifier cooldown map** drops expired entries periodically instead of
   retaining every cluster id forever.
-- **Preroll buffer** is bounded to at most 12 downscaled frames (max side 960)
-  per camera and filtered by `max_frame_age_s` when read.
-- **Camera rebuilds** now request inference tracklet resets for removed,
-  added, and changed cameras, so a new source cannot inherit votes from an old
-  one. The reset goes through the existing worker-thread reset queue.
+- **Preroll buffer** is bounded to at most 10 frames per camera, preserves the
+  original frame resolution and coordinate space so tracking and overlays stay
+  aligned, and is filtered by `max_frame_age_s` when read. Delivery on gate
+  open reserves one inference-queue slot for the current frame, so at most
+  `queue_size - 1` pre-roll frames are delivered (with `queue_size=1`, none).
+- **Camera rebuilds** now clear queued old-source frames and request inference
+  tracklet resets for removed, added, and changed cameras after building the
+  new worker set but before any new capture thread starts, so a new source
+  cannot inherit votes or queued frames from an old one. The reset goes through
+  the existing worker-thread reset queue.
+- **Capture-thread config updates** are guarded by a supervisor lock;
+  `set_inference_config` no longer mutates sampler or preroll deques while the
+  capture thread is using them, and an unchanged analysis fps no longer resets
+  the sampling deadline.
 - **Settings save** validates a candidate config copy before touching the live
   config, and restores the previous sections if writing the file fails.
-  Invalid values no longer leave a half-mutated runtime config.
+  Invalid values no longer leave a half-mutated runtime config. Applying new
+  sections also refreshes the inference config reference held by capture
+  supervisors, so preroll age limits do not stay stale.
+- **Camera changes** now keep visible views in sync: live tile labels and the
+  live camera selector update on a rename without rebuilding capture, and the
+  Events camera filter follows added or removed cameras on its next refresh.
 - **Role dialog/list** and **people page** edge cases from the prior UX pass
   remain covered: built-ins are fixed, deleting a role reassigns people,
   unknown stored roles are preserved instead of overwritten, and long labels
@@ -117,14 +131,14 @@ Pydantic section fields.
 | `face` | `models_dir` | Reloads the backend using the new model directory. |
 | `motion` | `enabled` | Rebuilds capture/motion workers; disabled motion no longer fills the motion queue. |
 | `motion` | `algorithm`, `sample_every`, `max_side`, `threshold_pct`, `min_area_px`, `min_duration_frames`, `cooldown_s`, `suppress_global_pct` | Rebuild capture/motion workers; `max_side` now scales the longest frame dimension. |
-| `motion` | `preroll_s` | Bounded capture ring buffer feeds pre-trigger frames to inference when the motion gate opens. |
+| `motion` | `preroll_s` | Bounded full-resolution capture ring feeds pre-trigger frames to inference when the motion gate opens; delivery is capped by `queue_size - 1`. |
 | `display` | `grid_fps`, `single_fps` | Existing grid/single tile timers update live through `VideoTile.set_fps`. |
 | `display` | `overlay_ttl_s` | Read per overlay publish. |
 | `notify` | `desktop_enabled`, `sound_enabled`, `stranger_cooldown_s` | Read live by notifier/shell. |
 | `capture` | `stall_timeout_s`, `backoff_*`, `offline_notify_after_s` | Rebuild capture workers with new values. |
 | `capture` | `open_timeout_ms`, `buffer_size` | Passed to newly built OpenCV sources on rebuild. |
 | `storage` | `data_dir` | Resolved at startup (and by CLI); next launch uses the new path. |
-| `storage` | `event_retention_days` | Updated on the live DB writer; hourly prune already running. |
+| `storage` | `event_retention_days` | Updated on the live DB writer; changing it resets the prune deadline so retention applies immediately. |
 | `storage` | `log_retention_days` | Now pruned live on config apply/reload as well as startup. |
 | `storage` | `snapshot_jpeg_quality` | Updated on the live snapshot store. |
 | camera | `id`, `name`, `source`, `enabled`, `snapshot_enabled`, `motion`, `zones` | Rebuild/apply through camera manager and inference worker. `{stream}` in `source` is replaced by `analysis_stream` (`sub`/`main`); placeholder is documented in Cameras. |
@@ -169,6 +183,11 @@ Pydantic section fields.
   hardware.
 - `start_minimized` and `storage.data_dir` are intentionally read at startup;
   changing them in Settings updates the TOML file for the next launch.
+- The full-resolution preroll ring costs up to `preroll_s * analysis_fps`
+  frames per camera, capped at 10. That bound is deliberate: downscaling would
+  change detector coordinates, tracking IoU, and overlay scale. Lower
+  `preroll_s` or `queue_size` if memory is tight on many high-resolution
+  cameras.
 
 ## Verification
 
@@ -180,8 +199,11 @@ Pydantic section fields.
     --gallery-score min --require-cnn --json
 ```
 
-The full test suite covers schema/index upgrade, batch rollback isolation,
-settings validation rollback, every settings section field, framework
-sampling, preroll frames, motion-disabled queues, analysis-stream
-substitution, camera-rebuild resets, gallery equivalence, bounded caches, and
-the display frame-reuse path.
+The full test suite covers schema/index upgrade, batch rollback isolation and
+same-batch duplicate ordering, successful settings save plus validation and
+file-write rollback, presence of every settings section field (the behavior
+audit above is exercised by the module/pipeline tests), frame-sampler deadline
+behavior, preroll resolution/cap/frames, motion-disabled queues, analysis-stream
+substitution, camera-rebuild queue clearing and pre-start resets, gallery
+equivalence and cache invalidation, bounded caches, camera rename/filter sync,
+and the display frame-reuse path.
