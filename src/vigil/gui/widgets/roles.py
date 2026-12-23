@@ -156,22 +156,29 @@ class RoleManagerDialog(QDialog):
         if row_to_select < 0 and self.list_widget.count():
             row_to_select = 0
         self.list_widget.blockSignals(False)
+        self.list_widget.blockSignals(True)
+        try:
+            if row_to_select >= 0:
+                self.list_widget.setCurrentRow(row_to_select)
+        finally:
+            self.list_widget.blockSignals(False)
         if row_to_select >= 0:
-            self.list_widget.setCurrentRow(row_to_select)
+            item = self.list_widget.item(row_to_select)
+            self._current_slug = str(item.data(Qt.UserRole))
+            self.mode = "edit"
         else:
             self._current_slug = None
             self.mode = "view"
-            self._sync_editor()
+        self._sync_editor()
 
     def _on_selected(self, current=None, _previous=None) -> None:
-        if self.mode == "new":
-            return
         if current is None:
             self._current_slug = None
             self.mode = "view"
         else:
             self._current_slug = str(current.data(Qt.UserRole))
             self.mode = "edit"
+        self.feedback.setVisible(False)
         self._sync_editor()
 
     def _sync_editor(self) -> None:
@@ -227,7 +234,8 @@ class RoleManagerDialog(QDialog):
         self._set_editable(True, True, True)
         self._set_actions(add=True, save=False, delete=False)
         self.hint_label.setText(
-            "New custom role. Leave the id blank to generate it from the label."
+            "New custom role. Leave the id blank to generate it from the "
+            "label. Select an existing role to cancel."
         )
         self.feedback.setVisible(False)
         self.label_edit.setFocus()

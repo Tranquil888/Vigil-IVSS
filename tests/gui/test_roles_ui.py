@@ -83,6 +83,7 @@ def test_role_dialog_adds_updates_and_deletes_custom_roles(qapp, monkeypatch):
         assert added["label"] == "Night Escort"
         assert added["alert"] is True
         assert dialog.list_widget.count() == 5
+        assert not dialog.feedback.isHidden()
         assert changed
 
         assert dialog.selected_slug() == "night-escort"
@@ -99,6 +100,29 @@ def test_role_dialog_adds_updates_and_deletes_custom_roles(qapp, monkeypatch):
         assert roles.get("night-escort") is None
         assert dialog.list_widget.count() == 4
         assert len(changed) == 3
+    finally:
+        dialog.close()
+
+
+def test_role_dialog_selecting_an_existing_role_leaves_the_new_draft(qapp):
+    roles = FakeRoleStore()
+    roles.add("Escort", alert=False)
+    dialog = RoleManagerDialog(roles)
+    try:
+        dialog.new_role()
+        dialog.label_edit.setText("Draft role")
+        for row in range(dialog.list_widget.count()):
+            item = dialog.list_widget.item(row)
+            if item.data(Qt.UserRole) == "escort":
+                dialog.list_widget.setCurrentRow(row)
+                break
+
+        assert dialog.mode == "edit"
+        assert dialog.selected_slug() == "escort"
+        assert dialog.label_edit.text() == "Escort"
+        assert not dialog.add_button.isEnabled()
+        assert dialog.save_button.isEnabled()
+        assert not dialog.slug_edit.isEnabled()
     finally:
         dialog.close()
 
