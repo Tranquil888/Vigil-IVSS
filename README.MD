@@ -7,7 +7,9 @@ cloud, and no network call after you download the model files.
 
 Version 2.0 is a rewrite of an earlier tkinter and `face_recognition`
 prototype. The new application is PySide6, dlib, OpenCV, and SQLite, packaged
-as a single process with background workers.
+as a single process with background workers. Version 2.1.0 adds the Linux
+headless server certification and the security hardening recorded in
+`docs/security-review.md`.
 
 ## Screenshots
 
@@ -375,15 +377,15 @@ build details and the Qt/ICU note.
 Release artifacts:
 
 ```powershell
-.\scripts\build_portable.ps1 -Version 2.0
-.\scripts\build_installer.ps1 -Version 2.0
+.\scripts\build_portable.ps1 -Version 2.1
+.\scripts\build_installer.ps1 -Version 2.1
 .\scripts\release_check.ps1 -ModelsDir "$env:LOCALAPPDATA\Vigil\models"
 ```
 
 The portable script wraps the whole `dist\Vigil` folder in
-`dist\Vigil-portable-2.0.zip`. The installer script needs Inno Setup 6 (one
+`dist\Vigil-portable-2.1.zip`. The installer script needs Inno Setup 6 (one
 `winget install JRSoftware.InnoSetup`) and writes
-`dist\installer\Vigil-2.0-setup.exe`. Both write a `.sha256` file. The release
+`dist\installer\Vigil-2.1-setup.exe`. Both write a `.sha256` file. The release
 check starts the frozen app in an isolated data directory, fails on a fatal
 startup error or an `app.unhandled` log line, and, with `-ModelsDir`, confirms
 that the bundle selected the CNN backend on CUDA.

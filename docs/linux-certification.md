@@ -1,14 +1,18 @@
 # Linux release certification
 
 Date: 2026-12-23
-Code commit certified: `bcfdc2f` (`master`, not pushed)
+Code baseline certified: `bcfdc2f`
+Security hardening release verified: tag `v2.1.0`
+Security review report: `docs/security-review.md`
 Plan/spec: Linux headless/server plan and design under `docs/superpowers/`
 
 ## Verdict
 
 **Pass — headless CPU Linux server release certified** for Ubuntu 22.04/24.04/26.04
 and Debian 12/13 on amd64, with arm64 packaging/smoke verified and native arm64
-CI configured. Hardware-specific qualification boundaries are listed at the end.
+CI configured. The v2.1.0 security hardening update was re-verified across the
+full five-distro matrix, real systemd, and Linux GUI runs. Hardware-specific
+qualification boundaries are listed at the end.
 
 ## Verified environment
 
@@ -40,6 +44,39 @@ export, and `vigil serve` with SIGHUP reload + SIGTERM exit 0 and log checks).
 The five skips are expected in a headless/dlib-less container: three
 `dlib`-only probe tests, one model-file test, and the e2e display test that
 requires PySide6.
+
+## v2.1.0 security hardening re-verification
+
+The security changes described in `docs/security-review.md` were verified on
+the release commit/tag:
+
+- Fresh `[dev]` installations on all five amd64 images ran the complete non-GUI
+  suite including the new POSIX permission, SQLite sidecar, installer/unit,
+  secret, redaction, archive/dataset/model download, CSV, photo-limit, and
+  frame-limit tests: `304 passed, 5 skipped` on every image.
+- Windows non-e2e: `343 passed, 3 skipped, 13 deselected` (three POSIX-only
+  tests skipped); e2e: `13 passed`.
+- Ubuntu 24.04 GUI with PySide6 6.12.1: `tests/gui` passed `47 passed`
+  offscreen and `47 passed` under `xvfb-run` with the X11 `xcb` platform.
+- A privileged Ubuntu 24.04 systemd container installed with
+  `deploy/install_linux.sh --skip-dlib --skip-models` verified:
+  - the installer rejected a group-writable checkout before installing;
+  - `/opt/vigil` and its venv stayed `root:vigil` and non-writable to `vigil`;
+  - `/etc/vigil` was `root:vigil 0750`, config `root:vigil 0640`;
+  - `systemd-analyze verify` and runtime `systemctl show` confirmed
+    `UMask=0077`, empty capability/ambient sets, kernel/control-group/clock/
+    hostname protection, `RestrictSUIDSGID`, `RestrictNamespaces`,
+    `LockPersonality`, and `NoNewPrivileges`;
+  - the service started, processed a sample video into a motion event,
+    reloaded on SIGHUP, stored a secret as `vigil`, created and deleted a
+    person/photo, then stopped and disabled cleanly;
+  - runtime `/var/lib/vigil`, `logs`, `people`, and `snapshots` were `0700`
+    (`vigil:vigil`); the database, logs, secrets key/store, photos, and
+    avatars were `0600`.
+- The baseline dlib build, RTSP ingest, and arm64 verification above were
+  recorded on `bcfdc2f`; the v2.1.0 changes were code-reviewed, covered by the
+  five-distro suites, and exercised through systemd video motion ingest, GUI
+  Xvfb/xcb, and installer/lifecycle tests.
 
 ## systemd end-to-end (Ubuntu 24.04, real systemd PID 1)
 
@@ -118,8 +155,8 @@ running. CLI `config validate` and `doctor --json` passed.
 - **Linux desktop input/Wayland:** GUI was tested offscreen and under Xvfb
   xcb; physical monitor/Wayland input was not available.
 - **GitHub-hosted CI:** the workflow is committed and locally equivalent
-  checks passed, but the commits were not pushed, so the remote Actions run
-  has not executed.
+  checks passed. The v2.1.0 push triggers the remote Actions run; this local
+  verification does not wait for that hosted run.
 
 ## Reproduce
 

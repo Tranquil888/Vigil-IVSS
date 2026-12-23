@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.records import EventType
+from ...export import csv_cell
 from ..theme import palette
 from ..widgets.avatar import avatar_icon
 from .base import Page
@@ -457,13 +458,17 @@ class EventsPage(Page):
                     writer.writerow(
                         [
                             row.get("id"),
-                            self._format_time(row.get("ts_start")),
-                            row.get("camera_id") or "",
-                            TYPE_LABELS.get(row.get("type"), row.get("type") or ""),
-                            self._person_label(row),
+                            csv_cell(self._format_time(row.get("ts_start"))),
+                            csv_cell(row.get("camera_id") or ""),
+                            csv_cell(
+                                TYPE_LABELS.get(
+                                    row.get("type"), row.get("type") or ""
+                                )
+                            ),
+                            csv_cell(self._person_label(row)),
                             self._score(row.get("score")),
-                            row.get("zone") or "",
-                            row.get("unknown_cluster_id") or "",
+                            csv_cell(row.get("zone") or ""),
+                            csv_cell(row.get("unknown_cluster_id") or ""),
                         ]
                     )
         except Exception as err:

@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from ..core.records import EventType
+from ..export import csv_cell
 from ..paths import db_path
 from ..storage.db import Database
 from ..storage.reader import Reader
@@ -185,17 +186,19 @@ def cmd_events_export(config, data_path, args) -> int:
                     writer.writerow(
                         {
                             "id": item.get("id"),
-                            "time": item["time"],
-                            "camera": item.get("camera_id") or "",
-                            "type": item["type_label"],
-                            "person": item["person"],
+                            "time": csv_cell(item["time"]),
+                            "camera": csv_cell(item.get("camera_id") or ""),
+                            "type": csv_cell(item["type_label"]),
+                            "person": csv_cell(item["person"]),
                             "score": (
                                 ""
                                 if item.get("score") is None
                                 else "%.3f" % float(item["score"])
                             ),
-                            "zone": item.get("zone") or "",
-                            "unknown_cluster": item.get("unknown_cluster_id") or "",
+                            "zone": csv_cell(item.get("zone") or ""),
+                            "unknown_cluster": csv_cell(
+                                item.get("unknown_cluster_id") or ""
+                            ),
                         }
                     )
     except OSError as err:

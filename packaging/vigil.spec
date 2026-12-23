@@ -6,7 +6,9 @@ bundled: they are downloaded by scripts/fetch_models.py and live in the data
 directory. Browse the frozen output under dist/Vigil.
 """
 
+import hashlib
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -73,13 +75,45 @@ def cuda_dirs():
     return dirs
 
 
+def nvidia_signed(candidate: Path) -> bool:
+    """Only bundle CUDA DLLs with a valid NVIDIA Authenticode signature."""
+    if candidate.is_symlink():
+        return False
+    env = dict(os.environ)
+    env["VIGIL_CUDA_CANDIDATE"] = str(candidate)
+    command = (
+        "$p = $env:VIGIL_CUDA_CANDIDATE; "
+        "$s = Get-AuthenticodeSignature -LiteralPath $p; "
+        "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'NVIDIA') "
+        "{ Write-Output $s.SignerCertificate.Subject } else { exit 1 }"
+    )
+    try:
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and "NVIDIA" in result.stdout.upper()
+
+
 # CUDA runtime libraries travel with the bundle when they are on this machine.
 # The model still selects CPU when CUDA is unavailable at run time.
+selected_cuda = []
 for dll_name in CUDA_DLLS:
     for directory in cuda_dirs():
         candidate = directory / dll_name
         if candidate.is_file():
+            if not nvidia_signed(candidate):
+                raise RuntimeError(
+                    "Refusing CUDA DLL without a valid NVIDIA signature: %s"
+                    % candidate
+                )
             binaries.append((str(candidate), "."))
+            selected_cuda.append((dll_name, candidate))
             break
 
 
@@ -138,3 +172,14 @@ coll = COLLECT(
     upx=False,
     name="Vigil",
 )
+
+if selected_cuda:
+    dist_root = Path(globals().get("DISTPATH", ROOT / "dist")) / "Vigil"
+    if dist_root.is_dir():
+        lines = []
+        for dll_name, source in selected_cuda:
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            lines.append("%s  %s" % (digest, dll_name))
+        (dist_root / "cuda-dlls.sha256").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )

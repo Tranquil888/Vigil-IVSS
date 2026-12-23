@@ -1,7 +1,7 @@
 param(
     [string]$DistPath = "dist",
     [string]$Bundle = "Vigil",
-    [string]$Version = "2.0",
+    [string]$Version = "2.1",
     [switch]$Force
 )
 

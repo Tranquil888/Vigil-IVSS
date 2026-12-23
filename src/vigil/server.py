@@ -13,6 +13,7 @@ from .config.loader import ConfigError, default_config_path, load_config
 from .core.app_context import AppContext
 from .paths import data_dir, log_dir
 from .telemetry.logging_setup import prune_old_logs, setup_logging
+from .telemetry.redaction import redact_text
 
 log = logging.getLogger(__name__)
 
@@ -94,7 +95,7 @@ def run_server(
     try:
         config = load_config(target)
     except ConfigError as err:
-        print("Vigil: %s" % err, file=sys.stderr)
+        print("Vigil: %s" % redact_text(str(err)), file=sys.stderr)
         return 2
 
     root = Path(data_path) if data_path is not None else data_dir(config)
@@ -135,7 +136,9 @@ def run_server(
         return 0
     except Exception as err:
         log.exception("server failed", extra={"event": "server.failed"})
-        print("Vigil: server failed: %s" % err, file=sys.stderr)
+        print(
+            "Vigil: server failed: %s" % redact_text(str(err)), file=sys.stderr
+        )
         return 1
     finally:
         if install_signals:

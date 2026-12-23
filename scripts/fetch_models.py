@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import bz2
+import hashlib
 import os
 import shutil
 import subprocess
@@ -22,7 +23,8 @@ from pathlib import Path
 from typing import List, NamedTuple, Optional
 
 CHUNK_SIZE = 1 << 20
-USER_AGENT = "Vigil-model-fetch/2.0"
+USER_AGENT = "Vigil-model-fetch/2.1"
+MAX_ARCHIVE_BYTES = 80 * 1024 * 1024
 
 
 class Model(NamedTuple):
@@ -30,28 +32,37 @@ class Model(NamedTuple):
     url: str
     min_bytes: int
     purpose: str
+    sha256: str
+    max_bytes: int
 
 
-# Decompressed sizes are checked with a floor rather than an equality. The
-# upstream files may be regenerated, but they never shrink by half.
+# The SHA256 hashes and exact decompressed sizes pin the three canonical
+# dlib.net model files; a redirect, mirror change, or corrupted archive fails
+# before the file is installed.
 MODELS = (
     Model(
         "mmod_human_face_detector.dat",
         "https://dlib.net/files/mmod_human_face_detector.dat.bz2",
-        7_000_000,
+        700_000,
         "CNN face detector",
+        "4cb19393e2fbaf2b1609a9319ad5386618c886a6234ec1b971f3e87c85d87fe6",
+        729_940,
     ),
     Model(
         "shape_predictor_68_face_landmarks.dat",
         "https://dlib.net/files/shape_predictor_68_face_landmarks.dat.bz2",
         95_000_000,
         "68 point landmark predictor",
+        "fbdc2cb80eb9aa7a758672cbfdda32ba6300efe9b6e6c7a299ff7e736b11b92f",
+        99_693_937,
     ),
     Model(
         "dlib_face_recognition_resnet_model_v1.dat",
         "https://dlib.net/files/dlib_face_recognition_resnet_model_v1.dat.bz2",
         20_000_000,
         "ResNet face embedding model",
+        "55533b28a95800a551ba546ba62fe69625c7e95a7061c338adffead08719da30",
+        22_466_066,
     ),
 )
 
@@ -70,6 +81,8 @@ def existing_files(dest: Path) -> List[Path]:
 
 
 def download(url: str, target: Path) -> None:
+    if not str(url).lower().startswith("https://"):
+        raise OSError("refusing a non-HTTPS download URL")
     try:
         _download_urllib(url, target)
     except Exception:
@@ -84,13 +97,27 @@ def _download_curl(url: str, target: Path) -> bool:
         return False
     print("  urllib failed, retrying with %s" % curl)
     result = subprocess.run(
-        [curl, "-L", "--fail", "--retry", "3", "-o", str(target), url],
+        [
+            curl,
+            "-L",
+            "--fail",
+            "--retry",
+            "3",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--max-filesize",
+            str(MAX_ARCHIVE_BYTES),
+            "-o",
+            str(target),
+            url,
+        ],
         stdout=subprocess.DEVNULL,
     )
     return (
         result.returncode == 0
         and target.is_file()
-        and target.stat().st_size > 0
+        and 0 < target.stat().st_size <= MAX_ARCHIVE_BYTES
     )
 
 
@@ -99,14 +126,18 @@ def _download_urllib(url: str, target: Path) -> None:
     with urllib.request.urlopen(request, timeout=60) as response:
         expected = response.headers.get("Content-Length")
         total = int(expected) if expected and expected.isdigit() else 0
+        if total > MAX_ARCHIVE_BYTES:
+            raise OSError("the archive is larger than the allowed maximum")
         written = 0
         with target.open("wb") as handle:
             while True:
                 chunk = response.read(CHUNK_SIZE)
                 if not chunk:
                     break
-                handle.write(chunk)
                 written += len(chunk)
+                if written > MAX_ARCHIVE_BYTES:
+                    raise OSError("the archive is larger than the allowed maximum")
+                handle.write(chunk)
                 if total:
                     print(
                         "\r  %5.1f%%  %s of %s"
@@ -120,16 +151,23 @@ def _download_urllib(url: str, target: Path) -> None:
             raise OSError("the server returned an empty file")
 
 
-def extract(archive: Path, target: Path) -> int:
+def extract(archive: Path, target: Path, max_bytes: int = 0) -> tuple:
     written = 0
+    digest = hashlib.sha256()
     with bz2.open(archive, "rb") as source, target.open("wb") as handle:
         while True:
             chunk = source.read(CHUNK_SIZE)
             if not chunk:
                 break
-            handle.write(chunk)
             written += len(chunk)
-    return written
+            if max_bytes and written > max_bytes:
+                raise OSError(
+                    "archive exceeds %s bytes after decompression"
+                    % human_size(max_bytes)
+                )
+            digest.update(chunk)
+            handle.write(chunk)
+    return written, digest.hexdigest()
 
 
 def fetch_one(model: Model, dest: Path, keep_archive: bool) -> None:
@@ -140,6 +178,8 @@ def fetch_one(model: Model, dest: Path, keep_archive: bool) -> None:
     print("%s (%s)" % (model.filename, model.purpose))
     print("  from %s" % model.url)
     download(model.url, archive)
+    if archive.stat().st_size > MAX_ARCHIVE_BYTES:
+        raise OSError("%s archive is too large" % model.filename)
 
     handle, partial_name = tempfile.mkstemp(
         prefix=model.filename + ".", suffix=".part", dir=str(dest)
@@ -147,11 +187,15 @@ def fetch_one(model: Model, dest: Path, keep_archive: bool) -> None:
     os.close(handle)
     partial = Path(partial_name)
     try:
-        size = extract(archive, partial)
+        size, digest = extract(archive, partial, max_bytes=model.max_bytes)
         if size < model.min_bytes:
             raise OSError(
                 "%s is %s after extraction, expected at least %s"
                 % (model.filename, human_size(size), human_size(model.min_bytes))
+            )
+        if digest.lower() != model.sha256.lower():
+            raise OSError(
+                "%s failed SHA256 verification (got %s)" % (model.filename, digest)
             )
         os.replace(str(partial), str(final_path))
     finally:
@@ -197,7 +241,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         except urllib.error.URLError as err:
             print("Download failed for %s: %s" % (model.filename, err), file=sys.stderr)
             return 1
-        except OSError as err:
+        except (OSError, EOFError) as err:
             print("Cannot install %s: %s" % (model.filename, err), file=sys.stderr)
             return 1
 

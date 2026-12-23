@@ -21,6 +21,17 @@ def test_systemd_unit_runs_headless_cli_with_clean_lifecycle():
         "KillSignal=SIGTERM",
         "StateDirectory=vigil",
         "ConfigurationDirectory=vigil",
+        "UMask=0077",
+        "CapabilityBoundingSet=",
+        "ProtectKernelTunables=yes",
+        "ProtectKernelModules=yes",
+        "ProtectControlGroups=yes",
+        "ProtectClock=yes",
+        "ProtectHostname=yes",
+        "RestrictSUIDSGID=yes",
+        "RestrictNamespaces=yes",
+        "LockPersonality=yes",
+        "AmbientCapabilities=",
         "WantedBy=multi-user.target",
     ):
         assert expected in text
@@ -43,6 +54,16 @@ def test_install_script_is_headless_only_and_builds_dlib_without_gui():
     assert "systemctl enable --now vigil" in text
     assert "runuser -u vigil" in text
     assert "id -u" in text
+    assert "mktemp -d" in text
+    assert "-perm /022" in text
+    assert "-user 0" in text
+    assert "-maxdepth 0" in text
+    assert "chown -R root:vigil /opt/vigil" in text
+    assert "chown -R vigil:vigil /var/lib/vigil" in text
+    assert "chgrp -R vigil" in text
+    assert "chown -R vigil:vigil /opt/vigil" not in text
+    assert "chmod 0640" in text
+    assert "chmod 0750 /etc/vigil" in text
 
 
 def test_build_script_mentions_the_gui_extra():

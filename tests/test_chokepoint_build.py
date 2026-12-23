@@ -150,3 +150,34 @@ def test_build_writes_gallery_manifest_and_video(tmp_path):
 
 def test_missing_archive_returns_a_clear_error(tmp_path):
     assert builder.main(["--archive", str(tmp_path / "absent.tar")]) == 2
+
+
+def test_parse_member_rejects_backslash_and_unsafe_filenames():
+    assert builder.parse_member("P1E_S1_C1/0003/00001930.pgm") == (
+        "P1E_S1_C1",
+        "0003",
+        1930,
+    )
+    assert builder.parse_member("P1E_S1_C1/0003/00001930.pgm/evil") is None
+    assert builder.parse_member("P1E_S1_C1/0003/00001930.pgm\\evil") is None
+    assert builder.parse_member("P1E_S1_C1/0003/1.pg m") is None
+
+
+def test_decode_rejects_oversized_images(monkeypatch, tmp_path):
+    archive = tmp_path / "one.tar"
+    with tarfile.open(archive, "w") as tar:
+        add(tar, "P1E_S1_C1/0001/00000001.pgm", pgm_bytes(1))
+    monkeypatch.setattr(builder, "MAX_IMAGE_SIDE", 64)
+
+    with tarfile.open(archive) as tar:
+        member = next(iter(tar))
+        assert builder.decode(tar, member) is None
+
+
+def test_collect_caps_member_count(monkeypatch, tmp_path):
+    archive = build_tar(tmp_path / "many.tar")
+    monkeypatch.setattr(builder, "MAX_MEMBERS", 2)
+
+    with tarfile.open(archive) as tar:
+        with pytest.raises(ValueError, match="more than 2 members"):
+            builder.collect(tar)

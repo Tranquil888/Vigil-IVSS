@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from typing import Callable, Optional
 
+import cv2
 import numpy as np
 
 from ..config.models import CameraConfig, CaptureConfig, InferenceConfig, MotionConfig
@@ -16,6 +18,32 @@ from .source import FrameSource, OpenCVSource
 from .state import BackoffPolicy, CameraState, OfflineTracker
 
 log = logging.getLogger(__name__)
+
+MAX_FRAME_SIDE = 3840
+MAX_FRAME_PIXELS = 8_000_000
+
+
+def _bounded_frame(image: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    """Downscale unusually large frames before they enter worker queues."""
+    if image is None or getattr(image, "size", 0) == 0:
+        return None
+    height, width = image.shape[:2]
+    if height <= 0 or width <= 0:
+        return None
+    scale = 1.0
+    longest = max(width, height)
+    if longest > MAX_FRAME_SIDE:
+        scale = min(scale, MAX_FRAME_SIDE / float(longest))
+    pixels = width * height
+    if pixels > MAX_FRAME_PIXELS:
+        scale = min(scale, math.sqrt(MAX_FRAME_PIXELS / float(pixels)))
+    if scale >= 1.0:
+        return image
+    target = (
+        max(1, int(round(width * scale))),
+        max(1, int(round(height * scale))),
+    )
+    return cv2.resize(image, target, interpolation=cv2.INTER_AREA)
 
 
 class FrameSampler:
@@ -179,6 +207,9 @@ class CameraSupervisor(threading.Thread):
         return self._motion_active.is_set()
 
     def _publish(self, image: np.ndarray, now: float) -> None:
+        image = _bounded_frame(image)
+        if image is None:
+            return
         self._index += 1
         self._frames += 1
         height, width = image.shape[:2]

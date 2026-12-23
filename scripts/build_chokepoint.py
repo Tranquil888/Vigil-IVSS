@@ -24,16 +24,25 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import re
 import sys
 import tarfile
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(16_000_000))
+
 import cv2
 import numpy as np
 
-IMAGE_SUFFIXES = {".pgm", ".jpg", ".jpeg", ".png", ".bmp"}
+SAFE_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+SAFE_FILENAME = re.compile(r"^[A-Za-z0-9]+\.(?:pgm|jpg|jpeg|png|bmp)$", re.I)
+MAX_MEMBERS = 250_000
+MAX_MEMBER_BYTES = 16 * 1024 * 1024
+MAX_IMAGE_SIDE = 4096
+MAX_IMAGE_PIXELS = 16_000_000
 
 
 def resolve_archive(path: Path) -> Path:
@@ -61,9 +70,14 @@ def parse_member(name: str) -> Optional[Tuple[str, str, int]]:
     if len(parts) != 3:
         return None
     sequence, subject, filename = parts
-    if Path(filename).suffix.lower() not in IMAGE_SUFFIXES:
+    if not all(
+        SAFE_PART.match(part) and part not in (".", "..")
+        for part in (sequence, subject)
+    ):
         return None
-    stem = Path(filename).stem
+    if not SAFE_FILENAME.match(filename):
+        return None
+    stem = filename.rsplit(".", 1)[0]
     if not stem.isdigit():
         return None
     return sequence, subject, int(stem)
@@ -139,17 +153,36 @@ def compose_frame(
 
 
 def decode(tar: tarfile.TarFile, member: tarfile.TarInfo) -> Optional[np.ndarray]:
+    if member.size < 0 or member.size > MAX_MEMBER_BYTES:
+        return None
     handle = tar.extractfile(member)
     if handle is None:
         return None
-    data = handle.read()
-    return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    data = handle.read(MAX_MEMBER_BYTES + 1)
+    if len(data) > MAX_MEMBER_BYTES:
+        return None
+    image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        return None
+    height, width = image.shape[:2]
+    if (
+        max(width, height) > MAX_IMAGE_SIDE
+        or width * height > MAX_IMAGE_PIXELS
+    ):
+        return None
+    return image
 
 
 def collect(tar: tarfile.TarFile):
     faces: Dict[str, List[Tuple[str, int, tarfile.TarInfo]]] = defaultdict(list)
     timeline_members: List[Tuple[str, str, int, tarfile.TarInfo]] = []
-    for member in tar.getmembers():
+    count = 0
+    for member in tar:
+        count += 1
+        if count > MAX_MEMBERS:
+            raise ValueError(
+                "archive has more than %d members" % MAX_MEMBERS
+            )
         if not member.isfile():
             continue
         parsed = parse_member(member.name)
@@ -353,7 +386,7 @@ def main(argv=None) -> int:
                         "labels": len(faces),
                     }
                 )
-        except (OSError, tarfile.TarError) as err:
+        except (OSError, ValueError, tarfile.TarError) as err:
             print("cannot read %s: %s" % (archive, err), file=sys.stderr)
             return 3
 

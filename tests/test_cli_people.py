@@ -157,6 +157,7 @@ def test_people_add_list_update_delete_round_trip(tmp_path):
         factory,
     )
     assert json.loads(out) == []
+    assert list((data / "people").glob("*")) == []
 
 
 def test_people_delete_requires_yes(tmp_path):

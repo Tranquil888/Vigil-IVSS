@@ -79,12 +79,15 @@ def _store(config, data_path) -> SecretStore:
 
 
 def cmd_secrets_set(config, data_path, args) -> int:
-    value = args.url if getattr(args, "url", None) else ""
-    if getattr(args, "stdin", False):
-        value = sys.stdin.readline().strip()
-    value = str(value or "").strip()
+    if not getattr(args, "stdin", False):
+        print(
+            "Vigil: pipe the camera source into stdin and pass --stdin.",
+            file=sys.stderr,
+        )
+        return 2
+    value = sys.stdin.readline().strip()
     if not value:
-        print("Vigil: a camera source URL is required.", file=sys.stderr)
+        print("Vigil: a camera source URL is required on stdin.", file=sys.stderr)
         return 2
     try:
         _store(config, data_path).set(args.camera_id, value)

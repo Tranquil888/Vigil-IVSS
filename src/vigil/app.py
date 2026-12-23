@@ -13,6 +13,7 @@ from .config.loader import ConfigError, default_config_path, load_config
 from .core.app_context import AppContext
 from .paths import log_dir
 from .telemetry.logging_setup import prune_old_logs, setup_logging
+from .telemetry.redaction import redact_text
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +28,11 @@ def install_exception_hook(logger: logging.Logger) -> None:
             exc_info=(exc_type, exc_value, exc_tb),
             extra={"event": "app.unhandled"},
         )
-        traceback.print_exception(exc_type, exc_value, exc_tb)
+        sys.stderr.write(
+            redact_text(
+                "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+            )
+        )
 
     sys.excepthook = hook
 
@@ -79,7 +84,7 @@ def main(
     try:
         config = load_config(target)
     except ConfigError as err:
-        print("Vigil: %s" % err, file=sys.stderr)
+        print("Vigil: %s" % redact_text(str(err)), file=sys.stderr)
         return 2
 
     logger = setup_logging(

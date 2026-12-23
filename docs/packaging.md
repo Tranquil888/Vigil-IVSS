@@ -25,25 +25,25 @@ missing DLL produces a warning, not a failed build.
 ## Portable zip
 
 ```powershell
-.\scripts\build_portable.ps1 -Version 2.0 -Force
+.\scripts\build_portable.ps1 -Version 2.1 -Force
 ```
 
 The script wraps the whole `dist\Vigil` folder, not only the executable, in
-`dist\Vigil-portable-2.0.zip` and writes a `.sha256` file next to it. The zip
+`dist\Vigil-portable-2.1.zip` and writes a `.sha256` file next to it. The zip
 keeps the `Vigil` folder as its root.
 
 ## Installer
 
 ```powershell
 winget install JRSoftware.InnoSetup
-.\scripts\build_installer.ps1 -Version 2.0
+.\scripts\build_installer.ps1 -Version 2.1
 ```
 
 `packaging\vigil.iss` installs the bundle under `{autopf}\Vigil`, adds a Start
 menu entry, and offers an optional desktop shortcut. The script searches the
 usual Inno Setup locations, fails with instructions when `iscc.exe` is absent,
 and never downloads the compiler itself. The output is
-`dist\installer\Vigil-2.0-setup.exe` plus a `.sha256` file.
+`dist\installer\Vigil-2.1-setup.exe` plus a `.sha256` file.
 
 ## Release check
 
@@ -64,8 +64,9 @@ The spec:
   `cryptography`.
 - Collects `dlib` only when it imports in the build environment.
 - Bundles the checkmark PNGs under `vigil/gui/resources`.
-- Bundles the three CUDA DLLs when they are present in `CUDA_PATH`,
-  `CUDA_HOME`, the conda prefix, or the NVIDIA pip packages.
+- Bundles the three CUDA DLLs only after validating an NVIDIA Authenticode
+  signature, and records their SHA256 hashes in `cuda-dlls.sha256` in the
+  bundle when `build_cuda.ps1` runs.
 - Removes ICU DLLs that come from the conda prefix. A conda `icuuc.dll`
   can shadow the ICU that a newer Qt links, and that collision ends in
   `0xc0000139` before the first window appears. ICU files shipped inside

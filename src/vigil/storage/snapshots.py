@@ -9,12 +9,13 @@ from typing import Any, Dict, Optional
 
 import cv2
 
+from ..permissions import private_dir, private_file
+
 
 class SnapshotStore:
     def __init__(self, directory: Path, jpeg_quality: int = 90) -> None:
-        self.directory = Path(directory)
+        self.directory = private_dir(directory)
         self.jpeg_quality = int(jpeg_quality)
-        self.directory.mkdir(parents=True, exist_ok=True)
 
     def save(
         self,
@@ -33,6 +34,7 @@ class SnapshotStore:
         name = "%s-%d-%s.jpg" % (camera_id, int(when * 1000), digest[:10])
         path = self.directory / name
         path.write_bytes(payload)
+        private_file(path, 0o600)
         height, width = image.shape[:2]
         return {
             "path": str(path),

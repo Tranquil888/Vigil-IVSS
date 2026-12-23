@@ -246,7 +246,7 @@ class MainWindow(QMainWindow):
             rail_layout.addWidget(button, 0, Qt.AlignHCenter)
         rail_layout.addStretch(1)
 
-        self.version_label = QLabel("2.0")
+        self.version_label = QLabel("2.1")
         self.version_label.setObjectName("Muted")
         self.version_label.setAlignment(Qt.AlignCenter)
         rail_layout.addWidget(self.version_label)

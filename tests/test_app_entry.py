@@ -31,6 +31,30 @@ def test_background_launch_shows_the_window_without_a_tray():
     assert should_show_window(True, console_attached=False, tray_available=False)
 
 
+def test_exception_hook_redacts_credentials_on_stderr(capsys):
+    import logging
+    import sys
+
+    from vigil.app import install_exception_hook
+
+    previous = sys.excepthook
+    logger = logging.getLogger("vigil-test-hook")
+    logger.addHandler(logging.NullHandler())
+    logger.propagate = False
+    try:
+        install_exception_hook(logger)
+        try:
+            raise RuntimeError("camera rtsp://operator:s3cret@10.0.0.5/stream failed")
+        except RuntimeError:
+            sys.excepthook(*sys.exc_info())
+    finally:
+        sys.excepthook = previous
+    captured = capsys.readouterr()
+    assert "s3cret" not in captured.err
+    assert "operator" not in captured.err
+    assert "rtsp://10.0.0.5/stream" in captured.err
+
+
 def test_app_main_reports_missing_gui_extra_cleanly(tmp_path):
     import os
     import subprocess

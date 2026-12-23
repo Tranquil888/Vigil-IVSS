@@ -48,6 +48,14 @@ installs `/etc/systemd/system/vigil.service`. It skips dlib or models with
 service can start in motion-only mode. It does not enable the service until
 you have edited the config.
 
+Before installing, the script refuses a non-root-owned checkout or a checkout
+containing symlinks or group/world-writable source entries, copies an
+allowlisted snapshot into a root-owned staging directory, runs the model
+downloader as `vigil`, and keeps `/opt/vigil` root-owned and non-writable by
+the service. The service unit
+applies `UMask=0077`, empty capability bounding sets, and kernel/control-group
+protections. See `docs/security-review.md` for the v2.1.0 hardening changes.
+
 ```sh
 sudo nano /etc/vigil/config.toml
 sudo -u vigil /opt/vigil/.venv/bin/vigil config validate --config /etc/vigil/config.toml
@@ -85,7 +93,12 @@ sudo /opt/vigil/.venv/bin/python -m pip install --upgrade pip
 sudo /opt/vigil/.venv/bin/python -m pip install .
 sudo DLIB_NO_GUI_SUPPORT=ON /opt/vigil/.venv/bin/python -m pip install "dlib==20.0.1"
 sudo /opt/vigil/.venv/bin/python scripts/fetch_models.py --dest /var/lib/vigil/models
+sudo chown -R root:vigil /opt/vigil
+sudo chown -R vigil:vigil /var/lib/vigil
 ```
+
+The model fetch pins SHA256 hashes and decompressed sizes, so a tampered or
+corrupt download is rejected instead of installed.
 
 Create `/etc/vigil/config.toml` from `config.example.toml` and set ownership
 `root:vigil` mode `0640`, `/etc/vigil` mode `0750`, and `/var/lib/vigil`
@@ -132,8 +145,9 @@ sudo systemctl reload vigil
 From a root shell without `sudo`, use
 `runuser -u vigil -- /opt/vigil/.venv/bin/vigil ...` instead.
 
-The secret commands print camera ids only, never values. `secrets delete
-CAMERA_ID` removes a stored entry.
+The secret commands print camera ids only, never values. `--url` is not
+accepted: `secrets set` requires `--stdin` so credentials never appear in process
+arguments or shell history. `secrets delete CAMERA_ID` removes a stored entry.
 
 ## CLI management without a GUI
 
@@ -207,20 +221,27 @@ Debian 13 amd64/arm64; on Ubuntu 22.04 / Debian 12 arm64 it resolves PySide6
 ## Verification performed
 
 Full results and qualification boundaries are recorded in
-`docs/linux-certification.md` (2026-12-23, commit `bcfdc2f`):
+`docs/linux-certification.md` (2026-12-23, baseline `bcfdc2f` and v2.1.0
+security re-verification), and the security findings are in
+`docs/security-review.md`:
 
 - Full non-GUI suites passed in containers on Ubuntu 22.04/24.04/26.04 and
-  Debian 12/13 (`267 passed, 5 skipped` each), along with CLI and
-  `serve` SIGTERM/SIGHUP smoke tests.
+  Debian 12/13 (`267 passed, 5 skipped` baseline; the v2.1.0 security
+  hardening release passed `304 passed, 5 skipped` on all five images), along
+  with CLI and `serve` SIGTERM/SIGHUP smoke tests.
 - systemd end-to-end install, start, reload, motion event, service-user
   management, ownership, `systemd-analyze verify`, stop, and disable passed
-  on Ubuntu 24.04.
-- Ubuntu 24.04 GUI tests passed offscreen and under Xvfb/xcb (46 passed each).
+  on Ubuntu 24.04; the v2.1.0 hardened installer additionally verified that a
+  group-writable checkout is rejected, `/opt/vigil` stays root-owned, runtime
+  state files are private, and secrets/person lifecycle works.
+- Ubuntu 24.04 GUI tests passed offscreen and under Xvfb/xcb (46 passed each
+  baseline; 47 passed each on v2.1.0).
 - RTSP ingest passed with MediaMTX + FFmpeg publishing a real sample clip.
 - dlib 20.0.1 built CPU-only on Ubuntu 24.04 and imported as `dlib_hog`.
 - arm64 wheel resolution and runtime smoke passed; native arm64 CI job is
   configured.
-- Windows regression passed (`307 passed, 1 skipped`; e2e `13 passed`).
+- Windows regression passed (`307 passed, 1 skipped` baseline; `343 passed,
+  3 skipped` on v2.1.0; e2e `13 passed`).
 
 CI (`.github/workflows/ci.yml`) runs:
 - Windows GUI/full suite on Python 3.9 and 3.12;

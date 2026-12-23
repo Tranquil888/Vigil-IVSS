@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
 import tomlkit
 
+from ..permissions import tight_chmod
 from .models import VigilConfig
 
 try:  # Python 3.11+
@@ -131,8 +133,38 @@ def save_config(
         except Exception as err:
             raise ConfigError("%s is not valid TOML: %s" % (path, err)) from err
     _apply(document, data)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(tomlkit.dumps(document), encoding="utf-8")
+    parent = path.parent
+    created = not parent.exists()
+    parent.mkdir(parents=True, exist_ok=True)
+    if created:
+        tight_chmod(parent, 0o700)
+    mode = 0o600
+    if path.exists():
+        # Tighten legacy 0644 files to 0600 while preserving the deliberate
+        # root:vigil 0640 system config installed under /etc/vigil.
+        existing_mode = path.stat().st_mode & 0o777
+        if existing_mode & ~0o640:
+            mode = 0o600
+        else:
+            mode = 0o600 | (existing_mode & 0o040)
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=path.name + ".", suffix=".tmp", dir=str(parent)
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(tomlkit.dumps(document))
+            handle.flush()
+            os.fsync(handle.fileno())
+        tight_chmod(temporary, mode)
+        os.replace(str(temporary), str(path))
+        tight_chmod(path, mode)
+    finally:
+        if temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
 
 
 def resolve_data_dir(

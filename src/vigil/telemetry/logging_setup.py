@@ -10,9 +10,17 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional, Union
 
+from ..permissions import private_dir, private_file, private_stream
 from .redaction import redact_text
 
 LOGGER_NAME = "vigil"
+
+
+class _PrivateRotatingFileHandler(RotatingFileHandler):
+    def _open(self):
+        stream = super()._open()
+        private_stream(stream)
+        return stream
 
 
 class JsonFormatter(logging.Formatter):
@@ -59,14 +67,16 @@ def setup_logging(
         logger.removeHandler(handler)
         handler.close()
 
-    directory = Path(log_dir)
-    directory.mkdir(parents=True, exist_ok=True)
-    handler = RotatingFileHandler(
+    directory = private_dir(Path(log_dir))
+    handler = _PrivateRotatingFileHandler(
         directory / "vigil.log",
         maxBytes=max_bytes,
         backupCount=backups,
         encoding="utf-8",
     )
+    private_file(directory / "vigil.log", 0o600)
+    for old in directory.glob("vigil.log.*"):
+        private_file(old, 0o600)
     handler.setFormatter(JsonFormatter())
     handler.addFilter(_RedactionFilter())
     logger.addHandler(handler)

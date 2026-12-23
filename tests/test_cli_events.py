@@ -154,3 +154,45 @@ def test_events_limit_must_be_between_1_and_1000(tmp_path):
         )
         assert code == 2, value
         assert "limit" in err.lower()
+
+
+def test_events_export_neutralizes_csv_formula_cells(tmp_path):
+    from sqlalchemy import update
+
+    from vigil.storage.db import Database
+    from vigil.storage.schema import event as event_table
+
+    config = tmp_path / "config.toml"
+    config.write_text("", encoding="utf-8")
+    data = tmp_path / "data"
+    seed_events(data)
+    db = Database(data / "vigil.db").create()
+    try:
+        with db.engine.begin() as conn:
+            conn.execute(
+                update(event_table).values(zone="=HYPERLINK(\"http://evil\")")
+            )
+    finally:
+        db.close()
+    target = tmp_path / "events.csv"
+
+    code, out, err = run_cli(
+        [
+            "events",
+            "export",
+            "--output",
+            str(target),
+            "--format",
+            "csv",
+            "--config",
+            str(config),
+            "--data-dir",
+            str(data),
+        ]
+    )
+
+    assert code == 0, err
+    with target.open(encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    assert rows[0]["zone"].startswith("'=")
+    assert rows[1]["zone"].startswith("'=")

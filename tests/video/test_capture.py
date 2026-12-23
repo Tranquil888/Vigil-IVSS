@@ -194,3 +194,33 @@ def test_the_reconnect_hook_stays_quiet_on_the_first_open():
     supervisor.join(5.0)
 
     assert seen == []
+
+
+def test_oversized_frames_are_downscaled_before_queueing(monkeypatch):
+    import vigil.video.capture as capture
+
+    monkeypatch.setattr(capture, "MAX_FRAME_SIDE", 64)
+    display = LatestFrame()
+    supervisor = CameraSupervisor(
+        camera=camera(),
+        capture_config=capture_config(),
+        motion_config=MotionConfig(enabled=False),
+        inference_config=inference_config(),
+        display=display,
+        motion_queue=DropOldestQueue(2),
+        inference_queue=DropOldestQueue(4),
+        source_factory=lambda: FakeSource(
+            frame_count=1,
+            width=128,
+            height=96,
+            frame_factory=lambda _index: np.zeros((96, 128, 3), dtype=np.uint8),
+        ),
+        max_frames=1,
+    )
+    supervisor.start()
+    supervisor.join(5.0)
+
+    frame = display.latest()
+    assert frame is not None
+    assert max(frame.image.shape[:2]) <= 64
+    assert supervisor.stats()["inference_sent"] == 1

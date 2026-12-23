@@ -20,8 +20,10 @@ import logging
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, Optional
+from urllib.parse import parse_qsl, urlsplit
 
 from .config.models import VigilConfig
 
@@ -39,10 +41,44 @@ class SecretError(RuntimeError):
     """The secret store cannot be read, decrypted, or written."""
 
 
+def _credential_query(query: str) -> bool:
+    for key, _value in parse_qsl(query, keep_blank_values=True):
+        if re.search(
+            r"(?i)(pass|pwd|token|secret|key|auth|login|user|account|session|credential|signature)",
+            key,
+        ):
+            return True
+    return False
+
+
 def has_credentials(source: str) -> bool:
-    """True when a source line embeds a user:password pair in a URL."""
+    """True when a source line embeds a username/password or query secret."""
     for line in str(source).splitlines():
-        if _CREDENTIAL_URL.match(line.strip()):
+        text = line.strip()
+        if not text:
+            continue
+        if _CREDENTIAL_URL.match(text):
+            return True
+        if "://" not in text:
+            continue
+        try:
+            parsed = urlsplit(text)
+        except ValueError:
+            # Malformed URL: if it has userinfo before the path, protect it.
+            authority = text.split("://", 1)[1].split("/", 1)[0]
+            if ":" in authority.split("@", 1)[0] or _credential_query(
+                authority.partition("?")[2]
+            ):
+                return True
+            continue
+        if parsed.password is not None:
+            return True
+        if "@" in parsed.netloc:
+            # A username alone is still identity information; keep userinfo
+            # out of plaintext config rather than trying to decide which
+            # servers treat the username as sensitive.
+            return True
+        if parsed.query and _credential_query(parsed.query):
             return True
     return False
 
@@ -148,14 +184,40 @@ def _chmod(path: Path, mode: int) -> None:
         pass
 
 
+def _require_private(path: Path, label: str) -> None:
+    if os.name == "nt":
+        return
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError as err:
+        raise SecretError("cannot stat %s: %s" % (label, err)) from err
+    if mode & 0o077:
+        raise SecretError(
+            "%s has permissive mode %04o; expected a private mode" % (label, mode)
+        )
+
+
 def _fernet(key_path: Path):
     from cryptography.fernet import Fernet
 
     if not key_path.exists():
         key_path.parent.mkdir(parents=True, exist_ok=True)
         _chmod(key_path.parent, 0o700)
-        key_path.write_bytes(Fernet.generate_key())
+        try:
+            descriptor = os.open(
+                str(key_path),
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(Fernet.generate_key())
+    _chmod(key_path.parent, 0o700)
+    _require_private(key_path.parent, "secret store directory")
     _chmod(key_path, 0o600)
+    _require_private(key_path, "secret key")
     return Fernet(key_path.read_bytes().strip())
 
 
@@ -175,15 +237,19 @@ class SecretStore:
     def _load(self) -> None:
         if self._loaded:
             return
-        self._loaded = True
         if not self.path.exists():
+            self._loaded = True
             return
         _chmod(self.root, 0o700)
+        _require_private(self.root, "secret store directory")
         _chmod(self.path, 0o600)
+        _require_private(self.path, "secrets store")
         try:
             document = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as err:
             raise SecretError("cannot read %s: %s" % (self.path, err)) from err
+        if not isinstance(document, dict):
+            raise SecretError("%s is not a JSON object" % self.path)
         if document.get("version") != STORE_VERSION:
             raise SecretError("%s has an unknown version" % self.path)
         if document.get("scheme") not in (None, self.scheme):
@@ -196,20 +262,36 @@ class SecretStore:
         self._entries = {
             str(key): str(value) for key, value in entries.items()
         }
+        self._loaded = True
 
     def _save(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         _chmod(self.root, 0o700)
+        _require_private(self.root, "secret store directory")
         document = {
             "version": STORE_VERSION,
             "scheme": self.scheme,
             "entries": self._entries,
         }
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(document, indent=2), encoding="utf-8")
-        _chmod(temporary, 0o600)
-        temporary.replace(self.path)
-        _chmod(self.path, 0o600)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=self.path.name + ".", suffix=".tmp", dir=str(self.root)
+        )
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(document, indent=2))
+                handle.flush()
+                os.fsync(handle.fileno())
+            _chmod(temporary, 0o600)
+            temporary.replace(self.path)
+            _chmod(self.path, 0o600)
+            _require_private(self.path, "secrets store")
+        finally:
+            if temporary.exists():
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
 
     def _encrypt(self, payload: bytes) -> bytes:
         if self.scheme == "dpapi":

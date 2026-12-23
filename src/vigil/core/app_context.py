@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import shutil
+import os
+import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+# Fail before OpenCV allocates pixels for a compressed decompression bomb.
+os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(50_000_000))
+
 import cv2
+import numpy as np
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ..analysis.backend import MODEL_ID, DlibBackend
@@ -23,6 +28,7 @@ from ..secrets import SecretStore, resolve_camera_sources
 from .bus import EventBus
 from ..notify.notifier import Notifier
 from ..paths import data_dir, db_path, models_for, people_dir, snapshots_dir
+from ..permissions import private_dir, private_file
 from ..storage.db import Database
 from ..storage.embeddings import EmbeddingStore
 from ..storage.people import PeopleStore
@@ -34,6 +40,11 @@ from ..video.manager import CameraManager
 from ..video.source import FrameSource
 
 log = logging.getLogger(__name__)
+
+MAX_PHOTO_BYTES = 32 * 1024 * 1024
+MAX_PHOTO_PIXELS = 50_000_000
+MAX_PHOTO_SIDE = 12_000
+ALLOWED_PHOTO_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".bmp", ".webp"})
 
 
 def _backend_signature(config: VigilConfig, data_path: Path):
@@ -61,7 +72,7 @@ class AppContext:
     ) -> None:
         self.config = config
         self.data_path = Path(data_path) if data_path is not None else data_dir(config)
-        self.data_path.mkdir(parents=True, exist_ok=True)
+        private_dir(self.data_path)
         self._clock = clock
         self._started = False
         self._shutdown_done = False
@@ -388,23 +399,61 @@ class AppContext:
             entry["name"] = name
             self.people_meta[pid] = entry
 
+    def _read_photo(self, path: Path) -> Tuple[np.ndarray, bytes]:
+        source = Path(path)
+        try:
+            if not source.is_file():
+                raise ValueError("That file could not be read as an image.")
+            if source.stat().st_size > MAX_PHOTO_BYTES:
+                raise ValueError("Photo file is too large.")
+            payload = source.read_bytes()
+        except OSError as err:
+            raise ValueError(
+                "That file could not be read as an image: %s" % err
+            ) from err
+        if len(payload) > MAX_PHOTO_BYTES:
+            raise ValueError("Photo file is too large.")
+        image = cv2.imdecode(
+            np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR
+        )
+        if image is None:
+            raise ValueError("That file could not be read as an image.")
+        height, width = image.shape[:2]
+        if (
+            max(width, height) > MAX_PHOTO_SIDE
+            or width * height > MAX_PHOTO_PIXELS
+        ):
+            raise ValueError(
+                "Photo dimensions are too large (%dx%d)." % (width, height)
+            )
+        return image, payload
+
     def _save_person_avatar(self, person_id: int, image, rect) -> Optional[Path]:
         """Crop the largest face into the person's square avatar on disk."""
+        temporary = None
         try:
             crop = crop_face(image, rect, size=192)
             if crop is None:
                 return None
             directory = people_dir(self.config, self.data_path)
-            directory.mkdir(parents=True, exist_ok=True)
+            private_dir(directory)
             target = directory / ("avatar-person-%d.jpg" % int(person_id))
             ok, encoded = cv2.imencode(
                 ".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 90]
             )
             if not ok:
                 return None
-            temporary = target.with_name(target.name + ".tmp")
-            temporary.write_bytes(encoded.tobytes())
+            descriptor, temporary_name = tempfile.mkstemp(
+                prefix=target.name + ".", suffix=".tmp", dir=str(directory)
+            )
+            temporary = Path(temporary_name)
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(encoded.tobytes())
+                handle.flush()
+                os.fsync(handle.fileno())
+            private_file(temporary, 0o600)
             temporary.replace(target)
+            temporary = None
             self.people_store.set_avatar(person_id, str(target))
             entry = self.people_meta.get(int(person_id))
             if entry is not None:
@@ -416,6 +465,56 @@ class AppContext:
                 extra={"event": "people.avatar_failed", "person_id": person_id},
             )
             return None
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
+
+    def delete_person(self, person_id: int) -> None:
+        """Delete a person, their biometric photos/avatar, and cached metadata."""
+        pid = int(person_id)
+        directory = people_dir(self.config, self.data_path)
+        paths = []
+        person = self.reader.person(pid)
+        if person and person.get("avatar_path"):
+            paths.append(person["avatar_path"])
+        for row in self.people_store.images(pid):
+            if row.get("path"):
+                paths.append(row["path"])
+        try:
+            resolved_dir = directory.resolve()
+        except OSError as err:
+            raise RuntimeError(
+                "could not resolve the people directory: %s" % err
+            ) from err
+        targets = []
+        for raw in paths:
+            target = Path(str(raw))
+            try:
+                if target.parent.resolve() != resolved_dir:
+                    continue
+            except OSError:
+                continue
+            if target.is_symlink() or target.is_file():
+                targets.append(target)
+        failures = []
+        for target in targets:
+            try:
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+            except OSError as err:
+                failures.append("%s: %s" % (target, err))
+        if failures:
+            raise RuntimeError(
+                "could not remove stored person file(s): %s"
+                % "; ".join(failures)
+            )
+        self.people_store.delete(pid)
+        self.names.pop(pid, None)
+        self.people_meta.pop(pid, None)
+        self.gallery.remove_person(pid)
 
     def add_person_photo(self, person_id: int, path: Path) -> Tuple[bool, str]:
         """Store a face photo even when the models are not installed yet.
@@ -424,9 +523,10 @@ class AppContext:
         later ``rebuild_embeddings`` can fill it in without asking the operator
         to import the photo again.
         """
-        image = cv2.imread(str(path))
-        if image is None:
-            return False, "That file could not be read as an image."
+        try:
+            image, payload = self._read_photo(Path(path))
+        except ValueError as err:
+            return False, str(err)
 
         can_embed = bool(getattr(self.backend, "can_embed", False))
         status = getattr(self.backend, "status", None)
@@ -455,7 +555,6 @@ class AppContext:
             if vector is None:
                 return False, "The recognition model returned no embedding."
 
-        payload = Path(path).read_bytes()
         digest = hashlib.sha256(payload).hexdigest()
         existing = self.people_store.find_image(person_id, digest)
         if existing is not None:
@@ -477,10 +576,13 @@ class AppContext:
             return True, "That photo is already on file for this person."
 
         directory = people_dir(self.config, self.data_path)
-        directory.mkdir(parents=True, exist_ok=True)
-        suffix = Path(path).suffix.lower() or ".jpg"
+        private_dir(directory)
+        suffix = Path(path).suffix.lower()
+        if suffix not in ALLOWED_PHOTO_SUFFIXES:
+            suffix = ".jpg"
         target = directory / ("person-%d-%s%s" % (person_id, digest[:12], suffix))
-        shutil.copyfile(path, target)
+        target.write_bytes(payload)
+        private_file(target, 0o600)
         quality = float(largest[2] * largest[3]) if largest is not None else 0.0
         image_id = self.people_store.add_image(
             person_id, str(target), digest, quality=quality
@@ -534,8 +636,9 @@ class AppContext:
                 result["already"] += 1
                 continue
             try:
-                image = cv2.imread(str(row["path"]))
-                if image is None:
+                try:
+                    image, _payload = self._read_photo(Path(row["path"]))
+                except ValueError:
                     if need_embed:
                         result["failed"] += 1
                     else:

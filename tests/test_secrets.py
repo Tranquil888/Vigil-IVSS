@@ -28,14 +28,23 @@ def make_config(source: str = RTSP) -> VigilConfig:
     )
 
 
-def test_has_credentials_only_matches_a_url_with_a_password():
+def test_has_credentials_only_matches_url_credentials_not_plain_paths():
     assert has_credentials(RTSP)
-    assert not has_credentials("rtsp://user@10.0.0.5/stream")
+    assert has_credentials("rtsp://user@10.0.0.5/stream")
     assert not has_credentials("rtsp://10.0.0.5/stream")
     assert not has_credentials("0")
     assert not has_credentials("C:\\videos\\clip.mp4")
     assert has_credentials("rtsp://user:pass@host/a\nC:\\videos\\clip.mp4")
     assert not has_credentials("C:\\videos\\a.mp4\nC:\\videos\\b.mp4")
+
+
+def test_has_credentials_detects_query_secrets_and_at_in_password():
+    assert has_credentials("http://host/cgi?loginuse=admin&loginpas=secret")
+    assert has_credentials("rtsp://host/?user=a&password=b")
+    assert has_credentials("rtsp://host/?token=abc")
+    assert has_credentials("rtsp://host/?session=xyz")
+    assert has_credentials("rtsp://user:pa@ss@host/stream")
+    assert not has_credentials("http://host/path?page=2")
 
 
 def test_store_round_trip_encrypts_on_disk(tmp_path):
@@ -150,6 +159,18 @@ def test_corrupt_store_is_reported(tmp_path):
     from vigil.secrets import SecretError
 
     (tmp_path / "secrets.json").write_text("{not json", encoding="utf-8")
+    store = SecretStore(tmp_path)
+
+    with pytest.raises(SecretError):
+        store.get("front")
+    with pytest.raises(SecretError):
+        store.get("front")
+
+
+def test_non_object_store_is_reported_as_secret_error(tmp_path):
+    from vigil.secrets import SecretError
+
+    (tmp_path / "secrets.json").write_text("[]", encoding="utf-8")
     store = SecretStore(tmp_path)
 
     with pytest.raises(SecretError):

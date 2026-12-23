@@ -393,6 +393,80 @@ def test_person_photo_import_creates_a_square_face_avatar(tmp_path):
         context.shutdown(timeout=1.0)
 
 
+def test_deleting_a_person_removes_photo_and_avatar_files(tmp_path):
+    context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
+    try:
+        person_id = context.people_store.add("Ann")
+        photo = write_photo(tmp_path / "ann.jpg")
+        assert context.add_person_photo(person_id, photo)[0]
+        avatar = Path(context.reader.person(person_id)["avatar_path"])
+        stored_photo = Path(context.people_store.images(person_id)[0]["path"])
+        assert avatar.is_file() and stored_photo.is_file()
+
+        context.delete_person(person_id)
+
+        assert context.reader.person(person_id) is None
+        assert context.people_store.images(person_id) == []
+        assert not avatar.exists()
+        assert not stored_photo.exists()
+        assert person_id not in context.names
+    finally:
+        context.shutdown(timeout=1.0)
+
+
+def test_photo_import_rejects_oversized_image_dimensions(tmp_path):
+    context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
+    try:
+        person_id = context.people_store.add("Ann")
+        photo = tmp_path / "wide.png"
+        cv2.imwrite(
+            str(photo), np.zeros((2, 12001, 3), dtype=np.uint8)
+        )
+
+        ok, message = context.add_person_photo(person_id, photo)
+
+        assert not ok
+        assert "large" in message.lower() or "dimensions" in message.lower()
+        assert context.people_store.count_images(person_id) == 0
+    finally:
+        context.shutdown(timeout=1.0)
+
+
+def test_photo_import_rejects_oversized_file(tmp_path, monkeypatch):
+    import vigil.core.app_context as app_context
+
+    monkeypatch.setattr(app_context, "MAX_PHOTO_BYTES", 100)
+    context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
+    try:
+        person_id = context.people_store.add("Ann")
+        photo = write_photo(tmp_path / "ann.jpg")
+
+        ok, message = context.add_person_photo(person_id, photo)
+
+        assert not ok
+        assert "large" in message.lower()
+        assert context.people_store.count_images(person_id) == 0
+    finally:
+        context.shutdown(timeout=1.0)
+
+
+def test_photo_import_normalizes_unknown_suffix(tmp_path):
+    context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
+    try:
+        person_id = context.people_store.add("Ann")
+        source = write_photo(tmp_path / "original.jpg")
+        renamed = tmp_path / "photo.bin"
+        source.rename(renamed)
+
+        ok, message = context.add_person_photo(person_id, renamed)
+
+        assert ok, message
+        stored = context.people_store.images(person_id)[0]["path"]
+        assert stored.endswith(".jpg")
+    finally:
+        context.shutdown(timeout=1.0)
+
+
 def test_person_metadata_round_trips_through_the_store_and_gallery(tmp_path):
     context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
     try:

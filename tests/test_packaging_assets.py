@@ -60,6 +60,12 @@ def test_spec_and_cuda_script_list_the_cuda_dlls():
     for dll in CUDA_DLLS:
         assert dll in spec
         assert dll in script
+    assert "Get-AuthenticodeSignature" in spec
+    assert "NVIDIA" in spec
+    assert "cuda-dlls.sha256" in spec
+    assert "Get-AuthenticodeSignature" in script
+    assert "NVIDIA" in script
+    assert "cuda-dlls.sha256" in script
 
 
 def test_app_entry_enables_frozen_multiprocessing():

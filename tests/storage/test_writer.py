@@ -109,7 +109,11 @@ def test_a_second_tracklet_in_one_unknown_visit_merges_into_one_row(tmp_path):
     )
 
     reader = Reader(db)
-    assert wait_for(lambda: writer.merged == 1)
+    assert wait_for(
+        lambda: writer.merged == 1
+        and reader.events()
+        and reader.events()[0]["ts_end"] == 22.0
+    )
     events = reader.events()
     assert len(events) == 1
     assert events[0]["ts_end"] == 22.0

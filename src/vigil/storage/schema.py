@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Union
 
@@ -21,6 +22,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
+
+from ..permissions import private_dir, private_file
 
 SCHEMA_VERSION = "2"
 
@@ -190,9 +193,37 @@ notification = Table(
 )
 
 
+def _prepare_sqlite_file(path: Path) -> None:
+    if str(path) == ":memory:":
+        return
+    if str(path.parent) not in ("", "."):
+        private_dir(path.parent)
+    if not path.exists():
+        try:
+            descriptor = os.open(
+                str(path), os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600
+            )
+        except FileExistsError:
+            pass
+        else:
+            os.close(descriptor)
+    private_file(path, 0o600)
+
+
+def _private_sidecars(path: Path) -> None:
+    if str(path) == ":memory:":
+        return
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        candidate = Path(str(path) + suffix)
+        if candidate.exists():
+            private_file(candidate, 0o600)
+
+
 def make_engine(path: Union[str, Path]) -> Engine:
+    target = Path(path)
+    _prepare_sqlite_file(target)
     engine = create_engine(
-        "sqlite:///%s" % str(path),
+        "sqlite:///%s" % str(target),
         future=True,
         connect_args={"timeout": 10},
     )
@@ -205,6 +236,7 @@ def make_engine(path: Union[str, Path]) -> Engine:
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.execute("PRAGMA busy_timeout=10000")
         cursor.close()
+        _private_sidecars(target)
 
     return engine
 
@@ -239,7 +271,11 @@ def _migrate_person_columns(engine: Engine) -> None:
 
 
 def create_schema(engine: Engine) -> Engine:
-    Path(engine.url.database).parent.mkdir(parents=True, exist_ok=True)
+    database = engine.url.database
+    if database and database != ":memory:":
+        parent = Path(database).parent
+        if str(parent) not in ("", "."):
+            private_dir(parent)
     metadata.create_all(engine)
     _migrate_person_columns(engine)
     with engine.begin() as conn:
@@ -250,4 +286,6 @@ def create_schema(engine: Engine) -> Engine:
                 index_elements=["key"], set_={"value": SCHEMA_VERSION}
             )
         )
+    if database and database != ":memory:":
+        _private_sidecars(Path(database))
     return engine

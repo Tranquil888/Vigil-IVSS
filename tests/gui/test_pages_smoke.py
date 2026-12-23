@@ -105,6 +105,28 @@ def test_page_feedback_reaches_the_status_bar(window):
     assert window.statusBar().currentMessage() == "Saved."
 
 
+def test_events_page_export_neutralizes_formula_cells(
+    window, monkeypatch, tmp_path
+):
+    import csv
+
+    page = window.events_page
+    page.context.reader._events[0]["zone"] = "=1+1"
+    page.refresh()
+    target = tmp_path / "events.csv"
+
+    class Dialog:
+        @staticmethod
+        def getSaveFileName(*args, **kwargs):
+            return str(target), "CSV (*.csv)"
+
+    monkeypatch.setattr("vigil.gui.pages.events.QFileDialog", Dialog)
+    page.export_csv()
+    with target.open(encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    assert rows[0]["zone"] == "'=1+1"
+
+
 def test_cameras_page_keeps_a_multiline_source(window):
     page = window.cameras_page
 

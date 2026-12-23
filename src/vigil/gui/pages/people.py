@@ -421,7 +421,11 @@ class PeoplePage(Page):
         if answer != QMessageBox.Yes:
             return
         try:
-            self.store.delete(person_id)
+            delete = getattr(self.context, "delete_person", None)
+            if callable(delete):
+                delete(person_id)
+            else:
+                self.store.delete(person_id)
         except Exception as err:
             self._report(False, "Could not delete the person: %s" % err)
             return

@@ -16,8 +16,10 @@ matches the remote copy, so the fetch is resumable without a database.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,19 +27,22 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import List, NamedTuple, Optional
+from typing import Callable, List, NamedTuple, Optional
 
 CHUNK_SIZE = 1 << 20
-USER_AGENT = "Vigil-dataset-fetch/2.0"
+USER_AGENT = "Vigil-dataset-fetch/2.1"
+MAX_FILE_BYTES = 512 * 1024 * 1024
 API_ROOT = "https://huggingface.co/api/datasets"
 FILE_ROOT = "https://huggingface.co/datasets"
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 VIDEO_SUFFIXES = (".mp4", ".m4v", ".avi", ".mkv", ".mov", ".webm")
+REMOTE_PATH_PART = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 class Preset(NamedTuple):
     name: str
     repo: str
+    revision: str
     root: str
     target: str
     strip: str
@@ -49,6 +54,7 @@ PRESETS = {
     "faces-52": Preset(
         name="faces-52",
         repo="DeviL1337/face_recognition_52",
+        revision="ea7b6da5f9ec4521e14652dc3ab3ef54f50faa7b",
         root="dataset",
         target="faces-52",
         strip="dataset/",
@@ -58,6 +64,7 @@ PRESETS = {
     "obama-videos": Preset(
         name="obama-videos",
         repo="masawho/obama-face-videos",
+        revision="2001d4db54a141fb2cccff730cb2b2a0a0cefa7b",
         root="obama",
         target="videos",
         strip="",
@@ -71,6 +78,8 @@ class Remote(NamedTuple):
     path: str
     local: Path
     size: int
+    sha256: Optional[str] = None
+    git_oid: Optional[str] = None
 
 
 def human_size(value: float) -> str:
@@ -89,23 +98,41 @@ def fetch_json(url: str) -> list:
     curl = curl_path()
     if curl is not None:
         result = subprocess.run(
-            [curl, "-sS", "-L", "-A", USER_AGENT, url],
+            [
+                curl,
+                "-sS",
+                "-L",
+                "-A",
+                USER_AGENT,
+                "--proto",
+                "=https",
+                "--tlsv1.2",
+                "--max-filesize",
+                str(MAX_FILE_BYTES),
+                url,
+            ],
             capture_output=True,
             timeout=120,
         )
         if result.returncode != 0:
             message = result.stderr.decode("utf-8", "replace").strip()
             raise OSError("curl failed: %s" % (message or result.returncode))
+        if len(result.stdout) > 32 * 1024 * 1024:
+            raise OSError("API response is too large")
         return json.loads(result.stdout.decode("utf-8"))
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=60) as response:
-        return json.loads(response.read().decode("utf-8"))
+        payload = response.read(32 * 1024 * 1024 + 1)
+        if len(payload) > 32 * 1024 * 1024:
+            raise OSError("API response is too large")
+        return json.loads(payload.decode("utf-8"))
 
 
 def list_tree(preset: Preset) -> List[Remote]:
-    url = "%s/%s/tree/main/%s?recursive=true&expand=false" % (
+    url = "%s/%s/tree/%s/%s?recursive=true&expand=false" % (
         API_ROOT,
         preset.repo,
+        preset.revision,
         preset.root,
     )
     entries = fetch_json(url)
@@ -116,17 +143,81 @@ def list_tree(preset: Preset) -> List[Remote]:
         path = entry.get("path") or ""
         if not path.lower().endswith(preset.suffixes):
             continue
-        relative = path[len(preset.strip) :] if preset.strip else path
-        if not relative:
+        if preset.strip:
+            if not path.startswith(preset.strip):
+                continue
+            relative = path[len(preset.strip) :]
+        else:
+            relative = path
+        if not relative or "\\" in relative or "\x00" in relative:
+            continue
+        parts = relative.split("/")
+        if any(
+            not part
+            or part in (".", "..")
+            or not REMOTE_PATH_PART.match(part)
+            for part in parts
+        ):
+            continue
+        relative_path = Path(*parts)
+        size = int(entry.get("size") or 0)
+        if size < 0 or size > MAX_FILE_BYTES:
+            continue
+        lfs = entry.get("lfs")
+        if lfs:
+            # For LFS files the top-level oid hashes the pointer, not the
+            # downloaded content; the lfs.oid is the SHA256 of the content.
+            sha256 = str(lfs.get("oid") or "").lower() or None
+            git_oid = None
+        else:
+            sha256 = None
+            git_oid = str(entry.get("oid") or "").lower() or None
+        if sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            continue
+        if git_oid is not None and not re.fullmatch(r"[0-9a-f]{40}", git_oid):
+            continue
+        if sha256 is None and git_oid is None:
             continue
         remotes.append(
             Remote(
                 path=path,
-                local=Path(preset.target) / relative,
-                size=int(entry.get("size") or 0),
+                local=Path(preset.target) / relative_path,
+                size=size,
+                sha256=sha256,
+                git_oid=git_oid,
             )
         )
     return sorted(remotes, key=lambda item: item.path)
+
+
+def _stream_digest(path: Path, algorithm: str, prefix: bytes = b"") -> str:
+    digest = hashlib.new(algorithm)
+    digest.update(prefix)
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(CHUNK_SIZE)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verify_file(path: Path, remote: Remote) -> None:
+    size = path.stat().st_size
+    if remote.size and size != remote.size:
+        raise OSError(
+            "size mismatch: expected %d bytes, got %d"
+            % (remote.size, size)
+        )
+    if remote.sha256:
+        actual = _stream_digest(path, "sha256")
+        if actual != remote.sha256:
+            raise OSError("SHA256 mismatch for %s" % remote.path)
+    if remote.git_oid:
+        prefix = ("blob %d\0" % size).encode("ascii")
+        actual = _stream_digest(path, "sha1", prefix)
+        if actual != remote.git_oid:
+            raise OSError("git object hash mismatch for %s" % remote.path)
 
 
 def _download_curl(url: str, partial: Path, attempts: int) -> None:
@@ -139,6 +230,11 @@ def _download_curl(url: str, partial: Path, attempts: int) -> None:
             str(max(1, attempts)),
             "-A",
             USER_AGENT,
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--max-filesize",
+            str(MAX_FILE_BYTES),
             "-o",
             str(partial),
             url,
@@ -156,14 +252,18 @@ def _download_urllib(url: str, partial: Path) -> None:
     with urllib.request.urlopen(request, timeout=60) as response:
         expected = response.headers.get("Content-Length")
         total = int(expected) if expected and expected.isdigit() else 0
+        if total > MAX_FILE_BYTES:
+            raise OSError("file exceeds the maximum download size")
         written = 0
         with partial.open("wb") as handle:
             while True:
                 chunk = response.read(CHUNK_SIZE)
                 if not chunk:
                     break
-                handle.write(chunk)
                 written += len(chunk)
+                if written > MAX_FILE_BYTES:
+                    raise OSError("file exceeds the maximum download size")
+                handle.write(chunk)
                 if total:
                     print(
                         "\r  %5.1f%%  %s of %s"
@@ -181,7 +281,14 @@ def _download_urllib(url: str, partial: Path) -> None:
             raise OSError("the server returned an empty file")
 
 
-def download(url: str, target: Path, attempts: int = 3) -> None:
+def download(
+    url: str,
+    target: Path,
+    attempts: int = 3,
+    verify: Optional[Callable[[Path], None]] = None,
+) -> None:
+    if not url.lower().startswith("https://"):
+        raise OSError("refusing a non-HTTPS download URL")
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".part")
     use_curl = curl_path() is not None
@@ -194,6 +301,10 @@ def download(url: str, target: Path, attempts: int = 3) -> None:
                 _download_urllib(url, partial)
             if not partial.is_file() or partial.stat().st_size == 0:
                 raise OSError("the server returned an empty file")
+            if partial.stat().st_size > MAX_FILE_BYTES:
+                raise OSError("file exceeds the maximum download size")
+            if verify is not None:
+                verify(partial)
             os.replace(str(partial), str(target))
             return
         except (urllib.error.URLError, OSError, subprocess.SubprocessError) as err:
@@ -213,7 +324,10 @@ def sync_preset(
     dry_run: bool,
 ) -> int:
     print("%s: %s" % (preset.name, preset.purpose))
-    print("  from https://huggingface.co/datasets/%s" % preset.repo)
+    print(
+        "  from https://huggingface.co/datasets/%s/tree/%s"
+        % (preset.repo, preset.revision)
+    )
     remotes = list_tree(preset)
     if not remotes:
         print("  no matching files in the repository", file=sys.stderr)
@@ -224,13 +338,23 @@ def sync_preset(
     total_bytes = 0
     for remote in remotes:
         target = dest / remote.local
-        if (
-            not force
-            and target.is_file()
-            and (remote.size <= 0 or target.stat().st_size == remote.size)
-        ):
-            skipped += 1
+        dest_resolved = dest.resolve()
+        target_resolved = target.resolve()
+        try:
+            under_dest = target_resolved.is_relative_to(dest_resolved)
+        except AttributeError:  # pragma: no cover - Python 3.9+
+            under_dest = str(target_resolved).startswith(str(dest_resolved) + os.sep)
+        if not under_dest:
+            print("  refusing path outside destination: %s" % remote.local, file=sys.stderr)
             continue
+        if not force and target.is_file():
+            try:
+                if remote.size <= 0 or target.stat().st_size == remote.size:
+                    _verify_file(target, remote)
+                    skipped += 1
+                    continue
+            except OSError:
+                pass
         planned.append((remote, target))
         total_bytes += remote.size
 
@@ -245,10 +369,15 @@ def sync_preset(
 
     failures = 0
     for index, (remote, target) in enumerate(planned, start=1):
-        url = "%s/%s/resolve/main/%s" % (FILE_ROOT, preset.repo, remote.path)
+        url = "%s/%s/resolve/%s/%s" % (
+            FILE_ROOT,
+            preset.repo,
+            preset.revision,
+            remote.path,
+        )
         print("[%d/%d] %s" % (index, len(planned), remote.path))
         try:
-            download(url, target)
+            download(url, target, verify=lambda path, item=remote: _verify_file(path, item))
         except OSError as err:
             failures += 1
             print("  failed: %s" % err, file=sys.stderr)

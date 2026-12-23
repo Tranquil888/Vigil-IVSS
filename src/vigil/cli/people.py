@@ -304,7 +304,11 @@ def cmd_people_delete(config, data_path, args, context_factory=None) -> int:
         if context.reader.person(args.person_id) is None:
             print("Vigil: person %d does not exist." % args.person_id, file=sys.stderr)
             return 1
-        context.people_store.delete(args.person_id)
+        delete = getattr(context, "delete_person", None)
+        if callable(delete):
+            delete(args.person_id)
+        else:
+            context.people_store.delete(args.person_id)
         context.rebuild_gallery()
         payload = {"id": int(args.person_id), "deleted": True}
         _emit(args, payload, "Deleted person %d." % args.person_id)

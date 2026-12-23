@@ -114,6 +114,30 @@ def test_secrets_set_list_delete_round_trip(tmp_path, monkeypatch):
     assert code == 0
 
 
+def test_secrets_set_rejects_the_url_argument(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text("", encoding="utf-8")
+    code, out, err = run_cli(
+        [
+            "secrets",
+            "set",
+            "front",
+            "--url",
+            "rtsp://u:p@host/s",
+            "--config",
+            str(config),
+            "--data-dir",
+            str(tmp_path / "data"),
+        ]
+    )
+    assert code == 2
+    assert "required" in err or "unrecognized" in err
+    code, out, err = run_cli(["secrets", "set", "--help"])
+    assert code == 0
+    assert "--url" not in out
+    assert "--stdin" in out
+
+
 def test_doctor_json_uses_context_report(tmp_path):
     from tests.support import FakeBackend
     from vigil.core.app_context import AppContext

@@ -9,6 +9,7 @@ from typing import Optional, Sequence
 
 from .. import __version__
 from ..config.loader import ConfigError, default_config_path, load_config
+from ..telemetry.redaction import redact_text
 from .config import (
     cmd_config_path,
     cmd_config_validate,
@@ -76,13 +77,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     secrets_sub = secrets_parser.add_subparsers(dest="secrets_command", required=True)
     secret_set = secrets_sub.add_parser(
-        "set", parents=[common], help="store a camera source in the secret vault"
+        "set",
+        parents=[common],
+        help="store a camera source from stdin in the secret vault",
     )
     secret_set.add_argument("camera_id")
-    source = secret_set.add_mutually_exclusive_group(required=True)
-    source.add_argument("--url", help="camera source URL")
-    source.add_argument(
-        "--stdin", action="store_true", help="read the source URL from stdin"
+    secret_set.add_argument(
+        "--stdin",
+        action="store_true",
+        required=True,
+        help="read the source URL from stdin instead of process arguments",
     )
     secrets_list = secrets_sub.add_parser(
         "list", parents=[common], help="list camera ids with stored secrets"
@@ -168,7 +172,7 @@ def main(
     try:
         config = load_config(config_path)
     except ConfigError as err:
-        print("Vigil: %s" % err, file=sys.stderr)
+        print("Vigil: %s" % redact_text(str(err)), file=sys.stderr)
         return 2
     data_path = _data_path(args)
 

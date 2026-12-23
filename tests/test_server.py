@@ -117,3 +117,22 @@ def test_run_server_prints_startup_failure_to_stderr(tmp_path, capsys):
     assert context.shutdown_called is True
     captured = capsys.readouterr()
     assert "camera init failed" in captured.err
+
+
+def test_run_server_redacts_credentials_in_startup_errors(tmp_path, capsys):
+    class BrokenContext(FakeContext):
+        def start(self):
+            raise RuntimeError("cannot open rtsp://operator:s3cret@10.0.0.5/stream")
+
+    code = run_server(
+        tmp_path / "config.toml",
+        tmp_path / "data",
+        context_factory=lambda config, data_path=None: BrokenContext(),
+        install_signals=False,
+    )
+
+    assert code == 1
+    captured = capsys.readouterr()
+    assert "s3cret" not in captured.err
+    assert "operator" not in captured.err
+    assert "rtsp://10.0.0.5/stream" in captured.err
