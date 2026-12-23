@@ -62,7 +62,7 @@ class LivePage(Page):
         self.scheme = "dark"
         self.tiles: Dict[str, VideoTile] = {}
         self.single_tiles: Dict[str, VideoTile] = {}
-        self._camera_ids = []
+        self._camera_ids = None
         self._grid_shape = (0, 0)
         self._grid_order = []
         self._active_columns = 1
@@ -173,9 +173,6 @@ class LivePage(Page):
             return
         if camera_ids != self._camera_ids:
             self._rebuild(camera_ids)
-        if not camera_ids:
-            self.show_empty()
-            return
         self.show_content()
 
     def _rebuild(self, camera_ids) -> None:
@@ -210,13 +207,14 @@ class LivePage(Page):
         self._camera_ids = list(camera_ids)
         self._grid_order = list(self._camera_ids)
         names = {camera.id: camera.name for camera in self.context.config.cameras}
-        columns = self._resolve_columns(len(self._camera_ids))
+        if self._camera_ids:
+            columns = self._resolve_columns(len(self._camera_ids))
+            rows = int(math.ceil(len(self._camera_ids) / float(columns)))
+        else:
+            preferred = self._preferred_columns()
+            columns = max(1, min(preferred, 4)) if preferred > 0 else 2
+            rows = 2
         self._active_columns = columns
-        rows = (
-            int(math.ceil(len(self._camera_ids) / float(columns)))
-            if self._camera_ids
-            else 0
-        )
         self._grid_shape = (rows, columns)
 
         root = QSplitter(Qt.Vertical, self.grid_host)
@@ -231,11 +229,13 @@ class LivePage(Page):
             row_splitter.setHandleWidth(6)
             for column in range(columns):
                 tile_index = row_index * columns + column
+                if not self._camera_ids:
+                    row_splitter.addWidget(
+                        self._placeholder(row_splitter, "No camera enabled")
+                    )
+                    continue
                 if tile_index >= len(self._camera_ids):
-                    placeholder = QWidget(row_splitter)
-                    placeholder.setObjectName("TilePlaceholder")
-                    placeholder.setMinimumSize(20, 20)
-                    row_splitter.addWidget(placeholder)
+                    row_splitter.addWidget(self._placeholder(row_splitter))
                     continue
                 camera_id = self._camera_ids[tile_index]
                 try:
@@ -281,6 +281,14 @@ class LivePage(Page):
         self._show_single(self._current_camera_id())
 
     @staticmethod
+    def _placeholder(parent: QWidget, text: str = "") -> QLabel:
+        label = QLabel(text, parent)
+        label.setObjectName("TilePlaceholder")
+        label.setAlignment(Qt.AlignCenter)
+        label.setMinimumSize(20, 20)
+        return label
+
+    @staticmethod
     def _grid_columns(count: int) -> int:
         """Pick a near-square grid.
 
@@ -291,24 +299,25 @@ class LivePage(Page):
             return 1
         return max(1, int(math.ceil(math.sqrt(count))))
 
+    def _preferred_columns(self) -> int:
+        preferred = self.columns_combo.currentData()
+        try:
+            return int(preferred or 0)
+        except (TypeError, ValueError):
+            return 0
+
     def _resolve_columns(self, count: int) -> int:
         if count < 1:
             return 1
-        preferred = self.columns_combo.currentData()
-        try:
-            preferred = int(preferred or 0)
-        except (TypeError, ValueError):
-            preferred = 0
+        preferred = self._preferred_columns()
         if preferred > 0:
             return max(1, min(preferred, count))
         return self._grid_columns(count)
 
     def _on_columns_changed(self, _index: int = -1) -> None:
-        if not self._camera_ids:
-            return
         mode = "single" if self.modes.currentWidget() is self.single_host else "grid"
         selected = self._current_camera_id()
-        self._rebuild(list(self._camera_ids))
+        self._rebuild(list(self._camera_ids or []))
         index = self.camera_combo.findData(selected)
         if index >= 0:
             self.camera_combo.blockSignals(True)

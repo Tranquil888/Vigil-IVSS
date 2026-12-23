@@ -27,6 +27,39 @@ def grid_positions(page, camera_ids):
     return positions
 
 
+def test_live_grid_stays_visible_with_no_enabled_cameras(qapp, tmp_path):
+    from PySide6.QtWidgets import QLabel
+
+    config = VigilConfig(
+        cameras=[
+            CameraConfig(
+                id="front", name="Front door", source="0", enabled=False
+            )
+        ]
+    )
+    context = FakeContext(config)
+    context.manager = FakeManager([])
+    window = MainWindow(context, config, config_path=tmp_path / "config.toml")
+    try:
+        page = window.live_page
+        assert page.view.mode == "content"
+        assert page.grid_button.isChecked()
+        assert page.modes.currentWidget() is page.grid_host
+        assert page.grid_root is not None
+        placeholders = page.grid_root.findChildren(QLabel, "TilePlaceholder")
+        assert len(placeholders) == 4
+        assert {label.text() for label in placeholders} == {"No camera enabled"}
+        assert page.tiles == {}
+
+        page.columns_combo.setCurrentIndex(page.columns_combo.findText("1"))
+        placeholders = page.grid_root.findChildren(QLabel, "TilePlaceholder")
+        assert len(placeholders) == 2
+        assert page.modes.currentWidget() is page.grid_host
+    finally:
+        window._quitting = True
+        window.close()
+
+
 def test_live_columns_override_shape_and_preserve_single_view(qapp, tmp_path):
     camera_ids = ["cam0", "cam1", "cam2", "cam3"]
     window, _context = build_window(tmp_path, camera_ids)
