@@ -91,3 +91,14 @@ def test_queue_close_wakes_a_waiting_reader():
     queue.close()
     thread.join(2.0)
     assert result["item"] is None
+
+
+def test_drop_oldest_queue_clear_drops_pending_items():
+    queue = DropOldestQueue(maxsize=4)
+    queue.put("a")
+    queue.put("b")
+    removed = queue.clear()
+    assert removed == 2
+    assert queue.qsize() == 0
+    assert queue.dropped == 2
+    assert queue.get(timeout=0) is None

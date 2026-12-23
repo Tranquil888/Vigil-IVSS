@@ -97,6 +97,14 @@ class DropOldestQueue:
         with self._condition:
             return len(self._items)
 
+    def clear(self) -> int:
+        """Discard all pending items, counting them as dropped."""
+        with self._condition:
+            removed = len(self._items)
+            self._items.clear()
+            self.dropped += removed
+            return removed
+
     def resize(self, maxsize: int) -> int:
         """Change the bound in place, dropping the oldest items if it shrinks."""
         if maxsize < 1:

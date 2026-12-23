@@ -31,14 +31,19 @@ def test_camera_rename_updates_live_tiles_without_a_rebuild(qapp, tmp_path):
     window, context = build_window(tmp_path, ["front"])
     try:
         page = window.live_page
+        page.open_single("front")
         before_tile = page.tiles["front"]
         context.config.cameras[0].name = "Porch"
+        context.config.display.single_fps = 20.0
 
         page.refresh()
 
         assert page.tiles["front"] is before_tile
         assert page.tiles["front"].label == "Porch"
         assert page.single_tiles["front"].label == "Porch"
+        assert page.single_tiles["front"]._timer.interval() == 50
+        assert "Porch" in page.single_hint.text()
+        assert "20 fps" in page.single_hint.text()
         index = page.camera_combo.findData("front")
         assert page.camera_combo.itemText(index) == "Porch"
     finally:
@@ -60,6 +65,11 @@ def test_events_camera_filter_follows_config_changes(qapp, tmp_path):
         assert page.camera_combo.findData("gate") >= 0
 
         page.camera_combo.setCurrentIndex(page.camera_combo.findData("gate"))
+        context.config.cameras[-1].name = "Side gate"
+        page.refresh()
+        assert page.camera_combo.currentData() == "gate"
+        assert page.camera_combo.currentText() == "Side gate"
+
         context.config.cameras = [
             camera for camera in context.config.cameras if camera.id != "gate"
         ]

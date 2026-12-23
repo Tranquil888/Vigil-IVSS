@@ -76,6 +76,12 @@ class DBWriterThread(threading.Thread):
             batch.append(record)
         return batch
 
+    def set_retention_days(self, days) -> None:
+        value = float(days or 0)
+        if value != self.retention_days:
+            self.retention_days = value
+            self._last_prune = 0.0
+
     def _maybe_prune(self, engine: Engine) -> None:
         if self.retention_days <= 0:
             return
@@ -266,9 +272,14 @@ class DBWriterThread(threading.Thread):
                 existing = (row.id, row.ts_end) if row is not None else None
             if existing is not None:
                 self.duplicates += 1
-                self._merge_visit(
+                effective_end = self._merge_visit(
                     conn, existing[0], existing[1], record
                 )
+                if existing_map is not None and record.dedupe_key:
+                    existing_map[record.dedupe_key] = (
+                        existing[0],
+                        effective_end,
+                    )
                 return
 
         tracklet_id = record.tracklet_id
@@ -321,10 +332,10 @@ class DBWriterThread(threading.Thread):
 
     def _merge_visit(
         self, conn, existing_id: int, existing_ts_end, record: EventRecord
-    ) -> None:
+    ):
         """Fold a later tracklet of the same unknown visit into one event row."""
         if record.unknown_cluster_id is None:
-            return
+            return existing_ts_end
         self.merged += 1
         end = record.ts_end or record.ts_start
         conn.execute(
@@ -341,6 +352,8 @@ class DBWriterThread(threading.Thread):
                 .where(event_table.c.id == existing_id)
                 .values(ts_end=end)
             )
+            return end
+        return existing_ts_end
 
     @staticmethod
     def _upsert_cluster(conn, values: dict) -> int:

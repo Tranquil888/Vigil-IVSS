@@ -91,3 +91,24 @@ def test_gallery_scores_match_brute_force_for_many_people():
             )
             for score in scores:
                 assert abs(score.distance - expected[score.person_id]) < 1e-5
+
+
+def test_score_cache_is_invalidated_by_every_mutation():
+    gallery = Gallery()
+    gallery.add(1, unit([1, 0, 0]))
+    assert gallery.score(unit([1, 0, 0]))[0].distance < 1e-6
+
+    gallery.add(1, unit([0, 1, 0]))
+    assert gallery.score(unit([0, 1, 0]))[0].distance < 1e-6
+
+    gallery.add_person(2, np.vstack([unit([0, 0, 1])]))
+    assert gallery.score(unit([0, 0, 1]))[0].person_id == 2
+
+    gallery.remove_person(1)
+    assert [score.person_id for score in gallery.score(unit([1, 0, 0]))] == [2]
+
+    gallery.replace({3: np.atleast_2d(unit([1, 0, 0]))})
+    assert [score.person_id for score in gallery.score(unit([1, 0, 0]))] == [3]
+
+    gallery.clear()
+    assert gallery.score(unit([1, 0, 0])) == []

@@ -612,11 +612,17 @@ def test_apply_config_resets_inference_tracklets_when_cameras_rebuild(tmp_path):
     context = AppContext(config, data_path=tmp_path, backend=FakeBackend())
     try:
         reset = []
-        context.inference.request_camera_reset = reset.append
+        context.inference.request_camera_reset = (
+            lambda camera_id: reset.append(
+                (camera_id, context.manager.inference_queue.qsize())
+            )
+        )
+        context.manager.inference_queue.put(object())
 
         config.cameras[0].source = "fake://changed"
         context.apply_config()
 
-        assert "front" in reset
+        assert ("front", 0) in reset
+        assert context.manager.inference_queue.qsize() == 0
     finally:
         context.shutdown(timeout=1.0)

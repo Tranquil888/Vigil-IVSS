@@ -22,8 +22,7 @@ log = logging.getLogger(__name__)
 
 MAX_FRAME_SIDE = 3840
 MAX_FRAME_PIXELS = 8_000_000
-PREROLL_MAX_FRAMES = 12
-PREROLL_MAX_SIDE = 960
+PREROLL_MAX_FRAMES = 10
 
 
 def _bounded_frame(image: Optional[np.ndarray]) -> Optional[np.ndarray]:
@@ -57,16 +56,15 @@ class PrerollBuffer:
         seconds: float,
         analysis_fps: float,
         max_frames: int = PREROLL_MAX_FRAMES,
-        max_side: int = PREROLL_MAX_SIDE,
     ) -> None:
         self.seconds = max(0.0, float(seconds))
-        self.max_frames = max(1, int(max_frames))
-        self.max_side = max(16, int(max_side))
+        self._cap_frames = max(1, int(max_frames))
+        self.max_frames = self._cap_frames
         if self.seconds > 0:
             computed = max(
                 1, int(math.ceil(self.seconds * max(1.0, float(analysis_fps))))
             )
-            self.max_frames = min(self.max_frames, computed)
+            self.max_frames = min(self._cap_frames, computed)
         self._frames = deque()
 
     def clear(self) -> None:
@@ -77,7 +75,7 @@ class PrerollBuffer:
             computed = max(
                 1, int(math.ceil(self.seconds * max(1.0, float(analysis_fps))))
             )
-            self.max_frames = min(PREROLL_MAX_FRAMES, computed)
+            self.max_frames = min(self._cap_frames, computed)
             while len(self._frames) > self.max_frames:
                 self._frames.popleft()
 
@@ -90,39 +88,11 @@ class PrerollBuffer:
         if self.seconds <= 0.0:
             return
         self.prune(now)
-        prepared = self._prepare(frame)
-        if prepared is None:
+        if frame.image is None:
             return
-        self._frames.append(prepared)
+        self._frames.append(frame)
         while len(self._frames) > self.max_frames:
             self._frames.popleft()
-
-    def _prepare(self, frame: Frame) -> Optional[Frame]:
-        image = frame.image
-        if image is None:
-            return None
-        height, width = image.shape[:2]
-        longest = max(width, height)
-        if longest <= self.max_side:
-            return frame
-        scale = self.max_side / float(longest)
-        resized = cv2.resize(
-            image,
-            (
-                max(1, int(round(width * scale))),
-                max(1, int(round(height * scale))),
-            ),
-            interpolation=cv2.INTER_AREA,
-        )
-        return Frame(
-            camera_id=frame.camera_id,
-            index=frame.index,
-            captured_at=frame.captured_at,
-            wall_time=frame.wall_time,
-            image=resized,
-            width=int(resized.shape[1]),
-            height=int(resized.shape[0]),
-        )
 
     def take(
         self, now: float, max_age: Optional[float] = None
@@ -146,15 +116,20 @@ class FrameSampler:
         self._next = None
 
     def due(self, now: float) -> bool:
-        if self._next is None:
-            self._next = float(now) + self.interval
+        moment = float(now)
+        next_at = self._next
+        if next_at is None:
+            self._next = moment + self.interval
             return True
-        if float(now) < self._next - 1e-9:
+        if moment < next_at - 1e-9:
             return False
-        if float(now) - self._next > self.interval:
-            self._next = float(now) + self.interval
+        if moment - next_at >= self.interval:
+            next_at = moment + self.interval
         else:
-            self._next += self.interval
+            next_at += self.interval
+            if next_at <= moment + 1e-9:
+                next_at += self.interval
+        self._next = next_at
         return True
 
     def reset(self) -> None:
@@ -193,6 +168,7 @@ class CameraSupervisor(threading.Thread):
         self._clock = clock
         self._on_reconnect = on_reconnect
         self._stop_event = threading.Event()
+        self._state_lock = threading.RLock()
         self._sampler = FrameSampler(inference_config.analysis_fps)
         self._preroll_sampler = FrameSampler(inference_config.analysis_fps)
         self._preroll_s = (
@@ -222,11 +198,18 @@ class CameraSupervisor(threading.Thread):
     # -- state ---------------------------------------------------------
 
     def set_inference_config(self, inference_config) -> None:
-        self.inference_config = inference_config
-        self.set_analysis_fps(inference_config.analysis_fps)
+        with self._state_lock:
+            self.inference_config = inference_config
+            self._apply_analysis_fps_locked(inference_config.analysis_fps)
 
     def set_analysis_fps(self, analysis_fps: float) -> None:
+        with self._state_lock:
+            self._apply_analysis_fps_locked(analysis_fps)
+
+    def _apply_analysis_fps_locked(self, analysis_fps: float) -> None:
         interval = 1.0 / float(analysis_fps)
+        if abs(interval - self._sampler.interval) <= 1e-12:
+            return
         self._sampler.interval = interval
         self._sampler.reset()
         self._preroll_sampler.interval = interval
@@ -272,10 +255,11 @@ class CameraSupervisor(threading.Thread):
             self._set_state(CameraState.STREAMING)
             attempt = 0
             if self._reconnects:
-                self._sampler.reset()
-                self._preroll_sampler.reset()
-                self._preroll.clear()
-                self._gate_was_open = False
+                with self._state_lock:
+                    self._sampler.reset()
+                    self._preroll_sampler.reset()
+                    self._preroll.clear()
+                    self._gate_was_open = False
                 self._notify_reconnect()
             last_frame = self._clock()
             try:
@@ -352,30 +336,31 @@ class CameraSupervisor(threading.Thread):
             self._motion_queue.put(frame)
             self._motion_sent += 1
 
-        if not self._motion_gate_open():
-            if self._preroll_s > 0.0 and self._preroll_sampler.due(now):
-                self._preroll.add(frame, now)
-            self._gate_was_open = False
-            return
+        with self._state_lock:
+            if not self._motion_gate_open():
+                if self._preroll_s > 0.0 and self._preroll_sampler.due(now):
+                    self._preroll.add(frame, now)
+                self._gate_was_open = False
+                return
 
-        just_opened = not self._gate_was_open
-        self._gate_was_open = True
-        if just_opened and self._preroll_s > 0.0:
-            buffered = self._preroll.take(
-                now, max_age=self.inference_config.max_frame_age_s
-            )
-            if buffered:
-                capacity = max(
-                    1, int(getattr(self._inference_queue, "maxsize", 4))
+            just_opened = not self._gate_was_open
+            self._gate_was_open = True
+            if just_opened and self._preroll_s > 0.0:
+                buffered = self._preroll.take(
+                    now, max_age=self.inference_config.max_frame_age_s
                 )
-                keep = max(0, capacity - 1)
-                for old in buffered[-keep:] if keep else []:
-                    self._inference_queue.put(old)
-                    self._inference_sent += 1
-                    self._preroll_sent += 1
-        if self._sampler.due(now):
-            self._inference_queue.put(frame)
-            self._inference_sent += 1
+                if buffered:
+                    capacity = max(
+                        1, int(getattr(self._inference_queue, "maxsize", 4))
+                    )
+                    keep = max(0, capacity - 1)
+                    for old in buffered[-keep:] if keep else []:
+                        self._inference_queue.put(old)
+                        self._inference_sent += 1
+                        self._preroll_sent += 1
+            if self._sampler.due(now):
+                self._inference_queue.put(frame)
+                self._inference_sent += 1
 
     def _notify_reconnect(self) -> None:
         """Tell the other workers that this camera came back after an outage."""

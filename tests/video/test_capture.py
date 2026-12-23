@@ -4,6 +4,7 @@ import numpy as np
 
 from vigil.config.models import CameraConfig, CaptureConfig, InferenceConfig, MotionConfig
 from vigil.core.queues import DropOldestQueue, LatestFrame
+from vigil.core.records import Frame
 from vigil.video.capture import CameraSupervisor, FrameSampler
 from vigil.video.source import FakeSource
 from vigil.video.state import CameraState
@@ -35,6 +36,13 @@ def test_frame_sampler_emits_at_the_configured_rate():
     forwarded = [ts for ts in timestamps if sampler.due(ts)]
     assert len(forwarded) == 10
     assert forwarded[0] == 0.0
+
+
+def test_sampler_does_not_emit_back_to_back_on_a_late_boundary():
+    sampler = FrameSampler(analysis_fps=10)
+    assert sampler.due(0.0) is True
+    assert sampler.due(0.2) is True
+    assert sampler.due(0.21) is False
 
 
 def test_sampler_reset_starts_a_fresh_interval():
@@ -317,3 +325,117 @@ def test_zero_preroll_sends_only_the_current_frame():
         frames.append(frame.captured_at)
     assert [round(value, 3) for value in frames] == [0.6]
     assert supervisor.stats()["preroll_sent"] == 0
+
+
+def test_preroll_preserves_original_resolution_and_coordinates():
+    import threading
+
+    motion_active = threading.Event()
+    inference = DropOldestQueue(8)
+    supervisor = CameraSupervisor(
+        camera=camera(),
+        capture_config=capture_config(),
+        motion_config=MotionConfig(
+            enabled=True, preroll_s=0.4, sample_every=1
+        ),
+        inference_config=InferenceConfig(
+            analysis_fps=10.0, queue_size=8, max_frame_age_s=5.0
+        ),
+        display=LatestFrame(),
+        motion_queue=DropOldestQueue(2),
+        inference_queue=inference,
+        source_factory=lambda: FakeSource(),
+        motion_active=motion_active,
+    )
+    image = np.zeros((1000, 1200, 3), dtype=np.uint8)
+    for index in range(6):
+        supervisor._publish(image, index * 0.1)
+    motion_active.set()
+    supervisor._publish(image, 0.6)
+    frames = []
+    while True:
+        frame = inference.get(timeout=0)
+        if frame is None:
+            break
+        frames.append(frame)
+    assert len(frames) == 5
+    for frame in frames:
+        assert frame.image.shape == (1000, 1200, 3)
+        assert (frame.width, frame.height) == (1200, 1000)
+
+
+def test_preroll_configure_rate_keeps_the_constructor_cap():
+    from vigil.video.capture import PrerollBuffer
+
+    buffer = PrerollBuffer(10.0, 10.0, max_frames=3)
+    image = np.zeros((10, 10, 3), dtype=np.uint8)
+    frames = [
+        Frame("front", index, float(index), float(index), image, 10, 10)
+        for index in range(3)
+    ]
+    for frame in frames:
+        buffer.add(frame, frame.captured_at)
+    buffer.configure_rate(20.0)
+    assert buffer.max_frames == 3
+    assert len(buffer._frames) <= 3
+
+
+def test_unchanged_inference_config_does_not_reset_the_sampler():
+    supervisor = CameraSupervisor(
+        camera=camera(),
+        capture_config=capture_config(),
+        motion_config=MotionConfig(enabled=False),
+        inference_config=inference_config(),
+        display=LatestFrame(),
+        motion_queue=DropOldestQueue(2),
+        inference_queue=DropOldestQueue(8),
+        source_factory=lambda: FakeSource(),
+    )
+    image = np.zeros((48, 64, 3), dtype=np.uint8)
+    supervisor._publish(image, 0.0)
+    next_at = supervisor._sampler._next
+    assert next_at is not None
+
+    supervisor.set_inference_config(
+        InferenceConfig(analysis_fps=5.0, queue_size=8, max_frame_age_s=1.5)
+    )
+
+    assert supervisor._sampler._next == next_at
+    assert supervisor.inference_config.max_frame_age_s == 1.5
+
+
+def test_inference_config_updates_during_capture_do_not_disrupt_frames():
+    display = LatestFrame()
+    supervisor = CameraSupervisor(
+        camera=camera(),
+        capture_config=capture_config(),
+        motion_config=MotionConfig(enabled=False),
+        inference_config=InferenceConfig(
+            analysis_fps=10.0, queue_size=8, max_frame_age_s=5.0
+        ),
+        display=display,
+        motion_queue=DropOldestQueue(2),
+        inference_queue=DropOldestQueue(8),
+        source_factory=lambda: FakeSource(
+            frame_count=100_000, read_delay=0.001
+        ),
+    )
+    supervisor.start()
+    try:
+        deadline = time.monotonic() + 2.0
+        while display.generation == 0 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        for index in range(40):
+            supervisor.set_inference_config(
+                InferenceConfig(
+                    analysis_fps=10.0 if index % 2 else 15.0,
+                    queue_size=8,
+                    max_frame_age_s=5.0,
+                )
+            )
+            time.sleep(0.002)
+    finally:
+        supervisor.stop(timeout=2.0)
+    assert not supervisor.is_alive()
+    assert supervisor.stats()["reconnects"] == 0
+    assert display.generation > 10

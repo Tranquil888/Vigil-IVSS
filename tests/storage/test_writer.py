@@ -9,6 +9,7 @@ from vigil.storage.schema import (
     make_engine,
     snapshot as snapshot_table,
     tracklet as tracklet_table,
+    unknown_cluster as cluster_table,
 )
 from vigil.storage.writer import DBWriterThread
 
@@ -340,4 +341,73 @@ def test_failed_batch_rolls_back_and_retries_good_records_without_duplicates(
         assert "bad:fk" not in keys
         reader.close()
     finally:
+        writer.stop()
+
+
+def test_duplicate_merges_in_one_batch_never_move_ts_end_backwards(tmp_path):
+    db = tmp_path / "vigil.db"
+    engine = create_schema(make_engine(db))
+    with engine.begin() as conn:
+        conn.execute(
+            cluster_table.insert().values(
+                id=1,
+                first_seen=0.0,
+                last_seen=0.0,
+                n_visits=1,
+                centroid=b"x",
+                model_id="test",
+            )
+        )
+    bus = EventBus()
+    writer = DBWriterThread(bus, db)
+    writer.start()
+    try:
+        for end in (10.0, 22.0, 15.0):
+            bus.publish(
+                EventRecord(
+                    camera_id="front",
+                    type=EventType.STRANGER,
+                    ts_start=1.0,
+                    ts_end=end,
+                    unknown_cluster_id=1,
+                    dedupe_key="same-batch",
+                )
+            )
+        reader = Reader(db)
+        assert wait_for(lambda: writer.duplicates == 2)
+        rows = reader.events()
+        assert len(rows) == 1
+        assert rows[0]["ts_end"] == 22.0
+        reader.close()
+    finally:
+        writer.stop()
+
+
+def test_lowering_retention_prunes_without_waiting_for_the_hour(tmp_path):
+    db = tmp_path / "vigil.db"
+    engine = create_schema(make_engine(db))
+    old_time = time.time() - 10 * 86400.0
+    with engine.begin() as conn:
+        conn.execute(
+            event_table.insert().values(
+                ts_start=old_time,
+                ts_end=old_time + 1,
+                camera_id="front",
+                type="motion",
+                dedupe_key="old",
+            )
+        )
+    bus = EventBus()
+    writer = DBWriterThread(bus, db, retention_days=90)
+    writer.start()
+    reader = Reader(db)
+    try:
+        assert wait_for(lambda: writer._last_prune > 0)
+        assert reader.count_events() == 1
+
+        writer.set_retention_days(1)
+
+        assert wait_for(lambda: reader.count_events() == 0, timeout=2.0)
+    finally:
+        reader.close()
         writer.stop()

@@ -125,6 +125,48 @@ def test_settings_save_rejects_invalid_values_without_partial_changes(
     assert not (tmp_path / "config.toml").exists()
 
 
+def test_settings_save_writes_file_and_applies_new_sections(window, tmp_path):
+    page = window.settings_page
+    bindings = {
+        (section, attribute): row
+        for section, attribute, row in page._bindings
+    }
+    bindings[("face", "min_face_px")].set_value(44)
+    bindings[("display", "grid_fps")].set_value(12.0)
+
+    page.save()
+
+    assert page.feedback.objectName() == "FeedbackInfo"
+    assert window.config.face.min_face_px == 44
+    assert window.config.display.grid_fps == 12.0
+    text = (tmp_path / "config.toml").read_text(encoding="utf-8")
+    assert "min_face_px = 44" in text
+    assert "grid_fps = 12" in text
+
+
+def test_settings_save_restores_sections_when_the_file_write_fails(
+    window, monkeypatch
+):
+    page = window.settings_page
+    bindings = {
+        (section, attribute): row
+        for section, attribute, row in page._bindings
+    }
+    bindings[("face", "min_face_px")].set_value(44)
+    before_face = window.config.face
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("vigil.gui.pages.settings.save_config", fail)
+
+    page.save()
+
+    assert page.feedback.objectName() == "FeedbackError"
+    assert window.config.face is before_face
+    assert window.config.face.min_face_px == 48
+
+
 def test_page_feedback_reaches_the_status_bar(window):
     page = window.people_page
 

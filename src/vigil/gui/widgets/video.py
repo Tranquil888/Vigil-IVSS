@@ -51,7 +51,9 @@ class VideoTile(QWidget):
         self._timer.start()
 
     def set_fps(self, fps: float) -> None:
-        self._timer.setInterval(max(16, int(1000.0 / max(1.0, float(fps)))))
+        interval = max(16, int(1000.0 / max(1.0, float(fps))))
+        if self._timer.interval() != interval:
+            self._timer.setInterval(interval)
 
     def _tick(self) -> None:
         """Skip hidden tiles, so the inactive grid or single view costs nothing."""

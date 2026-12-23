@@ -242,13 +242,15 @@ class AppContext:
         old_camera_ids = set(self.manager.camera_ids)
         signature = self.manager.runtime_signature()
         if signature != self._manager_signature:
-            self.manager.reconfigure(self.config)
+            def reset_tracklets() -> None:
+                for camera_id in sorted(
+                    old_camera_ids | set(self.manager.camera_ids)
+                ):
+                    self.inference.request_camera_reset(camera_id)
+
+            self.manager.reconfigure(self.config, before_start=reset_tracklets)
             self._manager_signature = self.manager.runtime_signature()
             self.overlays.clear()
-            for camera_id in sorted(
-                old_camera_ids | set(self.manager.camera_ids)
-            ):
-                self.inference.request_camera_reset(camera_id)
             summary["cameras"] = len(self.manager.camera_ids)
             summary["cameras_rebuilt"] = True
         else:
@@ -272,7 +274,7 @@ class AppContext:
         self.inference.reconfigure(self.config)
         self.notifier.set_config(self.config.notify)
         self.snapshots.jpeg_quality = int(self.config.storage.snapshot_jpeg_quality)
-        self.db_writer.retention_days = float(self.config.storage.event_retention_days)
+        self.db_writer.set_retention_days(self.config.storage.event_retention_days)
         logging.getLogger("vigil").setLevel(
             getattr(logging, str(self.config.app.log_level).upper(), logging.INFO)
         )

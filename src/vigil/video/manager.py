@@ -110,18 +110,26 @@ class CameraManager:
             repr(self.config.motion.model_dump(mode="json")),
         )
 
-    def reconfigure(self, config: VigilConfig) -> None:
-        """Rebuild capture and motion workers in place, keeping the bus."""
+    def reconfigure(self, config: VigilConfig, before_start=None) -> None:
+        """Rebuild capture and motion workers in place, keeping the bus.
+
+        Old frames are cleared and ``before_start`` runs after the new worker
+        set is built but before any new capture thread can publish, so a
+        reset requested there lands before the first new frame.
+        """
         was_running = self._running
         self.stop_all()
         self.config = config
         self.inference_queue.resize(config.inference.queue_size)
+        self.inference_queue.clear()
         self._display.clear()
         self._motion_queues.clear()
         self._motion_active.clear()
         self._supervisors = []
         self._motion_workers = []
         self._build()
+        if callable(before_start):
+            before_start()
         if was_running:
             self.start_all()
 

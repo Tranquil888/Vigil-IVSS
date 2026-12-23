@@ -199,6 +199,8 @@ class LivePage(Page):
             if label is not None and self.camera_combo.itemText(index) != label:
                 self.camera_combo.setItemText(index, label)
         self.camera_combo.blockSignals(False)
+        if self.single_tiles:
+            self._update_single_hint()
 
     def _sync_tile_rates(self) -> None:
         display = self.context.config.display
@@ -206,6 +208,8 @@ class LivePage(Page):
             tile.set_fps(display.grid_fps)
         for tile in self.single_tiles.values():
             tile.set_fps(display.single_fps)
+        if self.single_tiles:
+            self._update_single_hint()
 
     def _rebuild(self, camera_ids) -> None:
         for tile in list(self.tiles.values()) + list(self.single_tiles.values()):
@@ -387,21 +391,22 @@ class LivePage(Page):
         label = self.camera_combo.currentText()
         self.report_action("Showing %s." % label if label else "No camera to show.")
 
-    def _show_single(self, camera_id: str) -> None:
-        while self.single_slot.count():
-            item = self.single_slot.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.setParent(None)
+    def _single_tile_for(self, camera_id: str):
         tile = self.single_tiles.get(camera_id)
         if tile is None and camera_id:
-            for candidate in self._camera_ids:
-                if self.single_tiles[candidate].label == camera_id:
-                    tile = self.single_tiles[candidate]
-                    break
+            for candidate in self._camera_ids or []:
+                candidate_tile = self.single_tiles.get(candidate)
+                if candidate_tile is not None and candidate_tile.label == camera_id:
+                    return candidate_tile
+        return tile
+
+    def _update_single_hint(self, camera_id: Optional[str] = None):
+        if camera_id is None:
+            camera_id = self._current_camera_id()
+        tile = self._single_tile_for(camera_id)
         if tile is None:
             self.single_hint.setText("No camera selected.")
-            return
+            return None
         self.single_hint.setText(
             "%s. Single view refreshes at %d fps."
             % (
@@ -409,4 +414,15 @@ class LivePage(Page):
                 int(self.context.config.display.single_fps),
             )
         )
+        return tile
+
+    def _show_single(self, camera_id: str) -> None:
+        while self.single_slot.count():
+            item = self.single_slot.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+        tile = self._update_single_hint(camera_id)
+        if tile is None:
+            return
         self.single_slot.addWidget(tile)
