@@ -44,7 +44,7 @@ class _SplitGridAdapter:
     def getItemPosition(self, index: int):
         if index < 0 or index >= len(self.page._grid_order):
             return (-1, -1, 0, 0)
-        columns = self.page._grid_columns(len(self.page._grid_order))
+        columns = max(1, int(self.page._active_columns))
         row, column = divmod(int(index), columns)
         return (row, column, 1, 1)
 
@@ -65,6 +65,7 @@ class LivePage(Page):
         self._camera_ids = []
         self._grid_shape = (0, 0)
         self._grid_order = []
+        self._active_columns = 1
         self._row_splitters = []
         self.grid_root: Optional[QSplitter] = None
 
@@ -79,6 +80,16 @@ class LivePage(Page):
         self.single_button.setCheckable(True)
         self.single_button.setAutoExclusive(True)
         self.single_button.clicked.connect(self.show_single_mode)
+        self.columns_combo = QComboBox()
+        self.columns_combo.setAccessibleName("Grid columns")
+        self.columns_combo.setToolTip(
+            "Choose how many columns the camera grid uses; Auto picks a "
+            "near-square layout"
+        )
+        self.columns_combo.addItem("Auto", 0)
+        for count in (1, 2, 3, 4):
+            self.columns_combo.addItem(str(count), count)
+        self.columns_combo.currentIndexChanged.connect(self._on_columns_changed)
         self.camera_combo = QComboBox()
         self.camera_combo.setMinimumWidth(180)
         self.camera_combo.setAccessibleName("Single view camera")
@@ -88,6 +99,9 @@ class LivePage(Page):
         self.reset_button.clicked.connect(self.reset_grid_layout)
         control.addWidget(self.grid_button)
         control.addWidget(self.single_button)
+        control.addSpacing(10)
+        control.addWidget(QLabel("Columns"))
+        control.addWidget(self.columns_combo)
         control.addSpacing(10)
         control.addWidget(QLabel("Camera"))
         control.addWidget(self.camera_combo)
@@ -196,7 +210,8 @@ class LivePage(Page):
         self._camera_ids = list(camera_ids)
         self._grid_order = list(self._camera_ids)
         names = {camera.id: camera.name for camera in self.context.config.cameras}
-        columns = self._grid_columns(len(self._camera_ids))
+        columns = self._resolve_columns(len(self._camera_ids))
+        self._active_columns = columns
         rows = (
             int(math.ceil(len(self._camera_ids) / float(columns)))
             if self._camera_ids
@@ -275,6 +290,35 @@ class LivePage(Page):
         if count < 1:
             return 1
         return max(1, int(math.ceil(math.sqrt(count))))
+
+    def _resolve_columns(self, count: int) -> int:
+        if count < 1:
+            return 1
+        preferred = self.columns_combo.currentData()
+        try:
+            preferred = int(preferred or 0)
+        except (TypeError, ValueError):
+            preferred = 0
+        if preferred > 0:
+            return max(1, min(preferred, count))
+        return self._grid_columns(count)
+
+    def _on_columns_changed(self, _index: int = -1) -> None:
+        if not self._camera_ids:
+            return
+        mode = "single" if self.modes.currentWidget() is self.single_host else "grid"
+        selected = self._current_camera_id()
+        self._rebuild(list(self._camera_ids))
+        index = self.camera_combo.findData(selected)
+        if index >= 0:
+            self.camera_combo.blockSignals(True)
+            self.camera_combo.setCurrentIndex(index)
+            self.camera_combo.blockSignals(False)
+        self._show_single(selected or self._current_camera_id())
+        if mode == "single":
+            self.set_mode("single")
+        else:
+            self.modes.setCurrentWidget(self.grid_host)
 
     def _current_camera_id(self) -> str:
         data = self.camera_combo.currentData()

@@ -120,6 +120,14 @@ class EventsPage(Page):
         self.limit_spin.setValue(200)
         self.toolbar.addWidget(self.limit_spin)
 
+        self.alerts_box = QCheckBox("Alerts only")
+        self.alerts_box.setToolTip(
+            "Show strangers, uncertain faces, watchlist people, and roles "
+            "with alerts enabled"
+        )
+        self.alerts_box.setAccessibleName("Alerts only")
+        self.toolbar.addWidget(self.alerts_box)
+
         self.auto_box = QCheckBox("Auto")
         self.auto_box.setToolTip("Refresh the event list every 3 seconds")
         self.auto_box.setAccessibleName("Auto refresh events")
@@ -207,6 +215,8 @@ class EventsPage(Page):
         splitter.setSizes([430, 180])
         self.body_layout.addWidget(splitter, 1)
 
+        self.alerts_box.toggled.connect(self._on_alerts_toggled)
+
         self._timer = QTimer(self)
         self._timer.setInterval(3000)
         self._timer.timeout.connect(self._auto_tick)
@@ -225,6 +235,26 @@ class EventsPage(Page):
     def _auto_tick(self) -> None:
         if self.isVisible() and self.auto_box.isChecked():
             self.refresh()
+
+    def _on_alerts_toggled(self, _checked: bool = False) -> None:
+        if self.isVisible():
+            self.refresh()
+
+    def _is_alert(self, row) -> bool:
+        event_type = row.get("type")
+        if event_type in (EventType.STRANGER, EventType.UNCERTAIN_FACE):
+            return True
+        if event_type == EventType.KNOWN_FACE and row.get("person_id") is not None:
+            meta = (
+                getattr(self.context, "people_meta", {}) or {}
+            ).get(int(row["person_id"])) or {}
+            role = str(meta.get("role") or "").strip().lower()
+            return (
+                bool(meta.get("watchlist"))
+                or bool(meta.get("role_alert"))
+                or role == "blocked"
+            )
+        return False
 
     def refresh_from_button(self) -> None:
         count = self.refresh()
@@ -261,6 +291,8 @@ class EventsPage(Page):
         except Exception as err:
             self.show_error("Could not read events: %s" % err)
             return None
+        if self.alerts_box.isChecked():
+            rows = [row for row in rows if self._is_alert(row)]
         self._rows = rows
         self.table.blockSignals(True)
         self.table.setRowCount(len(rows))
@@ -354,7 +386,9 @@ class EventsPage(Page):
         if person_id is not None:
             meta = getattr(self.context, "people_meta", {}).get(int(person_id)) or {}
             alias = (meta.get("alias") or "").strip()
-            role = (meta.get("role") or "").strip()
+            role = (
+                meta.get("role_label") or meta.get("role") or ""
+            ).strip()
             if alias:
                 lines.append("Alias: %s" % alias)
             if role:
