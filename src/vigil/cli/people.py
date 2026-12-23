@@ -9,7 +9,6 @@ from pathlib import Path
 
 from ..paths import db_path
 from ..storage.db import Database
-from ..storage.people import ROLES
 from ..storage.reader import Reader
 
 
@@ -33,7 +32,7 @@ def register_people_parser(subparsers, common_parent=None) -> None:
     add = psub.add_parser("add", parents=[common], help="add a person")
     add.add_argument("name")
     add.add_argument("--alias", default=None)
-    add.add_argument("--role", choices=ROLES, default="resident")
+    add.add_argument("--role", default="resident")
     add.add_argument("--notes", default=None)
     add.add_argument("--no-notify", action="store_true")
     add.add_argument("--watchlist", action="store_true")
@@ -53,7 +52,7 @@ def register_people_parser(subparsers, common_parent=None) -> None:
     update.add_argument("person_id", type=int)
     update.add_argument("--name", default=None)
     update.add_argument("--alias", default=None)
-    update.add_argument("--role", choices=ROLES, default=None)
+    update.add_argument("--role", default=None)
     update.add_argument("--notes", default=None)
     enabled = update.add_mutually_exclusive_group()
     enabled.add_argument("--enable", action="store_true")

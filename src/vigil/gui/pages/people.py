@@ -27,8 +27,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...storage.roles import DEFAULT_ROLES
 from ..theme import palette
 from ..widgets.avatar import avatar_icon, avatar_pixmap
+from ..widgets.roles import RoleManagerDialog
 from .base import Page
 
 ROLE_CHOICES = (
@@ -50,6 +52,7 @@ class PeoplePage(Page):
         )
         self.context = context
         self.store = getattr(context, "people_store", None)
+        self._role_store = getattr(context, "roles", None)
         self.scheme = "dark"
         self._selected_id: Optional[int] = None
 
@@ -104,11 +107,25 @@ class PeoplePage(Page):
         self.alias_edit.setPlaceholderText("Optional nickname or old name")
         identity.addWidget(self.alias_edit)
         identity.addWidget(QLabel("Role"))
+        role_row = QHBoxLayout()
+        role_row.setSpacing(6)
         self.role_combo = QComboBox()
         self.role_combo.setAccessibleName("Role")
-        for label, value in ROLE_CHOICES:
-            self.role_combo.addItem(label, value)
-        identity.addWidget(self.role_combo)
+        self.role_combo.currentIndexChanged.connect(self._update_role_hint)
+        role_row.addWidget(self.role_combo, 1)
+        self.manage_roles_button = QPushButton("Manage roles...")
+        self.manage_roles_button.setToolTip(
+            "Add custom roles or change whether a role alerts on sighting"
+        )
+        self.manage_roles_button.setAccessibleName("Manage roles")
+        self.manage_roles_button.clicked.connect(self.manage_roles)
+        role_row.addWidget(self.manage_roles_button)
+        identity.addLayout(role_row)
+        self.role_hint = QLabel("")
+        self.role_hint.setObjectName("Muted")
+        self.role_hint.setWordWrap(True)
+        identity.addWidget(self.role_hint)
+        self._reload_roles()
         header.addLayout(identity, 1)
         editor_layout.addLayout(header)
 
@@ -233,7 +250,8 @@ class PeoplePage(Page):
             if alias:
                 tooltip += " (%s)" % alias
             role = person.get("role") or "resident"
-            tooltip += "\nRole: %s" % role
+            role_label = self._role_info(role).get("label") or role
+            tooltip += "\nRole: %s" % role_label
             if not bool(person.get("enabled", 1)):
                 tooltip += "\nDisabled"
                 item.setForeground(QColor(palette(self.scheme)["muted"]))
@@ -293,6 +311,7 @@ class PeoplePage(Page):
             self.name_edit,
             self.alias_edit,
             self.role_combo,
+            self.manage_roles_button,
             self.notes_edit,
             self.enabled_box,
             self.notify_box,
@@ -304,6 +323,88 @@ class PeoplePage(Page):
             self.save_button,
         ):
             widget.setEnabled(enabled)
+
+    def _role_choices(self):
+        try:
+            lister = getattr(self._role_store, "list", None)
+            if callable(lister):
+                roles = list(lister())
+                if roles:
+                    return roles
+        except Exception:
+            pass
+        return [dict(item) for item in DEFAULT_ROLES]
+
+    def _role_info(self, slug: Optional[str]) -> dict:
+        try:
+            getter = getattr(self._role_store, "get", None)
+            if callable(getter) and slug:
+                found = getter(slug)
+                if found:
+                    return dict(found)
+        except Exception:
+            pass
+        for role in self._role_choices():
+            if role.get("slug") == slug:
+                return dict(role)
+        return {"slug": slug or "resident", "label": slug or "resident", "alert": False}
+
+    def _reload_roles(self, keep: Optional[str] = None) -> None:
+        current = keep if keep is not None else self.role_combo.currentData()
+        self.role_combo.blockSignals(True)
+        self.role_combo.clear()
+        for role in self._role_choices():
+            slug = role.get("slug")
+            label = role.get("label") or slug or ""
+            self.role_combo.addItem(label, slug)
+            index = self.role_combo.count() - 1
+            tip = "Role id: %s" % slug
+            if role.get("alert"):
+                tip += " — sightings raise an alert"
+            if role.get("builtin"):
+                tip += " (built-in)"
+            self.role_combo.setItemData(index, tip, Qt.ToolTipRole)
+        if current:
+            index = self.role_combo.findData(current)
+            if index >= 0:
+                self.role_combo.setCurrentIndex(index)
+        if self.role_combo.currentIndex() < 0 and self.role_combo.count():
+            self.role_combo.setCurrentIndex(0)
+        self.role_combo.blockSignals(False)
+        self._update_role_hint()
+
+    def _update_role_hint(self, _index: int = -1) -> None:
+        role = self._role_info(self.role_combo.currentData())
+        if role.get("alert"):
+            self.role_hint.setText("Role alert: sightings raise an alert.")
+        else:
+            self.role_hint.setText(
+                "Standard role: sightings log without a role alert."
+            )
+
+    def _on_roles_changed(self) -> None:
+        refresh = getattr(self.context, "refresh_people_state", None)
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception:
+                pass
+        self._reload_roles()
+        self.refresh()
+        self.report_action("Roles updated.")
+
+    def manage_roles(self) -> None:
+        if self._role_store is None or not hasattr(self._role_store, "list"):
+            self._report(False, "Role management is not available.")
+            return
+        dialog = RoleManagerDialog(
+            self._role_store,
+            on_changed=self._on_roles_changed,
+            parent=self.window() or self,
+        )
+        dialog.exec()
+        self._reload_roles()
+        self.refresh()
 
     def _images_for(self, person_id: int):
         try:

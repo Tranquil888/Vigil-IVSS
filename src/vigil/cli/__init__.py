@@ -99,7 +99,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     from .events import register_events_parser
     from .people import register_people_parser
+    from .roles import register_roles_parser
 
+    register_roles_parser(sub, common)
     register_people_parser(sub, common)
     register_events_parser(sub, common)
     return parser
@@ -189,6 +191,10 @@ def main(
         if action == "delete":
             return cmd_secrets_delete(config, data_path, args)
         return 2
+    if command == "roles":
+        from .roles import dispatch_roles
+
+        return dispatch_roles(config, data_path, args, context_factory=context_factory)
     if command == "people":
         from .people import dispatch_people
 
