@@ -48,7 +48,9 @@ How Vigil applies it:
 - The Events page adds an Alerts only filter over strangers, uncertain faces,
   watchlist people, and alert roles, and event details show the role label.
 - The Live page adds a Columns selector (Auto or 1-4) while keeping draggable
-  dividers, Reset layout, and double-click single view.
+  dividers, Reset layout, and double-click single view. With no enabled
+  cameras the grid host stays visible with 2x2 "No camera enabled"
+  placeholders instead of switching to an empty state.
 - The left-rail toggle is pinned to one fixed window position in both expanded
   and collapsed states so the control never jumps under the pointer.
 

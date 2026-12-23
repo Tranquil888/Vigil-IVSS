@@ -38,9 +38,10 @@ inference changes apply without a restart.
 ## What 2.0 does
 
 - Live view of every enabled camera in a grid or a single-camera view. The
-  grid dividers are draggable, a double-click on a tile opens its single view,
-  the Columns selector can force 1-4 columns or Auto, and Reset layout returns
-  every tile to an equal size.
+  grid stays visible with 2x2 "No camera enabled" placeholders when no camera
+  is enabled. The grid dividers are draggable, a double-click on a tile opens
+  its single view, the Columns selector can force 1-4 columns or Auto, and
+  Reset layout returns every tile to an equal size.
 - Motion gating: recognition runs only when a camera sees movement, so an
   idle camera costs almost nothing.
 - Face detection with dlib CNN (or HOG when the CNN model is missing) and
@@ -225,11 +226,14 @@ C:\clips\door-evening.mp4
 
 Camera, motion, zone, and inference changes apply when you save. A camera or
 motion change rebuilds the capture and motion workers, and the live tiles come
-back on the new cameras. An analysis fps or queue size change is applied in
-place. A detector, device, or model directory change reloads the face backend.
-If you edit `config.toml` outside the app, use Reload config on the Diagnostics
-page. Adding a person, importing a photo, or disabling a person takes effect
-immediately.
+back on the new cameras. An analysis fps, queue size, display fps, log level,
+log retention, or display tile rate change is applied in place; camera
+rebuilds also reset live tracklets so a new source cannot inherit votes from
+the old one. A detector, device, or model directory change reloads the face
+backend. If you edit `config.toml` outside the app, use Reload config on the
+Diagnostics page. Adding a person, importing a photo, or disabling a person
+takes effect immediately. `start_minimized` and `storage.data_dir` are read at
+startup, so changes to them take effect on the next launch.
 
 The camera secret store keeps a password out of `config.toml`. Saving a source
 such as `rtsp://user:password@host/stream` encrypts the full URL into
@@ -253,6 +257,11 @@ exclude = false
 Points are normalized to `0..1` so the zone survives a resolution change.
 An `exclude = true` zone subtracts a region, for example a timestamp overlay
 or a tree that moves in the wind.
+
+A camera's `analysis_stream` (`sub` or `main`) substitutes the `{stream}`
+placeholder in its source URL, for example
+`rtsp://user:pass@host/Streaming/Channels/{stream}`. Sources without the
+placeholder are opened unchanged.
 
 Recognition is gated by motion by default. If a camera has no usable motion
 signal, set `motion.enabled = false` for that camera and rely on the
@@ -295,8 +304,14 @@ The defaults are a starting point, not a guarantee:
 - `margin = 0.05`: the best person must beat the runner-up by this much.
 - `min_votes = 2`: at least this many observations must agree before a
   tracklet is reported as a known person.
+- `min_tracklet_observations = 1`: minimum observations before a tracklet can
+  produce any event.
 - `best_k = 5`: the number of highest-quality observations kept per
   tracklet.
+- `min_face_px = 48` filters smaller live detections; `min_face_px_embed = 64`
+  keeps smaller faces tracked without embedding them.
+- `motion.preroll_s = 2` keeps a bounded pre-trigger frame ring so motion can
+  start recognition with frames from just before the gate opened.
 
 The thresholds were calibrated on 25-person ChokePoint face sets and a local
 photo set, not copied from a library default. The old 0.6 default accepted
@@ -368,6 +383,16 @@ The same report is available without the GUI:
 The second form starts the real workers against a synthetic camera, so the
 queue and thread numbers are live. `docs/graybox-test-plan.md` lists the pass
 criteria.
+
+The core hot-path benchmark prints recognition, database, reader, motion, and
+display numbers:
+
+```powershell
+.\.venv\Scripts\python.exe tools\core_benchmark.py
+```
+
+`docs/performance-review.md` records the review, before/after measurements,
+the configuration effectiveness audit, and residual limits.
 
 ## Build a bundle
 
@@ -500,6 +525,7 @@ and hardware qualification boundaries.
 `docs/calibration.md` explains threshold selection.
 `docs/models.md` explains the three model files.
 `docs/latency.md` explains the display measurement.
+`docs/performance-review.md` records the hot-path review and settings audit.
 `docs/e2e-test-plan.md` explains the end-to-end suite and the manual gates.
 `docs/graybox-test-plan.md` explains the queue, thread, database, backend, live
 reload, and dataset checks.

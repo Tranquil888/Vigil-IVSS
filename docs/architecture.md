@@ -81,8 +81,11 @@ schema is created at startup by `storage.schema.create_schema`.
 
 - `DBWriterThread` is the only writer of events, tracklets, clusters, and
   notifications. It reads `EventRecord` objects from its own bus
-  subscription and writes them one at a time. Duplicate `dedupe_key` values
-  are skipped before insert, and a unique index backs that check.
+  subscription, drains up to 128 records per batch, prefetches existing
+  `dedupe_key` values in one query, bulk-inserts simple events and
+  notifications, and retries a failed batch record-by-record. Duplicate
+  `dedupe_key` values are skipped before insert, and a unique index backs that
+  check.
 - `Reader` opens its own connection for the GUI. It never writes.
 - `PeopleStore` and `EmbeddingStore` are used by the GUI for short,
   user-initiated transactions: create a person, add a photo, disable a
@@ -97,6 +100,7 @@ Tables:
 | `schema_meta` | schema version |
 | `camera` | camera ids and names |
 | `person` | name, alias, role, notes, enable/notify/watchlist flags, threshold override, avatar path |
+| `role` | built-in and custom role records: slug, label, alert flag |
 | `person_image` | imported photo path, sha256, quality |
 | `embedding` | normalized vector blob, model id, dimension |
 | `tracklet` | one row per decided tracklet |
