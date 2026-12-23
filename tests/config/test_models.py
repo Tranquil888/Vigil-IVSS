@@ -73,7 +73,7 @@ def test_face_config_exposes_insightface_defaults():
     assert cfg.face.insightface_model == "buffalo_s"
     assert cfg.face.insightface_det_size == 640
     assert cfg.face.insightface_det_thresh == 0.5
-    assert cfg.face.insightface_known_threshold == 0.95
+    assert cfg.face.insightface_known_threshold == 1.0
     assert cfg.face.insightface_unknown_threshold == 1.10
     assert cfg.face.insightface_margin == 0.08
     assert cfg.face.insightface_unknown_merge_threshold == 0.90

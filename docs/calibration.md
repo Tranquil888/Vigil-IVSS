@@ -38,11 +38,46 @@ few photos per person to be meaningful.
 and the runner-up person must be worse by at least `margin`. One frame can
 never produce a known event on its own.
 
-The defaults are `known_threshold = 0.28`, `unknown_threshold = 0.38`, and
-`margin = 0.05`. They come from the leave-one-out measurements recorded below.
-The gap between the two thresholds is the uncertain band and must stay
+The dlib defaults are `known_threshold = 0.28`, `unknown_threshold = 0.38`,
+and `margin = 0.05`. They come from the leave-one-out measurements recorded
+below. The gap between the two thresholds is the uncertain band and must stay
 positive. Vigil refuses to load a config where
 `unknown_threshold <= known_threshold`.
+
+## InsightFace thresholds
+
+When `face.detector = "insightface"`, Vigil uses the `insightface_*` threshold
+fields instead of the dlib fields. InsightFace vectors are 512-d ArcFace
+embeddings; the distance formula is the same, but the scale is wider. The
+shipped defaults are:
+
+| Field | Default | Cosine similarity at threshold |
+|---|---:|---:|
+| `insightface_known_threshold` | 1.00 | 0.500 |
+| `insightface_unknown_threshold` | 1.10 | 0.395 |
+| `insightface_margin` | 0.08 | — |
+| `insightface_unknown_merge_threshold` | 0.90 | 0.595 |
+
+The known default is the standard ArcFace cosine 0.5 cutoff expressed as a
+distance. The unknown cutoff keeps a 0.10 uncertain band. The same
+leave-one-out workflow applies: run the evaluator with
+`--detector insightface --insightface-model buffalo_s`, pick `known` from the
+impostor quantile, and record your gallery's numbers rather than copying these
+defaults blindly. Measured on the local ChokePoint sets:
+
+| Dataset | Embeddings | Top-1 | Genuine mean / p90 | Impostor mean / min | EER |
+|---|---:|---:|---|---|---:|
+| P1E (25 people x 12) | 298/300 | 100.0% | 0.652 / 0.907 | 1.220 / 1.053 | 1.3% @ 1.05 |
+| P1L holdout | 300/300 | 100.0% | 0.664 / 0.797 | 1.213 / 0.997 | 0.0% @ 1.00 |
+| Local `data/dataset` | 24/24 | 100.0% | 0.476 / 0.675 | 1.296 / 1.271 | 2.1% @ 0.99 |
+| Local `data/captured_faces` | 24/24 | 100.0% | 0.459 / 0.951 | 1.260 / 1.149 | 0.0% @ 1.15 |
+
+At the shipped defaults InsightFace accepts 96.6% of P1E genuine pairs with no
+impostors, 100% of P1L genuine pairs with 92.7% of impostors rejected, 100% of
+the local dataset genuine pairs with no impostors, and 91.7% of captured-face
+pairs with no impostors. On `data/captured_faces` some same-person pairs sit
+near 1.10, so a gallery dominated by that camera can justify a known threshold
+around 1.05-1.10 after checking its own impostors.
 
 ## Leave-one-out measurement
 
@@ -80,10 +115,13 @@ python scripts\eval_recognition.py --dataset data\dataset --models models `
     --limit-per-person 12 --gallery-score min --require-cnn --json
 ```
 
-The JSON contains `genuine`, `impostor`, a sweep from 0.20 to 0.60, the equal
-error point, the Youden point, and `suggested_known` / `suggested_unknown`.
-Use `--gallery-score top3_mean` to match that setting in the config. The
-script never writes to the database and never enrolls a person.
+The JSON contains `genuine`, `impostor`, a threshold sweep, the equal error
+point, the Youden point, and `suggested_known` / `suggested_unknown`.
+Use `--gallery-score top3_mean` to match that setting in the config. For
+InsightFace add `--detector insightface --insightface-model buffalo_s`; the
+script applies the backend's shipped thresholds when `--known-threshold` and
+`--unknown-threshold` are omitted. The script never writes to the database and
+never enrolls a person.
 
 For the ChokePoint face set, `scripts/build_chokepoint.py` turns the downloaded
 tars into a gallery and test videos first:
@@ -98,7 +136,9 @@ python scripts\eval_recognition.py --dataset data\chokepoint\faces `
 ## Read your own database
 
 The application can run while you read the database, because SQLite is in
-WAL mode. Use the same interpreter that has NumPy installed:
+WAL mode. Use the same interpreter that has NumPy installed. Set `MODEL_ID` to
+`dlib_resnet_v1` or `insightface_buffalo_s` (or the active InsightFace pack
+id):
 
 ```python
 import sqlite3
@@ -264,6 +304,14 @@ events, add photos first, then lower `known_threshold` toward 0.26 rather than
 returning to the old 0.6 default. If genuine people are landing in the
 uncertain band, raise `known_threshold` toward 0.35 and recalibrate. The
 measurements, not the default, decide.
+
+### InsightFace backend
+
+Measured on 2026-12-24 with the same machine and GPU, InsightFace
+`buffalo_s` (512-d embeddings). The full comparison, including dlib, lives in
+[InsightFace](insightface.md). The shipped defaults are the known 1.00 /
+unknown 1.10 values above; the table shows why the wider distance scale is
+required.
 
 ## Limits
 

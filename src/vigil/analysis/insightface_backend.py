@@ -8,6 +8,8 @@ status instead of making a network call.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import logging
 import os
 import threading
@@ -160,6 +162,12 @@ def _runtime_modules():
     import insightface  # noqa: F401
     import onnxruntime
 
+    try:
+        # InsightFace's FaceAnalysis does this too; it keeps dynamic-shape
+        # warnings out of stderr and the JSON CLI output.
+        onnxruntime.set_default_logger_severity(3)
+    except Exception:
+        pass
     return insightface, onnxruntime
 
 
@@ -210,7 +218,16 @@ def select_providers(device: str, available: Sequence[str]) -> ProviderChoice:
 def _provider_options(choice: ProviderChoice):
     if not choice.used_cuda:
         return None
-    return [{"device_id": str(choice.ctx_id)}, {}]
+    # HEURISTIC avoids the multi-second cuDNN EXHAUSTIVE search on first run
+    # while keeping steady-state detection latency close. Multi-stream startup
+    # and live backend reloads stay responsive.
+    return [
+        {
+            "device_id": str(choice.ctx_id),
+            "cudnn_conv_algo_search": "HEURISTIC",
+        },
+        {},
+    ]
 
 
 def probe_insightface(
@@ -311,31 +328,39 @@ def _load_models(
     kwargs: Dict[str, Any] = {"providers": list(providers)}
     if provider_options is not None:
         kwargs["provider_options"] = provider_options
-    detector = model_zoo.get_model(str(Path(pack_dir) / spec.detector), **kwargs)
-    if detector is None or not hasattr(detector, "detect"):
-        raise RuntimeError("model file was not recognized as a face detector")
-    side = max(160, (int(det_size) // 32) * 32)
-    detector.prepare(
-        ctx_id=int(ctx_id), input_size=(side, side), det_thresh=float(det_thresh)
-    )
+    # InsightFace's model loader prints provider/model lines to stdout. That
+    # would corrupt JSON CLI output and leak noise into the desktop app.
+    with contextlib.redirect_stdout(io.StringIO()):
+        detector = model_zoo.get_model(str(Path(pack_dir) / spec.detector), **kwargs)
+        if detector is None or not hasattr(detector, "detect"):
+            raise RuntimeError("model file was not recognized as a face detector")
+        side = max(160, (int(det_size) // 32) * 32)
+        detector.prepare(
+            ctx_id=int(ctx_id), input_size=(side, side), det_thresh=float(det_thresh)
+        )
 
-    recognizer = None
-    notes: List[str] = []
-    if load_recognizer:
-        try:
-            candidate = model_zoo.get_model(
-                str(Path(pack_dir) / spec.recognizer), **kwargs
-            )
-            if candidate is None or not hasattr(candidate, "get_feat"):
-                raise RuntimeError("model file was not recognized as a recognizer")
-            candidate.prepare(ctx_id=int(ctx_id))
-            recognizer = candidate
-        except Exception as err:
-            notes.append("recognition model failed to load: %s" % err)
-            log.exception(
-                "InsightFace recognition model failed to load",
-                extra={"event": "face.model_load_failed", "detail": spec.recognizer},
-            )
+        recognizer = None
+        notes: List[str] = []
+        if load_recognizer:
+            try:
+                candidate = model_zoo.get_model(
+                    str(Path(pack_dir) / spec.recognizer), **kwargs
+                )
+                if candidate is None or not hasattr(candidate, "get_feat"):
+                    raise RuntimeError(
+                        "model file was not recognized as a recognizer"
+                    )
+                candidate.prepare(ctx_id=int(ctx_id))
+                recognizer = candidate
+            except Exception as err:
+                notes.append("recognition model failed to load: %s" % err)
+                log.exception(
+                    "InsightFace recognition model failed to load",
+                    extra={
+                        "event": "face.model_load_failed",
+                        "detail": spec.recognizer,
+                    },
+                )
 
     det_providers = list(detector.session.get_providers())
     rec_providers = list(recognizer.session.get_providers()) if recognizer else []
@@ -541,7 +566,7 @@ class InsightFaceBackend:
         if choice.used_cuda and not loaded.cuda:
             notes.append("CUDA provider failed to initialize; running on CPU")
         if not probe.recognition:
-            notes.append("recognition is disabled")
+            notes.append(probe.reason)
         if loaded.cuda:
             notes.append("ready on GPU via %s" % loaded.provider)
         elif loaded.provider == "mixed":
@@ -586,42 +611,100 @@ class InsightFaceBackend:
             if width < 2 or height < 2:
                 return []
             side = choose_det_size(width, height, self.det_size)
-            bgr = _ensure_bgr(image)
-            boxes, kpss = self._detector.detect(
-                bgr,
-                input_size=(side, side),
-                max_num=0,
-                metric="default",
+            boxes, kpss = self._run_detector(image, side)
+            detections = self._parse_detections(boxes, kpss, width, height)
+            self._remember(image, detections)
+            return [item.rect for item in detections]
+
+    def _run_detector(self, image: np.ndarray, side: int):
+        bgr = _ensure_bgr(image)
+        return self._detector.detect(
+            bgr,
+            input_size=(side, side),
+            max_num=0,
+            metric="default",
+        )
+
+    @staticmethod
+    def _parse_detections(
+        boxes,
+        kpss,
+        width: int,
+        height: int,
+        offset_x: int = 0,
+        offset_y: int = 0,
+    ) -> List[_CachedDetection]:
+        boxes = np.asarray(boxes, dtype=np.float32) if boxes is not None else None
+        if boxes is None or boxes.size == 0:
+            return []
+        boxes = boxes.reshape(-1, boxes.shape[-1])
+        detections: List[_CachedDetection] = []
+        for index in range(boxes.shape[0]):
+            x1, y1, x2, y2 = [float(value) for value in boxes[index, :4]]
+            left = max(0, min(width, int(round(x1)) + offset_x))
+            top = max(0, min(height, int(round(y1)) + offset_y))
+            right = max(0, min(width, int(round(x2)) + offset_x))
+            bottom = max(0, min(height, int(round(y2)) + offset_y))
+            if right <= left or bottom <= top:
+                continue
+            kps = None
+            if kpss is not None:
+                try:
+                    raw = np.asarray(kpss[index], dtype=np.float32).reshape(-1, 2)
+                    if raw.shape[0] >= 5:
+                        kps = raw[:5].copy()
+                        kps[:, 0] += offset_x
+                        kps[:, 1] += offset_y
+                except (IndexError, ValueError):
+                    kps = None
+            score = float(boxes[index, 4]) if boxes.shape[1] >= 5 else 1.0
+            detections.append(
+                _CachedDetection(
+                    rect=(left, top, right - left, bottom - top),
+                    kps=kps,
+                    score=score,
+                )
             )
-            boxes = np.asarray(boxes, dtype=np.float32) if boxes is not None else None
-            if boxes is None or boxes.size == 0:
-                self._remember(image, [])
-                return []
-            boxes = boxes.reshape(-1, boxes.shape[-1])
-            rects: List[Rect] = []
-            cached: List[_CachedDetection] = []
-            for index in range(boxes.shape[0]):
-                x1, y1, x2, y2 = [float(value) for value in boxes[index, :4]]
-                left = max(0, min(width, int(round(x1))))
-                top = max(0, min(height, int(round(y1))))
-                right = max(0, min(width, int(round(x2))))
-                bottom = max(0, min(height, int(round(y2))))
-                if right <= left or bottom <= top:
-                    continue
-                rect = (left, top, right - left, bottom - top)
-                kps = None
-                if kpss is not None:
-                    try:
-                        raw = np.asarray(kpss[index], dtype=np.float32).reshape(-1, 2)
-                        if raw.shape[0] >= 5:
-                            kps = raw[:5].copy()
-                    except (IndexError, ValueError):
-                        kps = None
-                score = float(boxes[index, 4]) if boxes.shape[1] >= 5 else 1.0
-                rects.append(rect)
-                cached.append(_CachedDetection(rect=rect, kps=kps, score=score))
-            self._remember(image, cached)
-            return rects
+        return detections
+
+    def _landmarks_in_region(
+        self, image: np.ndarray, rect: Rect
+    ) -> Optional[np.ndarray]:
+        height, width = image.shape[:2]
+        x, y, w, h = [int(value) for value in rect]
+        pad_x = max(8, int(w * 0.5))
+        pad_y = max(8, int(h * 0.5))
+        left = max(0, x - pad_x)
+        top = max(0, y - pad_y)
+        right = min(width, x + w + pad_x)
+        bottom = min(height, y + h + pad_y)
+        if right - left < 2 or bottom - top < 2:
+            return None
+        crop = image[top:bottom, left:right]
+        side = choose_det_size(right - left, bottom - top, self.det_size)
+        boxes, kpss = self._run_detector(crop, side)
+        detections = self._parse_detections(
+            boxes,
+            kpss,
+            width,
+            height,
+            offset_x=left,
+            offset_y=top,
+        )
+        if not detections:
+            return None
+        best = max(detections, key=lambda item: _iou(item.rect, rect))
+        if _iou(best.rect, rect) <= 0.0:
+            rect_cx = x + w / 2.0
+            rect_cy = y + h / 2.0
+            best = min(
+                detections,
+                key=lambda item: (
+                    (item.rect[0] + item.rect[2] / 2.0 - rect_cx) ** 2
+                    + (item.rect[1] + item.rect[3] / 2.0 - rect_cy) ** 2
+                ),
+            )
+        return best.kps
 
     def embed(self, image: np.ndarray, rect: Rect) -> Optional[np.ndarray]:
         if not self.can_embed or image is None or getattr(image, "size", 0) == 0:
@@ -633,15 +716,26 @@ class InsightFaceBackend:
             if not cached:
                 self.detect(image)
                 cached = self._cached_for(image)
-            if not cached:
-                return None
-            best = max(cached, key=lambda item: _iou(item.rect, rect))
-            if best.kps is None or _iou(best.rect, rect) <= 0.0:
+            kps = None
+            if cached:
+                best = max(cached, key=lambda item: _iou(item.rect, rect))
+                if best.kps is not None and _iou(best.rect, rect) > 0.0:
+                    kps = best.kps
+            if kps is None and not cached:
+                try:
+                    kps = self._landmarks_in_region(image, rect)
+                except Exception:
+                    log.exception(
+                        "InsightFace landmark recovery failed",
+                        extra={"event": "face.detect_failed"},
+                    )
+                    kps = None
+            if kps is None:
                 return None
             try:
                 bgr = _ensure_bgr(image)
                 rec_size = int(getattr(self._recognizer, "input_size", (112, 112))[0])
-                crop = align_face(bgr, best.kps, rec_size)
+                crop = align_face(bgr, kps, rec_size)
                 features = self._recognizer.get_feat([crop])
                 vector = np.asarray(features, dtype=np.float32).reshape(-1)
                 norm = float(np.linalg.norm(vector))

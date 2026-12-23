@@ -29,11 +29,12 @@ Version 2.2.0 adds custom person roles, high-contrast interface borders, a persi
 ## Highlights
 
 - Live grid and single-camera views with draggable dividers, a Columns selector, and a visible placeholder grid when no camera is enabled.
-- Motion-gated face detection with dlib CNN or HOG fallback, ResNet embeddings, tracklet voting, and unknown visitor grouping.
+- Motion-gated face detection with dlib CNN/HOG or optional InsightFace SCRFD, dlib ResNet or InsightFace ArcFace embeddings, tracklet voting, and unknown visitor grouping.
 - People gallery with square face avatars, photo import, per-person thresholds, notification and watchlist flags, and custom roles managed from the UI or CLI.
 - Events log with camera, type, person, zone, score, snapshot preview, alerts-only filter, and CSV export.
 - Headless Linux server mode with systemd install, CLI management, and no Qt requirement.
 - Local storage and private secrets: SQLite in WAL mode, DPAPI on Windows, Fernet on POSIX
+- Optional InsightFace backend with lightweight SCRFD + ArcFace (`buffalo_s`, 512-d) alongside dlib, model-aware thresholds, and measured multi-stream performance on mid-range GPUs.
 - Diagnostics page and `vigil doctor` report for backend, models, queues, threads, and database counts.
 
 ## Screenshots
@@ -63,11 +64,28 @@ On Windows:
 .\.venv\Scripts\python.exe -m vigil.app
 ```
 
-The setup script creates `.venv`, installs the project with `gui` and `dev` extras, and downloads the three model files. Pass `-SkipModels` if you manage models yourself. `dlib` is installed separately because wheel availability varies:
+The setup script creates `.venv`, installs the project with `gui` and `dev`
+extras, and downloads the three dlib model files. Pass `-SkipModels` if you
+manage models yourself. To include the optional InsightFace backend and its
+`buffalo_s` pack, pass `-WithInsightFace`:
+
+```powershell
+.\scripts\setup_env.ps1 -WithInsightFace
+```
+
+`dlib` is installed separately because wheel availability varies. On NVIDIA
+GPUs install the InsightFace extra and replace CPU ONNX Runtime with
+`onnxruntime-gpu` (matching CUDA/cuDNN runtime DLLs on `PATH`):
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install dlib
+.\.venv\Scripts\python.exe -m pip install -e ".[insightface]"
+.\.venv\Scripts\python.exe scripts\fetch_insightface.py --dest "$env:LOCALAPPDATA\Vigil\models" --pack buffalo_s
 ```
+
+Set `face.detector = "insightface"` in Settings or `config.toml` to use it.
+See [docs/insightface.md](docs/insightface.md) for model choice, provider
+settings, thresholds, and measured accuracy/performance.
 
 Manual install:
 
@@ -86,7 +104,7 @@ Data and configuration live outside the repository:
 |---|---|
 | `%APPDATA%\Vigil\config.toml` | Configuration written by Settings |
 | `%LOCALAPPDATA%\Vigil\vigil.db` | SQLite events, people, embeddings, clusters |
-| `%LOCALAPPDATA%\Vigil\models\` | dlib model files |
+| `%LOCALAPPDATA%\Vigil\models\` | dlib model files and optional `insightface\<pack>\` models |
 | `%LOCALAPPDATA%\Vigil\snapshots\` | Event snapshots |
 
 Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move the data directory. On Linux the defaults follow XDG paths. See [docs/linux-server.md](docs/linux-server.md) and [docs/architecture.md](docs/architecture.md).
@@ -95,7 +113,8 @@ Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move th
 
 - [Architecture](docs/architecture.md): thread model, queues, database, and failure behavior.
 - [Calibration](docs/calibration.md): how to measure and choose recognition thresholds.
-- [Models](docs/models.md): the three dlib model files and fallback behavior.
+- [Models](docs/models.md): dlib model files, optional InsightFace packs, and fallback behavior.
+- [InsightFace](docs/insightface.md): second recognition backend, model choice, calibration, and benchmarks.
 - [Latency](docs/latency.md): the display path budget and how it is tested.
 - [Performance review](docs/performance-review.md): hot-path measurements, settings audit, and limits.
 - [Linux server](docs/linux-server.md): Ubuntu/Debian install, systemd, and CLI.
@@ -129,4 +148,7 @@ The installer script requires Inno Setup 6. Release checks and packaging notes a
 - [Accessibility](ACCESSIBILITY.md)
 - [License](LICENSE) (MIT)
 
-The dlib model files are downloaded from dlib.net and are not redistributed in this repository. Check dlib.net for the terms that apply to each file.
+The dlib model files are downloaded from dlib.net and are not redistributed
+in this repository. The optional InsightFace model packs are downloaded from the
+official InsightFace release and are not redistributed either; check the terms
+of both model sources before commercial use.

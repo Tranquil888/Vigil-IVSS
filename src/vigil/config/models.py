@@ -49,7 +49,9 @@ class FaceConfig(Section):
     insightface_model: Literal["buffalo_s", "buffalo_l", "buffalo_sc"] = "buffalo_s"
     insightface_det_size: int = Field(default=640, ge=160, le=1280)
     insightface_det_thresh: float = Field(default=0.5, gt=0, lt=1)
-    insightface_known_threshold: float = Field(default=0.95, gt=0, le=2)
+    insightface_known_threshold: float = Field(default=1.00, gt=0, le=2)
+    # 1.00 = cosine 0.50; 1.10 = cosine 0.395. Measured ChokePoint/local
+    # calibration puts genuine pairs around 0.46-0.66 and impostors above 1.0.
     insightface_unknown_threshold: float = Field(default=1.10, gt=0, le=2)
     insightface_margin: float = Field(default=0.08, ge=0, le=1)
     insightface_unknown_merge_threshold: float = Field(default=0.90, gt=0, le=2)

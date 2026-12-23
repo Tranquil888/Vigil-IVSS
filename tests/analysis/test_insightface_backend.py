@@ -181,6 +181,18 @@ def test_select_providers_falls_back_when_cuda_is_requested_but_missing():
     assert "CUDA" in choice.note
 
 
+def test_provider_options_use_heuristic_cudnn_search():
+    choice = ifb.select_providers(
+        "cuda:1", ("CUDAExecutionProvider", "CPUExecutionProvider")
+    )
+    options = ifb._provider_options(choice)
+    assert options[0]["device_id"] == "1"
+    assert options[0]["cudnn_conv_algo_search"] == "HEURISTIC"
+    assert ifb._provider_options(
+        ifb.select_providers("cpu", ("CPUExecutionProvider",))
+    ) is None
+
+
 def test_choose_det_size_is_adaptive_for_small_crops():
     assert ifb.choose_det_size(1920, 1080, 640) == 640
     assert ifb.choose_det_size(96, 96, 640) == 192
@@ -410,3 +422,31 @@ def test_probe_backend_dispatches_to_insightface(tmp_path, monkeypatch):
     )
     assert status.available is False
     assert status.detector == "none"
+
+
+class RegionOnlyDetector(FakeDetector):
+    """Finds no face on the full frame but succeeds on a tight crop."""
+
+    def detect(self, image, input_size=None, max_num=0, metric="default"):
+        self.calls.append(tuple(input_size) if input_size else None)
+        height, width = image.shape[:2]
+        if width >= 100:
+            return np.zeros((0, 5), dtype=np.float32), np.zeros((0, 5, 2))
+        boxes = np.array([[5, 8, 35, 40, 0.92]], dtype=np.float32)
+        kpss = np.array(
+            [[[12, 22], [30, 22], [21, 30], [14, 36], [28, 36]]],
+            dtype=np.float32,
+        )
+        return boxes, kpss
+
+
+def test_embedding_recovers_landmarks_from_a_tight_region(tmp_path, monkeypatch):
+    detector = RegionOnlyDetector()
+    backend = make_backend(
+        tmp_path, monkeypatch, loader=lambda *a, **k: fake_loaded(detector)
+    )
+    image = np.zeros((120, 120, 3), dtype=np.uint8)
+    vector = backend.embed(image, (40, 40, 24, 24))
+    assert vector is not None
+    assert vector.shape == (512,)
+    assert len(detector.calls) >= 2

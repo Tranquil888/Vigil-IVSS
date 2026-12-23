@@ -14,8 +14,8 @@ import PySide6; the desktop `gui` extra is optional.
 
 | Thread | Count | Owns | Never does |
 |---|---|---|---|
-| Qt main | 1 | windows, pages, timers, tray, painting | dlib, database writes, blocking waits |
-| Headless main | 1 | signal events, reload calls, shutdown | dlib, database writes, Qt |
+| Qt main | 1 | windows, pages, timers, tray, painting | face backends, database writes, blocking waits |
+| Headless main | 1 | signal events, reload calls, shutdown | face backends, database writes, Qt |
 | Capture supervisor | one per enabled camera | one video source, `LatestFrame`, sampling | inference, painting |
 | Motion worker | one per camera with motion enabled | background model, zone masks | inference, database writes |
 | Inference worker | 1 for all cameras | tracker, gallery decisions, snapshots | painting, database writes |
@@ -110,7 +110,10 @@ Tables:
 | `notification` | delivery channel, status, reason |
 
 Embeddings are stored as little-endian float32 blobs and are never written to
-the developer log. The gallery is rebuilt from enabled people only.
+the developer log. The gallery is rebuilt from enabled people only, for the
+active backend's model id (`dlib_resnet_v1` for dlib, `insightface_<pack>` for
+InsightFace). The two embedding spaces stay separate; switching the backend
+reloads the gallery, resets open tracklets, and closes the old model session.
 
 ## Failure behavior
 
@@ -122,6 +125,10 @@ the developer log. The gallery is rebuilt from enabled people only.
 - A missing CNN model downgrades detection to HOG. A missing shape or ResNet
   model disables embedding and recognition, and the settings page shows the
   reason. A missing dlib leaves motion events working.
+- For InsightFace, a missing package or pack makes that backend unavailable;
+  a missing recognizer disables embedding while detection still runs; a
+  missing or failed CUDA provider falls back to CPU and Diagnostics reports the
+  provider actually used. No model is downloaded at run time.
 - A full inference queue drops old frames. The result is fewer observations,
   not a slower display.
 - During shutdown the context stops capture first, then inference, the

@@ -1,7 +1,8 @@
 param(
     [string]$Python = "python",
     [string]$Venv = ".venv",
-    [switch]$SkipModels
+    [switch]$SkipModels,
+    [switch]$WithInsightFace
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,7 +15,11 @@ try {
     $VenvPython = Join-Path $Root "$Venv\Scripts\python.exe"
 
     & $VenvPython -m pip install --upgrade pip
-    & $VenvPython -m pip install -e ".[gui,dev]"
+    $Extras = ".[gui,dev]"
+    if ($WithInsightFace) {
+        $Extras = ".[gui,dev,insightface]"
+    }
+    & $VenvPython -m pip install -e $Extras
     if ($LASTEXITCODE -ne 0) {
         throw "Dependency installation failed"
     }
@@ -24,6 +29,12 @@ try {
         & $VenvPython scripts\fetch_models.py --dest $Models
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "Model download failed. Vigil will start in motion-only mode."
+        }
+        if ($WithInsightFace) {
+            & $VenvPython scripts\fetch_insightface.py --dest $Models --pack buffalo_s
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "InsightFace model download failed. Select the dlib backend or fetch the pack manually."
+            }
         }
     }
 

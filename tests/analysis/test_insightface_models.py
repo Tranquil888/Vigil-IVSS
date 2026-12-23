@@ -107,3 +107,58 @@ def test_real_backend_cpu_fallback_is_reported_honestly():
         assert "CPU" in backend.status.reason
     finally:
         backend.close()
+
+
+def test_backend_init_is_quiet_on_stdout(capsys):
+    backend = ifb.InsightFaceBackend(MODELS, model=PACK, device="cpu", warmup=False)
+    try:
+        captured = capsys.readouterr()
+        assert captured.out == ""
+    finally:
+        backend.close()
+
+
+def test_real_video_frame_is_detected_and_embedded():
+    video_dir = Path("data/live-videos")
+    videos = (
+        sorted(
+            path
+            for path in video_dir.iterdir()
+            if path.is_file() and path.suffix.lower() in (".mp4", ".avi", ".mov", ".mkv")
+        )
+        if video_dir.is_dir()
+        else []
+    )
+    if not videos:
+        pytest.skip("live sample videos are not available")
+
+    backend = ifb.InsightFaceBackend(MODELS, model=PACK, device="auto")
+    try:
+        found = False
+        for video in videos:
+            capture = cv2.VideoCapture(str(video))
+            try:
+                total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+                step = max(1, total // 20)
+                for position in range(0, max(1, total), step):
+                    capture.set(cv2.CAP_PROP_POS_FRAMES, position)
+                    ok, frame = capture.read()
+                    if not ok or frame is None:
+                        continue
+                    rects = backend.detect(frame)
+                    if not rects:
+                        continue
+                    largest = max(rects, key=lambda rect: int(rect[2]) * int(rect[3]))
+                    vector = backend.embed(frame, largest)
+                    assert vector is not None
+                    assert vector.shape == (512,)
+                    assert np.isclose(np.linalg.norm(vector), 1.0, atol=1e-4)
+                    found = True
+                    break
+            finally:
+                capture.release()
+            if found:
+                break
+        assert found, "expected at least one face in the live sample videos"
+    finally:
+        backend.close()

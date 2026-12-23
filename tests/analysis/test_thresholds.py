@@ -20,7 +20,7 @@ def test_insightface_uses_its_own_calibrated_thresholds():
         unknown_merge_threshold=0.6,
     )
     effective = effective_face_config(face, "insightface_buffalo_s")
-    assert effective.known_threshold == 0.95
+    assert effective.known_threshold == 1.0
     assert effective.unknown_threshold == 1.10
     assert effective.margin == 0.08
     assert effective.unknown_merge_threshold == 0.90

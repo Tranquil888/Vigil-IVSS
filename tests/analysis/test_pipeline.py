@@ -225,7 +225,7 @@ def test_insightface_backend_uses_its_calibrated_thresholds():
     worker, _bus = make_worker(
         InsightFaceFakeBackend(vector=[1, 0, 0]), gallery=face_gallery
     )
-    assert worker._face.known_threshold == 0.95
+    assert worker._face.known_threshold == 1.0
     assert worker._face.unknown_threshold == 1.10
     assert worker._face.margin == 0.08
     assert worker._grouper.threshold == 0.90

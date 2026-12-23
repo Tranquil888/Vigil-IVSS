@@ -696,7 +696,7 @@ def test_applying_insightface_config_rebuilds_backend_and_reloads_gallery(
         new_backend = context.backend
         assert new_backend.model_id == "insightface_buffalo_s"
         assert context.inference._backend is new_backend
-        assert context.inference._face.known_threshold == 0.95
+        assert context.inference._face.known_threshold == 1.0
         assert "front" in context.inference._reset_cameras
         assert context.gallery.person_ids() == []
         assert context.embeddings.count(MODEL_ID) == 1

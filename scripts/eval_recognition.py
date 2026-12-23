@@ -198,6 +198,7 @@ def calibrate(
     genuine: List[float],
     impostor: List[float],
     target_genuine: float = 0.97,
+    sweep_max: float = 0.60,
 ) -> Optional[dict]:
     """Pick thresholds from measured distances instead of copying a default.
 
@@ -230,7 +231,8 @@ def calibrate(
         unknown = round(known + 0.05, 2)
 
     sweep = []
-    for step in range(20, 61, 2):
+    max_step = max(60, int(round(float(sweep_max) * 100)))
+    for step in range(20, max_step + 1, 2):
         threshold = step / 100.0
         sweep.append(
             {
@@ -292,8 +294,18 @@ def main(argv=None) -> int:
         choices=["min", "top3_mean"],
         help="match face.gallery_score",
     )
-    parser.add_argument("--known-threshold", type=float, default=0.6)
-    parser.add_argument("--unknown-threshold", type=float, default=0.7)
+    parser.add_argument(
+        "--known-threshold",
+        type=float,
+        default=None,
+        help="known cutoff; defaults to the active backend's shipped value",
+    )
+    parser.add_argument(
+        "--unknown-threshold",
+        type=float,
+        default=None,
+        help="unknown cutoff; defaults to the active backend's shipped value",
+    )
     parser.add_argument(
         "--target-genuine",
         type=float,
@@ -303,6 +315,10 @@ def main(argv=None) -> int:
     parser.add_argument("--require-cnn", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if args.known_threshold is None:
+        args.known_threshold = 1.00 if args.detector == "insightface" else 0.28
+    if args.unknown_threshold is None:
+        args.unknown_threshold = 1.10 if args.detector == "insightface" else 0.38
 
     dataset = Path(args.dataset)
     if not dataset.is_dir():
@@ -336,7 +352,10 @@ def main(argv=None) -> int:
     genuine = summarize(result["genuine"])
     impostor = summarize(result["impostor"])
     calibration = calibrate(
-        result["genuine"], result["impostor"], args.target_genuine
+        result["genuine"],
+        result["impostor"],
+        args.target_genuine,
+        sweep_max=1.40 if args.detector == "insightface" else 0.60,
     )
     payload = {
         "backend": {

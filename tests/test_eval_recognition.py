@@ -116,3 +116,9 @@ def test_eval_builds_insightface_backend_with_model_and_device(monkeypatch):
     assert created["model"] == "buffalo_l"
     assert created["device"] == "cpu"
     assert created["det_size"] == 320
+
+
+def test_calibration_sweep_can_cover_the_insightface_range():
+    result = evaluation.calibrate([0.6, 0.7], [1.1, 1.2], sweep_max=1.4)
+    assert result["sweep"][-1]["threshold"] == 1.4
+    assert any(row["threshold"] == 1.0 for row in result["sweep"])
