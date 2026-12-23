@@ -261,13 +261,24 @@ class SettingsPage(Page):
             row.set_advanced_visible(visible)
 
     def save(self) -> None:
+        data = self.config.model_dump(mode="python")
+        for section_name, attribute, row in self._bindings:
+            data.setdefault(section_name, {})[attribute] = row.value()
         try:
-            for section_name, attribute, row in self._bindings:
-                section = getattr(self.config, section_name)
-                setattr(section, attribute, row.value())
+            candidate = VigilConfig.model_validate(data)
+        except Exception as err:
+            self._report(False, "The settings were not saved: %s" % err)
+            return
+        section_names = {section_name for section_name, _a, _r in self._bindings}
+        previous = {name: getattr(self.config, name) for name in section_names}
+        try:
+            for name in section_names:
+                setattr(self.config, name, getattr(candidate, name))
             secrets = getattr(self.context, "secrets", None)
             save_config(self.config_path, self.config, secrets=secrets)
         except Exception as err:
+            for name, section in previous.items():
+                setattr(self.config, name, section)
             self._report(False, "The settings were not saved: %s" % err)
             return
 

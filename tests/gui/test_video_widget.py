@@ -49,3 +49,18 @@ def test_tile_reports_no_signal_without_a_frame(qapp):
     assert tile.refresh(now=100.0) is False
     assert tile.status_text() == "No signal"
     tile.stop()
+
+
+def test_same_frame_is_not_converted_again_on_the_next_tick(qapp):
+    tile, latest, _overlays = make_tile()
+    image = np.zeros((48, 64, 3), dtype=np.uint8)
+    latest.put(Frame("front", 1, 100.0, 100.0, image, 64, 48))
+
+    assert tile.refresh(now=100.1) is True
+    first = tile._image
+    first_buffer = tile._frame_array
+
+    assert tile.refresh(now=100.2) is True
+    assert tile._image is first
+    assert tile._frame_array is first_buffer
+    tile.stop()

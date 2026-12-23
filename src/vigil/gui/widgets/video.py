@@ -36,6 +36,8 @@ class VideoTile(QWidget):
         self.scheme = scheme
         self.has_signal = False
         self._image: Optional[QImage] = None
+        self._frame_ref = None
+        self._frame_array = None
         self._source_width = 1
         self._source_height = 1
         self._last_error: Optional[str] = None
@@ -78,16 +80,23 @@ class VideoTile(QWidget):
             self._last_error = str(err)
         if frame is None or frame.image is None:
             self.has_signal = False
+            self._frame_ref = None
+            self._frame_array = None
+            self._image = None
         else:
             age = now - float(frame.captured_at)
-            if age > self._stale_after_s:
-                self.has_signal = False
-            else:
-                self._image = self._to_qimage(frame.image)
-                self.has_signal = self._image is not None
+            if frame is not self._frame_ref or self._frame_array is None:
+                array = np.ascontiguousarray(frame.image)
+                self._frame_ref = frame
+                self._frame_array = array
+                self._image = self._to_qimage_view(array)
                 if self._image is not None:
                     self._source_width = max(1, self._image.width())
                     self._source_height = max(1, self._image.height())
+            if age > self._stale_after_s:
+                self.has_signal = False
+            else:
+                self.has_signal = self._image is not None
         self.update()
         return self.has_signal
 
@@ -99,22 +108,26 @@ class VideoTile(QWidget):
         super().mouseDoubleClickEvent(event)
 
     @staticmethod
-    def _to_qimage(image: np.ndarray) -> Optional[QImage]:
-        array = np.ascontiguousarray(image)
+    def _to_qimage_view(array: np.ndarray) -> Optional[QImage]:
         height, width = array.shape[:2]
         if array.ndim == 2:
             return QImage(
                 array.data, width, height, int(array.strides[0]), QImage.Format_Grayscale8
-            ).copy()
+            )
         if array.shape[2] == 3:
             return QImage(
                 array.data, width, height, int(array.strides[0]), QImage.Format_BGR888
-            ).copy()
+            )
         if array.shape[2] == 4:
             return QImage(
                 array.data, width, height, int(array.strides[0]), QImage.Format_ARGB32
-            ).copy()
+            )
         return None
+
+    @staticmethod
+    def _to_qimage(image: np.ndarray) -> Optional[QImage]:
+        view = VideoTile._to_qimage_view(np.ascontiguousarray(image))
+        return view.copy() if view is not None else None
 
     def _target(self, width: int, height: int) -> QRect:
         area = self.rect().adjusted(1, 1, -1, -1)

@@ -106,6 +106,25 @@ def test_settings_page_exposes_min_tracklet_observations(window):
     assert row.value() == 1
 
 
+def test_settings_save_rejects_invalid_values_without_partial_changes(
+    window, tmp_path
+):
+    page = window.settings_page
+    bindings = {
+        (section, attribute): row
+        for section, attribute, row in page._bindings
+    }
+    bindings[("face", "known_threshold")].set_value(0.35)
+    bindings[("face", "unknown_threshold")].set_value(0.34)
+    before = window.config.face.known_threshold
+
+    page.save()
+
+    assert window.config.face.known_threshold == before
+    assert page.feedback.objectName() == "FeedbackError"
+    assert not (tmp_path / "config.toml").exists()
+
+
 def test_page_feedback_reaches_the_status_bar(window):
     page = window.people_page
 
