@@ -60,6 +60,29 @@ def test_live_grid_stays_visible_with_no_enabled_cameras(qapp, tmp_path):
         window.close()
 
 
+def test_display_fps_changes_apply_to_existing_tiles(qapp, tmp_path):
+    config = VigilConfig(
+        cameras=[CameraConfig(id="front", name="Front door", source="0")],
+        display={"grid_fps": 15.0, "single_fps": 30.0},
+    )
+    context = FakeContext(config)
+    window = MainWindow(context, config, config_path=tmp_path / "config.toml")
+    try:
+        page = window.live_page
+        assert page.tiles["front"]._timer.interval() == 66
+        assert page.single_tiles["front"]._timer.interval() == 33
+
+        config.display.grid_fps = 10.0
+        config.display.single_fps = 20.0
+        page.refresh()
+
+        assert page.tiles["front"]._timer.interval() == 100
+        assert page.single_tiles["front"]._timer.interval() == 50
+    finally:
+        window._quitting = True
+        window.close()
+
+
 def test_live_columns_override_shape_and_preserve_single_view(qapp, tmp_path):
     camera_ids = ["cam0", "cam1", "cam2", "cam3"]
     window, _context = build_window(tmp_path, camera_ids)

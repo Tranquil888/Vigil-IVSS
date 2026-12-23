@@ -168,3 +168,8 @@ def test_motion_worker_resets_the_background_on_its_own_thread():
 
     assert detector.updates == 2
     assert detector.resets == 1
+
+
+def test_motion_max_side_uses_the_longest_dimension():
+    detector = MotionDetector(MotionConfig(max_side=100), width=160, height=300)
+    assert max(detector.width, detector.height) <= 100

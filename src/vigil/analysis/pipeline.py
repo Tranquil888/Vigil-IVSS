@@ -315,11 +315,17 @@ class InferenceWorker(threading.Thread):
         if not getattr(getattr(self._backend, "status", None), "available", False):
             return []
         try:
-            return list(self._backend.detect(frame.image))
+            rects = list(self._backend.detect(frame.image))
         except Exception:
             self._counters["errors"] += 1
             log.exception("face detection failed", extra={"event": "face.detect_failed"})
             return []
+        minimum = int(self._face.min_face_px)
+        return [
+            rect
+            for rect in rects
+            if min(int(rect[2]), int(rect[3])) >= minimum
+        ]
 
     def _state_for(self, frame: Frame, track: Track) -> _TrackState:
         key = (frame.camera_id, track.id)

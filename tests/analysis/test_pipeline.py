@@ -81,7 +81,7 @@ def test_known_face_produces_one_event_per_tracklet():
 
 
 def test_small_face_is_tracked_but_not_embedded():
-    backend = FakeBackend(vector=[1, 0, 0], rects=[(10, 10, 40, 40)])
+    backend = FakeBackend(vector=[1, 0, 0], rects=[(10, 10, 50, 50)])
     worker, bus = make_worker(backend)
     events = []
     for index in range(2):
@@ -91,6 +91,29 @@ def test_small_face_is_tracked_but_not_embedded():
     assert backend.embed_calls == 0
     assert len(events) == 1
     assert events[0].type == "uncertain_face"
+
+
+def test_detection_below_min_face_px_is_ignored():
+    backend = FakeBackend(vector=[1, 0, 0], rects=[(10, 10, 30, 30)])
+    worker, bus = make_worker(backend, min_face_px=48, min_face_px_embed=8)
+
+    worker.process(frame(0, 0.0))
+    assert worker.overlays.get("front", now=0.5) == []
+    events = worker.process(frame(9, 5.0))
+
+    assert backend.embed_calls == 0
+    assert events == []
+
+
+def test_detection_at_min_face_px_is_tracked():
+    backend = FakeBackend(vector=[1, 0, 0], rects=[(10, 10, 48, 48)])
+    worker, _bus = make_worker(backend, min_face_px=48, min_face_px_embed=8)
+
+    worker.process(frame(0, 0.0))
+    events = worker.process(frame(9, 5.0))
+
+    assert backend.embed_calls >= 1
+    assert len(events) == 1
 
 
 def test_detection_without_embeddings_is_a_stranger():

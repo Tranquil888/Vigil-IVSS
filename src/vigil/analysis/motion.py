@@ -32,7 +32,8 @@ class MotionDetector:
         zones: Optional[List[ZoneConfig]] = None,
     ) -> None:
         self.config = config
-        scale = min(1.0, float(config.max_side) / float(max(1, width)))
+        longest = max(1, int(width), int(height))
+        scale = min(1.0, float(config.max_side) / float(longest))
         self.width = max(1, int(round(width * scale)))
         self.height = max(1, int(round(height * scale)))
         self.masks: List[ZoneMask] = build_zone_masks(
@@ -78,9 +79,12 @@ class MotionDetector:
         return self._background.apply(gray)
 
     def update(self, frame: np.ndarray, now: float) -> MotionResult:
-        small = cv2.resize(
-            frame, (self.width, self.height), interpolation=cv2.INTER_AREA
-        )
+        if frame.shape[0] == self.height and frame.shape[1] == self.width:
+            small = frame
+        else:
+            small = cv2.resize(
+                frame, (self.width, self.height), interpolation=cv2.INTER_AREA
+            )
         gray = (
             cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
             if small.ndim == 3

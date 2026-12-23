@@ -67,6 +67,7 @@ SPEC = [
             ("Unknown threshold", "unknown_threshold", "float", None, True),
             ("Margin", "margin", "float", None, True),
             ("Minimum votes", "min_votes", "int", None, False),
+            ("Min tracklet obs", "min_tracklet_observations", "int", None, False),
             ("Minimum face px", "min_face_px", "int", None, False),
             ("Embed face px", "min_face_px_embed", "int", None, True),
             ("Best observations", "best_k", "int", None, True),

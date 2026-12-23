@@ -27,7 +27,15 @@ from ..config.models import VigilConfig
 from ..secrets import SecretStore, resolve_camera_sources
 from .bus import EventBus
 from ..notify.notifier import Notifier
-from ..paths import data_dir, db_path, models_for, people_dir, snapshots_dir
+from ..paths import (
+    data_dir,
+    db_path,
+    log_dir,
+    models_for,
+    people_dir,
+    snapshots_dir,
+)
+from ..telemetry.logging_setup import prune_old_logs
 from ..permissions import private_dir, private_file
 from ..storage.db import Database
 from ..storage.embeddings import EmbeddingStore
@@ -231,11 +239,16 @@ class AppContext:
             "backend_rebuilt": False,
         }
 
+        old_camera_ids = set(self.manager.camera_ids)
         signature = self.manager.runtime_signature()
         if signature != self._manager_signature:
             self.manager.reconfigure(self.config)
             self._manager_signature = self.manager.runtime_signature()
             self.overlays.clear()
+            for camera_id in sorted(
+                old_camera_ids | set(self.manager.camera_ids)
+            ):
+                self.inference.request_camera_reset(camera_id)
             summary["cameras"] = len(self.manager.camera_ids)
             summary["cameras_rebuilt"] = True
         else:
@@ -261,6 +274,16 @@ class AppContext:
         self.notifier.set_config(self.config.notify)
         self.snapshots.jpeg_quality = int(self.config.storage.snapshot_jpeg_quality)
         self.db_writer.retention_days = float(self.config.storage.event_retention_days)
+        logging.getLogger("vigil").setLevel(
+            getattr(logging, str(self.config.app.log_level).upper(), logging.INFO)
+        )
+        try:
+            prune_old_logs(
+                log_dir(self.config, self.data_path),
+                self.config.storage.log_retention_days,
+            )
+        except Exception:
+            log.exception("log retention prune failed")
         return summary
 
     def start(self) -> "AppContext":

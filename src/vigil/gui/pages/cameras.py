@@ -98,6 +98,10 @@ class CamerasPage(Page):
             "sub",
         )
         self.stream_field.widget.addItems(["sub", "main"])
+        self.stream_field.widget.setToolTip(
+            "Substitutes {stream} in the source address; sub is the usual "
+            "low-resolution analysis stream"
+        )
         self.snapshot_field = FieldRow("Save snapshots", QCheckBox(), True)
         self._rows = [
             self.name_field,
@@ -111,7 +115,8 @@ class CamerasPage(Page):
 
         hint = QLabel(
             "One entry per line: a camera index, a stream URL, or video files "
-            "that play in order and loop."
+            "that play in order and loop. Use {stream} in a URL to substitute "
+            "the selected sub or main stream."
         )
         hint.setObjectName("Muted")
         hint.setWordWrap(True)

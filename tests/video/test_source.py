@@ -95,3 +95,27 @@ def test_default_factory_keeps_a_camera_index():
     camera = CameraConfig(id="cam", name="Cam", source="0")
 
     assert isinstance(_default_factory(VigilConfig())(camera), OpenCVSource)
+
+
+def test_default_factory_substitutes_the_analysis_stream_placeholder():
+    camera = CameraConfig(
+        id="cam",
+        name="Cam",
+        source="rtsp://host/live/{stream}",
+        analysis_stream="main",
+    )
+    source = _default_factory(VigilConfig())(camera)
+    assert isinstance(source, OpenCVSource)
+    assert source.source == "rtsp://host/live/main"
+
+
+def test_default_factory_substitutes_each_playlist_line():
+    camera = CameraConfig(
+        id="cam",
+        name="Cam",
+        source="C:\\{stream}\\a.mp4\nC:\\{stream}\\b.mp4",
+        analysis_stream="sub",
+    )
+    source = _default_factory(VigilConfig())(camera)
+    assert isinstance(source, VideoFileSource)
+    assert source.paths == ["C:\\sub\\a.mp4", "C:\\sub\\b.mp4"]

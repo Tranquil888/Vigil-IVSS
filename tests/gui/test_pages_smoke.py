@@ -95,6 +95,17 @@ def test_settings_page_has_a_reset_row_and_advanced_toggle(window):
     assert page.view.mode == "content"
 
 
+def test_settings_page_exposes_min_tracklet_observations(window):
+    page = window.settings_page
+    bindings = {
+        (section, attribute): row
+        for section, attribute, row in page._bindings
+    }
+    assert ("face", "min_tracklet_observations") in bindings
+    row = bindings[("face", "min_tracklet_observations")]
+    assert row.value() == 1
+
+
 def test_page_feedback_reaches_the_status_bar(window):
     page = window.people_page
 

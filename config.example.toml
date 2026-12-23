@@ -19,6 +19,7 @@ known_threshold = 0.6   # calibrate against your gallery; see docs/calibration.m
 unknown_threshold = 0.7 # must stay above known_threshold
 margin = 0.05
 min_votes = 2
+min_tracklet_observations = 1
 min_face_px = 48
 min_face_px_embed = 64
 best_k = 5

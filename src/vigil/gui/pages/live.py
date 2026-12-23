@@ -173,7 +173,15 @@ class LivePage(Page):
             return
         if camera_ids != self._camera_ids:
             self._rebuild(camera_ids)
+        self._sync_tile_rates()
         self.show_content()
+
+    def _sync_tile_rates(self) -> None:
+        display = self.context.config.display
+        for tile in self.tiles.values():
+            tile.set_fps(display.grid_fps)
+        for tile in self.single_tiles.values():
+            tile.set_fps(display.single_fps)
 
     def _rebuild(self, camera_ids) -> None:
         for tile in list(self.tiles.values()) + list(self.single_tiles.values()):

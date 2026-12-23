@@ -16,6 +16,7 @@ from .source import (
     FrameSource,
     OpenCVSource,
     VideoFileSource,
+    apply_analysis_stream,
 )
 from ..analysis.motion import MotionWorker
 
@@ -209,7 +210,8 @@ class CameraManager:
 
 
 def _source_lines(camera: CameraConfig) -> List[str]:
-    return [line.strip() for line in str(camera.source).splitlines() if line.strip()]
+    source = apply_analysis_stream(camera.source, camera.analysis_stream)
+    return [line.strip() for line in source.splitlines() if line.strip()]
 
 
 def _is_video_path(text: str) -> bool:
@@ -221,8 +223,11 @@ def _default_factory(config: VigilConfig):
         lines = _source_lines(camera)
         if len(lines) > 1 or (lines and _is_video_path(lines[0])):
             return VideoFileSource(lines)
+        source = lines[0] if lines else apply_analysis_stream(
+            camera.source, camera.analysis_stream
+        )
         return OpenCVSource(
-            camera.source,
+            source,
             open_timeout_ms=config.capture.open_timeout_ms,
             buffer_size=config.capture.buffer_size,
         )

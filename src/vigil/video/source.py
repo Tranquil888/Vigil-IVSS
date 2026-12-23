@@ -13,6 +13,13 @@ VIDEO_SUFFIXES = frozenset(
 )
 
 
+def apply_analysis_stream(source: str, stream: str = "sub") -> str:
+    """Substitute the ``{stream}`` placeholder with sub or main."""
+    text = str(source)
+    value = str(stream or "sub")
+    return text.replace("{stream}", value).replace("{analysis_stream}", value)
+
+
 class FrameSource:
     def open(self) -> bool:
         raise NotImplementedError

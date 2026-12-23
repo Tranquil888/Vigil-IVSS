@@ -556,3 +556,49 @@ def test_person_photos_with_small_faces_are_imported_after_upscaling(tmp_path):
         assert context.reader.person(person_id)["avatar_path"]
     finally:
         context.shutdown(timeout=1.0)
+
+
+def test_apply_config_updates_log_level_and_prunes_old_logs(tmp_path):
+    import logging
+    import os
+
+    from vigil.telemetry.logging_setup import LOGGER_NAME
+
+    context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
+    logger = logging.getLogger(LOGGER_NAME)
+    previous = logger.level
+    try:
+        log_dir = tmp_path / "logs"
+        log_dir.mkdir()
+        old_log = log_dir / "old.log"
+        old_log.write_text("old", encoding="utf-8")
+        old_time = time.time() - 5 * 86400.0
+        os.utime(old_log, (old_time, old_time))
+
+        context.config.app.log_level = "DEBUG"
+        context.config.storage.log_retention_days = 1
+        context.apply_config()
+
+        assert logger.level == logging.DEBUG
+        assert not old_log.exists()
+    finally:
+        logger.setLevel(previous)
+        context.shutdown(timeout=1.0)
+
+
+def test_apply_config_resets_inference_tracklets_when_cameras_rebuild(tmp_path):
+    config = build_config()
+    config.cameras.append(
+        CameraConfig(id="rear", name="Rear door", source="fake", enabled=False)
+    )
+    context = AppContext(config, data_path=tmp_path, backend=FakeBackend())
+    try:
+        reset = []
+        context.inference.request_camera_reset = reset.append
+
+        config.cameras[0].source = "fake://changed"
+        context.apply_config()
+
+        assert "front" in reset
+    finally:
+        context.shutdown(timeout=1.0)

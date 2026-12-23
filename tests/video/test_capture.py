@@ -224,3 +224,96 @@ def test_oversized_frames_are_downscaled_before_queueing(monkeypatch):
     assert frame is not None
     assert max(frame.image.shape[:2]) <= 64
     assert supervisor.stats()["inference_sent"] == 1
+
+
+def test_motion_disabled_does_not_fill_the_motion_queue():
+    motion = DropOldestQueue(2)
+    inference = DropOldestQueue(8)
+    supervisor = CameraSupervisor(
+        camera=camera(),
+        capture_config=capture_config(),
+        motion_config=MotionConfig(enabled=False),
+        inference_config=inference_config(),
+        display=LatestFrame(),
+        motion_queue=motion,
+        inference_queue=inference,
+        source_factory=lambda: FakeSource(),
+    )
+    image = np.zeros((48, 64, 3), dtype=np.uint8)
+    for index in range(6):
+        supervisor._publish(image, index * 0.1)
+    assert motion.qsize() == 0
+    assert supervisor.stats()["motion_sent"] == 0
+
+
+def test_preroll_frames_reach_inference_when_motion_opens():
+    import threading
+
+    motion_active = threading.Event()
+    motion = DropOldestQueue(2)
+    inference = DropOldestQueue(8)
+    supervisor = CameraSupervisor(
+        camera=camera(),
+        capture_config=capture_config(),
+        motion_config=MotionConfig(
+            enabled=True, preroll_s=0.4, sample_every=1
+        ),
+        inference_config=InferenceConfig(
+            analysis_fps=10.0, queue_size=8, max_frame_age_s=5.0
+        ),
+        display=LatestFrame(),
+        motion_queue=motion,
+        inference_queue=inference,
+        source_factory=lambda: FakeSource(),
+        motion_active=motion_active,
+    )
+    image = np.zeros((48, 64, 3), dtype=np.uint8)
+    for index in range(6):
+        supervisor._publish(image, index * 0.1)
+    assert inference.qsize() == 0
+
+    motion_active.set()
+    supervisor._publish(image, 0.6)
+    frames = []
+    while True:
+        frame = inference.get(timeout=0)
+        if frame is None:
+            break
+        frames.append(frame.captured_at)
+
+    assert [round(value, 3) for value in frames] == [0.2, 0.3, 0.4, 0.5, 0.6]
+    assert supervisor.stats()["preroll_sent"] == 4
+
+
+def test_zero_preroll_sends_only_the_current_frame():
+    import threading
+
+    motion_active = threading.Event()
+    inference = DropOldestQueue(8)
+    supervisor = CameraSupervisor(
+        camera=camera(),
+        capture_config=capture_config(),
+        motion_config=MotionConfig(enabled=True, preroll_s=0.0, sample_every=1),
+        inference_config=InferenceConfig(
+            analysis_fps=10.0, queue_size=8, max_frame_age_s=5.0
+        ),
+        display=LatestFrame(),
+        motion_queue=DropOldestQueue(2),
+        inference_queue=inference,
+        source_factory=lambda: FakeSource(),
+        motion_active=motion_active,
+    )
+    image = np.zeros((48, 64, 3), dtype=np.uint8)
+    for index in range(6):
+        supervisor._publish(image, index * 0.1)
+    assert inference.qsize() == 0
+    motion_active.set()
+    supervisor._publish(image, 0.6)
+    frames = []
+    while True:
+        frame = inference.get(timeout=0)
+        if frame is None:
+            break
+        frames.append(frame.captured_at)
+    assert [round(value, 3) for value in frames] == [0.6]
+    assert supervisor.stats()["preroll_sent"] == 0
