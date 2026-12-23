@@ -25,12 +25,13 @@ from sqlalchemy.engine import Engine
 
 from ..permissions import private_dir, private_file
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 
 EXPECTED_TABLES = frozenset(
     {
         "schema_meta",
         "camera",
+        "role",
         "person",
         "person_image",
         "embedding",
@@ -56,6 +57,15 @@ camera = Table(
     metadata,
     Column("id", String(64), primary_key=True),
     Column("name", String(128), nullable=False),
+    Column("created_at", Float, nullable=False),
+)
+
+role = Table(
+    "role",
+    metadata,
+    Column("slug", String(32), primary_key=True),
+    Column("label", String(64), nullable=False),
+    Column("alert", Integer, nullable=False, default=0),
     Column("created_at", Float, nullable=False),
 )
 

@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import delete, func, select
 from sqlalchemy.engine import Engine
 
+from .roles import RoleStore, normalize_role_slug
 from .schema import person, person_image
 
 ROLES = ("resident", "visitor", "staff", "blocked")
@@ -15,13 +16,26 @@ _UNSET = object()
 
 
 def normalize_role(role: Optional[str]) -> str:
-    value = (role or "resident").strip().lower()
-    return value if value in ROLES else "resident"
+    return normalize_role_slug(role)
 
 
 class PeopleStore:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
+        self._roles = RoleStore(engine)
+
+    def _require_role(self, role: Optional[str]) -> str:
+        value = normalize_role(role)
+        if not self._roles.exists(value):
+            raise ValueError("Unknown role: %s" % value)
+        return value
+
+    def role_for(self, person_id: int) -> Optional[str]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(person.c.role).where(person.c.id == int(person_id))
+            ).first()
+        return str(row[0]) if row is not None else None
 
     def add(
         self,
@@ -36,6 +50,7 @@ class PeopleStore:
         threshold_override: Optional[float] = None,
         avatar_path: Optional[str] = None,
     ) -> int:
+        role_value = self._require_role(role)
         now = time.time()
         with self.engine.begin() as conn:
             result = conn.execute(
@@ -44,7 +59,7 @@ class PeopleStore:
                     notes=notes,
                     enabled=1 if enabled else 0,
                     alias=alias or None,
-                    role=normalize_role(role),
+                    role=role_value,
                     notify_enabled=1 if notify_enabled else 0,
                     watchlist=1 if watchlist else 0,
                     threshold_override=threshold_override,
@@ -78,7 +93,7 @@ class PeopleStore:
         if alias is not _UNSET:
             values["alias"] = (str(alias).strip() or None) if alias is not None else None
         if role is not _UNSET:
-            values["role"] = normalize_role(role)
+            values["role"] = self._require_role(role)
         if notify_enabled is not _UNSET:
             values["notify_enabled"] = 1 if notify_enabled else 0
         if watchlist is not _UNSET:

@@ -165,10 +165,18 @@ class Notifier(threading.Thread):
             )
             alias = (meta.get("alias") or "").strip()
             role = str(meta.get("role") or "").strip().lower()
-            watchlist = bool(meta.get("watchlist")) or role == "blocked"
+            role_alert = bool(meta.get("role_alert"))
+            if "role_alert" not in meta:
+                role_alert = role == "blocked"
+            watchlist = bool(meta.get("watchlist")) or role_alert
             suffix = " (%s)" % alias if alias and alias.lower() != name.lower() else ""
             if watchlist:
-                label = "Blocked" if role == "blocked" else "Watchlist"
+                if role_alert:
+                    label = str(meta.get("role_label") or "").strip()
+                    if not label:
+                        label = "Blocked" if role == "blocked" else "Alert"
+                else:
+                    label = "Watchlist"
                 return (
                     "Vigil alert: %s" % name,
                     "%s alert: %s%s was recognised at %s."

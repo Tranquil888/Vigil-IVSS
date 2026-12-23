@@ -100,6 +100,30 @@ def test_known_face_toast_names_the_person():
     assert "Ann" in toasts[0][1]
 
 
+def test_custom_alert_role_names_the_role_in_the_toast():
+    toasts = []
+    notifier = Notifier(
+        config=NotifyConfig(desktop_enabled=True),
+        toast_callback=lambda title, body: toasts.append((title, body)),
+        names={1: "Ann"},
+        people_meta={
+            1: {
+                "name": "Ann",
+                "role": "escort",
+                "role_label": "Night Escort",
+                "role_alert": True,
+            }
+        },
+    )
+
+    record = notifier.handle(known(person_id=1), now=100.0)
+
+    assert record.status == "shown"
+    assert "Vigil alert" in toasts[0][0]
+    assert "Night Escort" in toasts[0][1]
+    assert "Ann" in toasts[0][1]
+
+
 def test_events_that_do_not_deserve_a_toast_are_ignored():
     notifier = Notifier(config=NotifyConfig(desktop_enabled=True))
     motion = EventRecord(camera_id="front", type=EventType.MOTION, ts_start=1.0)

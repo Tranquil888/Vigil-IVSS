@@ -507,6 +507,30 @@ def test_person_metadata_round_trips_through_the_store_and_gallery(tmp_path):
         context.shutdown(timeout=1.0)
 
 
+def test_custom_role_and_alert_flag_flow_into_people_meta(tmp_path):
+    context = AppContext(build_config(), data_path=tmp_path, backend=FakeBackend())
+    try:
+        role = context.roles.add("Night Escort", alert=True)
+        person_id = context.people_store.add("Ann", role=role["slug"])
+        context.refresh_people_state()
+
+        meta = context.people_meta[person_id]
+        assert meta["role"] == "night-escort"
+        assert meta["role_label"] == "Night Escort"
+        assert meta["role_alert"] is True
+
+        context.roles.update("night-escort", alert=False)
+        context.refresh_people_state()
+        assert context.people_meta[person_id]["role_alert"] is False
+
+        context.roles.delete("night-escort")
+        context.refresh_people_state()
+        assert context.reader.person(person_id)["role"] == "resident"
+        assert context.people_meta[person_id]["role_label"] == "Resident"
+    finally:
+        context.shutdown(timeout=1.0)
+
+
 def test_person_photos_with_small_faces_are_imported_after_upscaling(tmp_path):
     class UpscaleOnlyBackend(FakeBackend):
         def detect(self, image):

@@ -33,6 +33,7 @@ from ..storage.db import Database
 from ..storage.embeddings import EmbeddingStore
 from ..storage.people import PeopleStore
 from ..storage.reader import Reader
+from ..storage.roles import RoleStore
 from ..storage.schema import camera as camera_table
 from ..storage.snapshots import SnapshotStore
 from ..storage.writer import DBWriterThread
@@ -90,6 +91,7 @@ class AppContext:
 
         self.database = Database(db_path(config, self.data_path)).create()
         self.reader = Reader(self.database.path)
+        self.roles = RoleStore(self.database.engine)
         self.bus = bus if bus is not None else EventBus()
         self.db_writer = DBWriterThread(
             self.bus,
@@ -317,13 +319,33 @@ class AppContext:
         self._sync_people_state(rows)
         return len(vectors)
 
-    @staticmethod
-    def _person_meta(row) -> dict:
+    def refresh_people_state(self) -> int:
+        """Reload names, metadata, and role flags after a people/role edit."""
+        rows = self.reader.people()
+        self._sync_people_state(rows)
+        return len(rows)
+
+    def _role_info(self, role) -> dict:
+        value = str(role or "resident").strip().lower() or "resident"
+        found = self.roles.get(value)
+        if found is not None:
+            return found
+        return {
+            "slug": value,
+            "label": "Blocked" if value == "blocked" else value,
+            "alert": value == "blocked",
+            "builtin": False,
+        }
+
+    def _person_meta(self, row) -> dict:
+        role = self._role_info(row.get("role"))
         return {
             "id": int(row["id"]),
             "name": row.get("name") or "",
             "alias": row.get("alias"),
-            "role": row.get("role") or "resident",
+            "role": role["slug"],
+            "role_label": role["label"],
+            "role_alert": bool(role["alert"]),
             "enabled": bool(row.get("enabled", 1)),
             "notify_enabled": bool(row.get("notify_enabled", 1)),
             "watchlist": bool(row.get("watchlist", 0)),
@@ -398,6 +420,10 @@ class AppContext:
             entry["id"] = pid
             entry["name"] = name
             self.people_meta[pid] = entry
+        role = self._role_info(entry.get("role"))
+        entry["role"] = role["slug"]
+        entry["role_label"] = role["label"]
+        entry["role_alert"] = bool(role["alert"])
 
     def _read_photo(self, path: Path) -> Tuple[np.ndarray, bytes]:
         source = Path(path)
