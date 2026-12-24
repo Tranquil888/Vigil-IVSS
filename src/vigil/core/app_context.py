@@ -28,10 +28,16 @@ from ..analysis.rules import RuleEngine
 from ..analysis.unknowns import StrangerGrouper
 from ..model_manager import resolve_object_model_path
 from ..config.models import VigilConfig
-from ..secrets import SecretStore, resolve_camera_sources
+from ..secrets import (
+    SecretStore,
+    clear_unresolved_channel_secrets,
+    resolve_camera_sources,
+    unresolved_channel_secrets,
+)
 from .bus import EventBus
 from ..notify.notifier import Notifier
 from ..paths import (
+    cache_dir,
     data_dir,
     db_path,
     log_dir,
@@ -97,6 +103,23 @@ def _make_object_detector(config: VigilConfig, data_path: Path):
     )
 
 
+def _recording_signature(config: VigilConfig, data_path: Path):
+    return (
+        str(recordings_dir(config, data_path)),
+        str(cache_dir(config, data_path)),
+        str(config.capture.open_timeout_ms),
+        tuple(
+            (
+                camera.id,
+                bool(camera.enabled),
+                camera.source,
+                repr(config.record_for(camera).model_dump(mode="json")),
+            )
+            for camera in config.cameras
+        ),
+    )
+
+
 def _liveness_signature(config: VigilConfig, data_path: Path):
     return (
         config.liveness.model_dump(mode="json"),
@@ -149,6 +172,13 @@ class AppContext:
                     "camera secrets loaded",
                     extra={"event": "secrets.loaded", "detail": resolved},
                 )
+            missing_channel = clear_unresolved_channel_secrets(config)
+            if missing_channel:
+                log.error(
+                    "notification channel secrets are missing and will be disabled: %s"
+                    % ", ".join(missing_channel),
+                    extra={"event": "secrets.missing_channel"},
+                )
         except Exception:
             log.exception("camera secrets could not be read")
 
@@ -181,6 +211,7 @@ class AppContext:
                     extra={"event": "privacy.embedding_cipher_failed"},
                 )
         self.embeddings = EmbeddingStore(self.database.engine, cipher=cipher)
+        self.cluster_store.cipher = cipher
         self.people_store = PeopleStore(self.database.engine)
 
         self._injected_backend = backend is not None
@@ -251,10 +282,12 @@ class AppContext:
             object_detector=self.object_detector,
             rule_engine=RuleEngine(config),
             liveness_checker=self.liveness_checker,
+            cipher=cipher,
         )
-        link_base = (
-            "http://%s" % config.api.listen if config.api.enabled else ""
-        )
+        link_base = ""
+        if config.api.enabled:
+            scheme = "https" if config.api.tls_cert else "http"
+            link_base = "%s://%s" % (scheme, config.api.listen)
         self.notifier = Notifier(
             bus=self.bus,
             config=config.notify,
@@ -270,7 +303,9 @@ class AppContext:
             config,
             self.data_path,
             store=self.recording_store,
+            bus=self.bus,
         )
+        self._recording_signature = _recording_signature(config, self.data_path)
         self.storage_manager = StorageManager(
             self.recording_store,
             recordings_dir(config, self.data_path),
@@ -311,6 +346,12 @@ class AppContext:
         except Exception as err:
             log.exception("camera secrets could not be read on reload")
             raise ConfigError("camera secrets could not be read: %s" % err) from err
+        missing_channel = unresolved_channel_secrets(fresh)
+        if missing_channel:
+            raise ConfigError(
+                "no stored notification secret for: %s"
+                % ", ".join(missing_channel)
+            )
         missing = [
             camera.id for camera in fresh.cameras if camera.source == "vault"
         ]
@@ -431,14 +472,19 @@ class AppContext:
             self.config.rules,
         )
         self.notifier.set_link_base(
-            "http://%s" % self.config.api.listen
+            ("%s://%s" % ("https" if self.config.api.tls_cert else "http", self.config.api.listen))
             if self.config.api.enabled
             else ""
         )
         self.snapshots.jpeg_quality = int(self.config.storage.snapshot_jpeg_quality)
         self.db_writer.set_retention_days(self.config.storage.event_retention_days)
         root = recordings_dir(self.config, self.data_path)
-        self.recordings.reconfigure(self.config)
+        recording_signature = _recording_signature(self.config, self.data_path)
+        if recording_signature != self._recording_signature:
+            self.recordings.reconfigure(self.config)
+            self._recording_signature = recording_signature
+        else:
+            self.recordings.config = self.config
         self.storage_manager.reconfigure(self.config, root=root)
         self.clips.root = root
         # A live config edit can enable recording after startup. StorageManager

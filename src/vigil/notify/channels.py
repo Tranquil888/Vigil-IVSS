@@ -10,6 +10,7 @@ import ipaddress
 import json
 import smtplib
 import socket
+import ssl
 import threading
 import time
 import urllib.error
@@ -45,6 +46,14 @@ def _forbidden_address(address, allow_private: bool) -> bool:
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         if _forbidden_address(address.ipv4_mapped, allow_private):
             return True
+    # Cloud metadata endpoints are always denied, even when private LAN
+    # notifications are allowed.
+    if isinstance(address, ipaddress.IPv4Address):
+        if str(address) in ("169.254.169.254", "100.100.100.200"):
+            return True
+    if isinstance(address, ipaddress.IPv6Address):
+        if str(address).lower() in ("fd00:ec2::254",):
+            return True
     if address.is_link_local or address.is_unspecified or address.is_multicast:
         return True
     if not allow_private and (
@@ -52,6 +61,47 @@ def _forbidden_address(address, allow_private: bool) -> bool:
     ):
         return True
     return False
+
+
+def _validate_host(host: str, port: int) -> None:
+    cleaned = str(host or "").strip().rstrip(".").lower()
+    if not cleaned:
+        raise ChannelError("missing_host")
+    if cleaned in _METADATA_HOSTS or cleaned.endswith(".metadata.google.internal"):
+        raise ChannelError("unsafe_host")
+    try:
+        address = ipaddress.ip_address(cleaned)
+    except ValueError:
+        address = None
+    if address is not None:
+        if _forbidden_address(address, True):
+            raise ChannelError("unsafe_address")
+        return
+    try:
+        infos = socket.getaddrinfo(cleaned, int(port), type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        infos = []
+    for info in infos:
+        try:
+            raw = str(info[4][0]).split("%", 1)[0]
+            resolved = ipaddress.ip_address(raw)
+        except (IndexError, TypeError, ValueError):
+            continue
+        if _forbidden_address(resolved, True):
+            raise ChannelError("unsafe_address")
+
+
+def _read_capped(response, limit: int = 64 * 1024) -> None:
+    read = getattr(response, "read", None)
+    if not callable(read):
+        return
+    try:
+        try:
+            read(limit)
+        except TypeError:
+            read()
+    except Exception:
+        pass
 
 
 def validate_outbound_url(url: str, allow_private: bool = True) -> str:
@@ -237,12 +287,7 @@ def _http_request(
             if status is None:
                 getcode = getattr(response, "getcode", None)
                 status = getcode() if callable(getcode) else 200
-            read = getattr(response, "read", None)
-            if callable(read):
-                try:
-                    read()
-                except Exception:
-                    pass
+            _read_capped(response)
             _close_response(response)
             try:
                 code = int(status or 0)
@@ -425,6 +470,23 @@ class SmtpChannel:
             return DeliveryResult("failed", "invalid_message", 0, error)
 
         port = int(config.smtp_port or 587)
+        try:
+            _validate_host(host, port)
+        except ChannelError as err:
+            return DeliveryResult("failed", "unsafe_host", 0, str(err))
+        tls_context = None
+        if bool(config.smtp_tls):
+            try:
+                tls_context = ssl.create_default_context()
+            except Exception:
+                try:
+                    import certifi
+
+                    tls_context = ssl.create_default_context(cafile=certifi.where())
+                except Exception:
+                    tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    tls_context.check_hostname = True
+                    tls_context.verify_mode = ssl.CERT_REQUIRED
         use_ssl = bool(config.smtp_tls) and (
             port == 465 or not bool(config.smtp_starttls)
         )
@@ -442,10 +504,25 @@ class SmtpChannel:
             attempts = attempt
             server = None
             try:
-                factory = smtplib.SMTP_SSL if use_ssl else smtplib.SMTP
-                server = factory(host, port, timeout=timeout)
+                if use_ssl:
+                    try:
+                        server = smtplib.SMTP_SSL(
+                            host, port, timeout=timeout, context=tls_context
+                        )
+                    except TypeError:
+                        # Minimal test doubles may not accept context; real
+                        # smtplib.SMTP_SSL always does.
+                        server = smtplib.SMTP_SSL(host, port, timeout=timeout)
+                else:
+                    server = smtplib.SMTP(host, port, timeout=timeout)
                 if use_starttls:
-                    server.starttls()
+                    if tls_context is not None:
+                        try:
+                            server.starttls(context=tls_context)
+                        except TypeError:
+                            server.starttls()
+                    else:
+                        server.starttls()
                 if config.smtp_user:
                     server.login(
                         str(config.smtp_user), str(config.smtp_password or "")
@@ -491,6 +568,10 @@ class MqttChannel:
         topic = str(config.mqtt_topic or "").strip()
         if not host or not topic:
             return DeliveryResult("unavailable", "missing_config")
+        try:
+            _validate_host(host, int(config.mqtt_port or 1883))
+        except ChannelError as err:
+            return DeliveryResult("failed", "unsafe_host", 0, str(err))
         try:
             mqtt_client = importlib.import_module("paho.mqtt.client")
         except ImportError:

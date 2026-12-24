@@ -157,9 +157,15 @@ class OnvifClient:
             self._password_manager.add_password(
                 None, self.device_url, self._username, self._password
             )
+        self._allowed_origins = {
+            origin
+            for origin in (_origin(self.base_url), _origin(self.device_url))
+            if origin is not None
+        }
         handlers = [
             urllib.request.HTTPDigestAuthHandler(self._password_manager),
             urllib.request.HTTPBasicAuthHandler(self._password_manager),
+            _NoRedirectHandler(),
         ]
         if self.tls:
             handlers.append(
@@ -180,6 +186,8 @@ class OnvifClient:
     def _call(self, url: str, body_xml: str):
         if not url:
             raise OnvifError("ONVIF service URL is missing")
+        if _origin(url) not in self._allowed_origins:
+            raise OnvifError("ONVIF service URL points to a different host")
         data = body_xml.encode("utf-8") if isinstance(body_xml, str) else bytes(body_xml)
         headers = {
             "Content-Type": "application/soap+xml; charset=utf-8",
@@ -207,7 +215,14 @@ class OnvifClient:
             message = self._sanitize(str(reason))
             raise OnvifError("ONVIF request failed: %s" % message) from None
         try:
-            payload = response.read()
+            try:
+                payload = response.read(_MAX_RESPONSE_BYTES + 1)
+            except TypeError:
+                payload = response.read()
+            if len(payload) > _MAX_RESPONSE_BYTES:
+                raise OnvifError("ONVIF response is too large")
+        except OnvifError:
+            raise
         except (OSError, ValueError) as exc:
             message = self._sanitize(str(exc))
             raise OnvifError("ONVIF response read failed: %s" % message) from None
@@ -466,6 +481,25 @@ __all__ = [
 ]
 
 _DEFAULT_CLIENT_CLASS = OnvifClient
+_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise OnvifError("ONVIF redirects are refused")
+
+
+def _origin(url: str):
+    try:
+        parsed = urlsplit(str(url))
+        scheme = parsed.scheme.lower()
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+        if port is None:
+            port = 443 if scheme == "https" else 80
+        return (scheme, host, int(port))
+    except (ValueError, TypeError):
+        return None
 
 
 def _client_class():

@@ -311,6 +311,7 @@ class CameraRecorder(threading.Thread):
         capture_factory: Optional[Callable[[str], object]] = None,
         clock: Callable[[], float] = time.time,
         backoff_s: float = 0.5,
+        gate: Optional[Callable[[], bool]] = None,
     ) -> None:
         super().__init__(
             name="vigil-record-%s" % camera.id, daemon=True
@@ -324,6 +325,7 @@ class CameraRecorder(threading.Thread):
         self._on_segment = on_segment
         self._capture_factory = capture_factory
         self._clock = clock
+        self._gate = gate
         self._backoff_s = max(0.05, float(backoff_s))
         self._stop_event = threading.Event()
         self.backend = backend_status(record_config, record_config, ffmpeg_bin)
@@ -356,8 +358,12 @@ class CameraRecorder(threading.Thread):
             self._state = state
             self._reason = reason
 
+    def request_stop(self) -> None:
+        self._stop_event.set()
+
     def stop(self, timeout: float = 5.0) -> None:
         self._stop_event.set()
+        self._stop_timeout = max(0.1, float(timeout))
         if self.is_alive() and threading.current_thread() is not self:
             self.join(timeout)
 
@@ -457,6 +463,10 @@ class CameraRecorder(threading.Thread):
                 if not ok or frame is None:
                     break
                 now = float(self._clock())
+                if self._gate is not None and not self._gate():
+                    if writer.active:
+                        writer.close(now=now)
+                    continue
                 writer.write(frame, now)
                 with self._state_lock:
                     self.frames += 1
@@ -522,7 +532,7 @@ class CameraRecorder(threading.Thread):
             command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )
         try:
             while process.poll() is None and not self._stop_event.is_set():
@@ -532,18 +542,12 @@ class CameraRecorder(threading.Thread):
             if process.poll() is None:
                 process.terminate()
                 try:
-                    process.wait(timeout=3)
+                    process.wait(timeout=min(1.0, max(0.2, self._stop_timeout)))
                 except Exception:
                     process.kill()
             self._finalize_ffmpeg_cache(pattern, force=True)
         if process.returncode not in (0, None) and not self._stop_event.is_set():
-            stderr = b""
-            try:
-                stderr = process.stderr.read() if process.stderr else b""
-            except Exception:
-                pass
-            reason = redact_text(stderr.decode("utf-8", "replace").strip())[:300]
-            self._set_state("error", reason or "ffmpeg exited with %s" % process.returncode)
+            self._set_state("error", "ffmpeg exited with code %s" % process.returncode)
             with self._state_lock:
                 self.errors += 1
 
@@ -720,9 +724,14 @@ class RecordingManager:
         store: Optional[RecordingStore] = None,
         recorder_factory: Optional[Callable[..., CameraRecorder]] = None,
         ffmpeg_bin: Optional[str] = None,
+        bus=None,
     ) -> None:
         self.config = config
         self.data_path = Path(data_path)
+        self._bus = bus
+        self._queue = bus.subscribe(1024) if bus is not None else None
+        self._activity_lock = threading.Lock()
+        self._activity = {}
         self._own_engine = None
         if store is None:
             self._own_engine = create_schema(
@@ -744,6 +753,40 @@ class RecordingManager:
     def cache_root(self) -> Path:
         return cache_dir(self.config, self.data_path)
 
+    def _drain_activity(self) -> None:
+        if self._queue is None:
+            return
+        while True:
+            record = self._queue.get(timeout=0)
+            if record is None:
+                break
+            camera_id = getattr(record, "camera_id", None)
+            event_type = str(getattr(record, "type", "") or "")
+            ts = getattr(record, "ts_end", None) or getattr(record, "ts_start", None)
+            if not camera_id or ts is None:
+                continue
+            with self._activity_lock:
+                self._activity[(camera_id, "motion" if event_type == "motion" else "event")] = max(
+                    float(ts), float(self._activity.get((camera_id, "motion" if event_type == "motion" else "event"), 0.0))
+                )
+
+    def _should_record(self, camera_id: str, mode: str) -> bool:
+        if mode in ("continuous", "", None):
+            return True
+        if mode == "off":
+            return False
+        self._drain_activity()
+        now = time.time()
+        window = 10.0
+        with self._activity_lock:
+            motion_ts = self._activity.get((camera_id, "motion"), 0.0)
+            event_ts = self._activity.get((camera_id, "event"), 0.0)
+        if mode == "motion":
+            return now - motion_ts <= window
+        if mode == "event":
+            return now - event_ts <= window
+        return True
+
     def _build(self) -> None:
         self._recorders = []
         factory = self._recorder_factory or CameraRecorder
@@ -751,18 +794,28 @@ class RecordingManager:
             if not camera.enabled:
                 continue
             record_config = self.config.record_for(camera)
-            status = backend_status(record_config, record_config, self._ffmpeg_bin)
+            effective = record_config
+            if record_config.mode in ("motion", "event"):
+                # Gate-capable recording uses the frame writer so motion/event
+                # modes do not record continuously; stream copy stays for
+                # continuous mode.
+                effective = record_config.model_copy(update={"codec": "h264"})
+            status = backend_status(effective, effective, self._ffmpeg_bin)
             if not status.available:
                 continue
+            gate = None
+            if effective.mode in ("motion", "event"):
+                gate = lambda cid=camera.id, mode=effective.mode: self._should_record(cid, mode)
             self._recorders.append(
                 factory(
                     self.config,
                     camera,
-                    record_config,
+                    effective,
                     self.recordings_root,
                     self.cache_root,
                     ffmpeg_bin=self._ffmpeg_bin,
                     on_segment=self._on_segment,
+                    gate=gate,
                 )
             )
 
@@ -803,10 +856,16 @@ class RecordingManager:
         self._running = False
         if not self._recorders:
             return
-        share = max(0.1, float(timeout) / max(1, len(self._recorders)))
+        deadline = time.monotonic() + max(0.1, float(timeout))
         for recorder in self._recorders:
             try:
-                recorder.stop(share)
+                recorder.request_stop()
+            except Exception:
+                log.exception("recording worker stop request failed")
+        for recorder in self._recorders:
+            try:
+                remaining = max(0.05, deadline - time.monotonic())
+                recorder.stop(remaining)
             except Exception:
                 log.exception("recording worker stop failed")
 

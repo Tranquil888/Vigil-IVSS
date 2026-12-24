@@ -7,6 +7,7 @@ import hmac
 import json
 import re
 import secrets
+import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
@@ -122,6 +123,10 @@ class AuthStore:
     def __init__(self, engine: Engine, clock: Callable[[], float] = time.time) -> None:
         self.engine = engine
         self._clock = clock
+        self._touch_lock = threading.Lock()
+        self._last_session_touch: Dict[str, float] = {}
+        self._last_key_touch: Dict[int, float] = {}
+        self._session_creates = 0
 
     def _now(self) -> float:
         return float(self._clock())
@@ -223,6 +228,28 @@ class AuthStore:
                 )
             )
 
+    def enabled_admin_count(self, conn=None) -> int:
+        stmt = (
+            select(user_table.c.id)
+            .where(user_table.c.role == "admin", user_table.c.enabled == 1)
+        )
+        if conn is not None:
+            return len(conn.execute(stmt).all())
+        with self.engine.connect() as local:
+            return len(local.execute(stmt).all())
+
+    def _guard_last_admin(self, conn, user_id: int, *, removing: bool) -> None:
+        row = conn.execute(
+            select(user_table.c.role, user_table.c.enabled).where(
+                user_table.c.id == int(user_id)
+            )
+        ).first()
+        if row is None:
+            return
+        is_enabled_admin = row.role == "admin" and bool(row.enabled)
+        if removing and is_enabled_admin and self.enabled_admin_count(conn) <= 1:
+            raise ValueError("cannot remove the last enabled administrator")
+
     def set_role(self, user_id: int, role: str) -> None:
         role_value = self._validate_role(role)
         with self.engine.begin() as conn:
@@ -306,6 +333,13 @@ class AuthStore:
                     user_agent=(str(user_agent)[:512] if user_agent else None),
                 )
             )
+            self._session_creates += 1
+            if self._session_creates % 100 == 0:
+                conn.execute(
+                    delete(session_table).where(
+                        session_table.c.expires_at <= now
+                    )
+                )
         return {
             "token": token,
             "csrf_token": csrf,
@@ -318,7 +352,7 @@ class AuthStore:
             return None
         key = _token_hash(token)
         now = self._now()
-        with self.engine.begin() as conn:
+        with self.engine.connect() as conn:
             row = conn.execute(
                 select(
                     session_table.c.user_id,
@@ -333,20 +367,30 @@ class AuthStore:
                 .join(user_table, user_table.c.id == session_table.c.user_id)
                 .where(session_table.c.token_hash == key)
             ).first()
-            if row is None:
-                return None
-            if row.expires_at <= now or not bool(row.enabled):
+        if row is None:
+            return None
+        if row.expires_at <= now or not bool(row.enabled):
+            with self.engine.begin() as conn:
                 conn.execute(
                     delete(session_table).where(
                         session_table.c.token_hash == key
                     )
                 )
-                return None
-            conn.execute(
-                update(session_table)
-                .where(session_table.c.token_hash == key)
-                .values(last_seen_at=now)
-            )
+            return None
+        # Throttle last_seen writes so read-heavy polling does not turn every
+        # request into a SQLite write transaction.
+        with self._touch_lock:
+            previous = self._last_session_touch.get(key)
+            touch = previous is None or now - previous >= 60.0
+            if touch:
+                self._last_session_touch[key] = now
+        if touch:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    update(session_table)
+                    .where(session_table.c.token_hash == key)
+                    .values(last_seen_at=now)
+                )
         return {
             "user_id": int(row.user_id),
             "username": row.username,
@@ -428,19 +472,26 @@ class AuthStore:
         if not token:
             return None
         now = self._now()
-        with self.engine.begin() as conn:
+        with self.engine.connect() as conn:
             row = conn.execute(
                 select(api_key).where(api_key.c.key_hash == _token_hash(token))
             ).first()
-            if row is None or row.revoked_at is not None:
-                return None
-            if row.expires_at is not None and float(row.expires_at) <= now:
-                return None
-            conn.execute(
-                update(api_key)
-                .where(api_key.c.id == row.id)
-                .values(last_used_at=now)
-            )
+        if row is None or row.revoked_at is not None:
+            return None
+        if row.expires_at is not None and float(row.expires_at) <= now:
+            return None
+        with self._touch_lock:
+            previous = self._last_key_touch.get(int(row.id))
+            touch = previous is None or now - previous >= 60.0
+            if touch:
+                self._last_key_touch[int(row.id)] = now
+        if touch:
+            with self.engine.begin() as conn:
+                conn.execute(
+                    update(api_key)
+                    .where(api_key.c.id == row.id)
+                    .values(last_used_at=now)
+                )
         scopes = []
         if row.scopes:
             try:

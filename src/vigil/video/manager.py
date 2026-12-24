@@ -71,9 +71,9 @@ class CameraManager:
             self._supervisors.append(
                 CameraSupervisor(
                     camera=camera,
-                    capture_config=config.capture,
+                    capture_config=config.capture_for(camera),
                     motion_config=config.motion_for(camera),
-                    inference_config=config.inference,
+                    inference_config=config.inference_for(camera),
                     display=self._display[camera.id],
                     motion_queue=self._motion_queues[camera.id],
                     inference_queue=self.inference_queue,
@@ -102,6 +102,9 @@ class CameraManager:
                     if camera.motion is not None
                     else None,
                     repr([zone.model_dump(mode="json") for zone in camera.zones]),
+                    repr(self.config.motion_for(camera).model_dump(mode="json")),
+                    repr(self.config.capture_for(camera).model_dump(mode="json")),
+                    repr(self.config.display_for(camera).model_dump(mode="json")),
                 )
             )
         return (

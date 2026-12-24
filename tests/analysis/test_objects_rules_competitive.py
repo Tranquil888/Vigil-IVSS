@@ -202,8 +202,9 @@ def test_model_manager_list_verify_fetch_and_remove(tmp_path):
     )
     assert installed["ok"] is True
     assert model_file.read_bytes() == payload
-    assert (tmp_path / "MODEL.LICENSE.txt").is_file()
-    assert "audit" in (tmp_path / "MODEL.LICENSE.txt").read_text(encoding="utf-8").lower()
+    notice = tmp_path / "ssd_mobilenet_v2.onnx.LICENSE.txt"
+    assert notice.is_file()
+    assert "audit" in notice.read_text(encoding="utf-8").lower()
 
     # Wrong hash leaves no final model file.
     other = tmp_path / "other"

@@ -378,10 +378,27 @@ def cmd_people_export(config, data_path, args) -> int:
             )
             return 1
         images = reader.person_images(args.person_id)
+        import numpy as np
+
+        from ..config.loader import resolve_data_dir
+        from ..secrets import SecretStore
+        from ..storage.crypto import EmbeddingCipher
+
+        cipher = None
+        if getattr(config.privacy, "encrypt_embeddings", False):
+            try:
+                cipher = EmbeddingCipher(
+                    SecretStore(resolve_data_dir(config, data_path))
+                )
+            except Exception:
+                cipher = None
         embeddings = []
         for row in reader.embeddings(args.person_id):
             try:
-                vector = [float(value) for value in __import__("numpy").frombuffer(row["vector"], dtype="<f4")]
+                blob = row["vector"]
+                if cipher is not None:
+                    blob = cipher.decrypt(blob)
+                vector = [float(value) for value in np.frombuffer(blob, dtype="<f4")]
             except Exception:
                 vector = []
             embeddings.append(
@@ -392,11 +409,7 @@ def cmd_people_export(config, data_path, args) -> int:
                     "vector": vector,
                 }
             )
-        events = [
-            row
-            for row in reader.events(limit=1000)
-            if row.get("person_id") == int(args.person_id)
-        ]
+        events = reader.events(limit=100000, person_id=int(args.person_id))
         payload = {
             "exported_at": time.time(),
             "person": _public_person(person),
@@ -428,7 +441,12 @@ def cmd_people_export(config, data_path, args) -> int:
         text = json.dumps(payload, indent=2, default=str)
         output = getattr(args, "output", None)
         if output:
-            Path(output).write_text(text + "\n", encoding="utf-8")
+            target = Path(output)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text + "\n", encoding="utf-8")
+            from ..permissions import private_file
+
+            private_file(target, 0o600)
             print("Exported person %d to %s." % (args.person_id, output))
         elif getattr(args, "json", False):
             print(text)

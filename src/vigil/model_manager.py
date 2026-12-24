@@ -135,13 +135,8 @@ def list_models(models_dir: Path) -> List[Dict[str, Any]]:
         path = _safe_filename(root, entry["filename"])
         if entry["kind"] == "insightface":
             pack_dir = path.parent
-            installed = (
-                path.is_file()
-                and (pack_dir / "w600k_mbf.onnx").is_file()
-                or (pack_dir / "w600k_r50.onnx").is_file()
-            )
-            if entry["pack"] == "buffalo_l":
-                installed = path.is_file() and (pack_dir / "w600k_r50.onnx").is_file()
+            recognizer = "w600k_r50.onnx" if entry["pack"] == "buffalo_l" else "w600k_mbf.onnx"
+            installed = path.is_file() and (pack_dir / recognizer).is_file()
         else:
             installed = path.is_file()
         item = dict(entry)
@@ -281,7 +276,7 @@ def fetch_model(
                 temp.unlink()
             except OSError:
                 pass
-    notice = final_path.parent / "MODEL.LICENSE.txt"
+    notice = final_path.with_name(final_path.name + ".LICENSE.txt")
     notice.write_text(
         "%s\n\nLicense: %s\nSource: %s\nSHA256: %s\n"
         % (name, entry.get("license"), chosen_url, chosen_sha),
@@ -312,7 +307,7 @@ def remove_model(name: str, models_dir: Path) -> Dict[str, Any]:
     elif path.is_file():
         path.unlink()
         removed = True
-    notice = path.parent / "MODEL.LICENSE.txt"
+    notice = path.with_name(path.name + ".LICENSE.txt")
     if notice.is_file():
         try:
             notice.unlink()

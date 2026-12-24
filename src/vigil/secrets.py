@@ -343,9 +343,22 @@ CHANNEL_SECRET_FIELDS = (
 CHANNEL_VAULT_PREFIX = "vault:"
 
 
+_SENSITIVE_HEADER_HINTS = ("auth", "token", "key", "secret", "cookie")
+
+
 def _channel_key(index: int, channel, field_name: str) -> str:
-    identity = channel.id or ("channel-%d" % index)
+    identity = channel.id or ("channel-%d" % (index + 1))
     return "channel:%s:%s" % (identity, field_name)
+
+
+def _channel_header_key(index: int, channel, header_name: str) -> str:
+    identity = channel.id or ("channel-%d" % (index + 1))
+    return "channel:%s:header:%s" % (identity, header_name)
+
+
+def _sensitive_header(name: str) -> bool:
+    lowered = str(name or "").lower()
+    return any(token in lowered for token in _SENSITIVE_HEADER_HINTS)
 
 
 def resolve_camera_sources(config: VigilConfig, store: SecretStore) -> int:
@@ -382,7 +395,55 @@ def resolve_camera_sources(config: VigilConfig, store: SecretStore) -> int:
                 )
                 continue
             setattr(channel, field_name, secret)
+        headers = getattr(channel, "headers", None) or {}
+        for header_name, header_value in list(headers.items()):
+            if not isinstance(header_value, str) or not header_value.startswith(
+                CHANNEL_VAULT_PREFIX
+            ):
+                continue
+            key = header_value[len(CHANNEL_VAULT_PREFIX) :]
+            secret = store.get(key)
+            if not secret:
+                log.warning(
+                    "no stored notification header secret for channel %s",
+                    channel.id or index,
+                    extra={"event": "secrets.missing_channel_header"},
+                )
+                continue
+            headers[header_name] = secret
     return resolved
+
+
+def unresolved_channel_secrets(config: VigilConfig) -> list:
+    missing = []
+    for index, channel in enumerate(config.notifications.channels):
+        label = channel.id or ("channel-%d" % (index + 1))
+        for field_name in CHANNEL_SECRET_FIELDS:
+            value = getattr(channel, field_name, "")
+            if isinstance(value, str) and value.startswith(CHANNEL_VAULT_PREFIX):
+                missing.append("%s.%s" % (label, field_name))
+        for header_name, header_value in (channel.headers or {}).items():
+            if isinstance(header_value, str) and header_value.startswith(
+                CHANNEL_VAULT_PREFIX
+            ):
+                missing.append("%s.header.%s" % (label, header_name))
+    return missing
+
+
+def clear_unresolved_channel_secrets(config: VigilConfig) -> list:
+    missing = unresolved_channel_secrets(config)
+    for channel in config.notifications.channels:
+        for field_name in CHANNEL_SECRET_FIELDS:
+            value = getattr(channel, field_name, "")
+            if isinstance(value, str) and value.startswith(CHANNEL_VAULT_PREFIX):
+                setattr(channel, field_name, "")
+        headers = channel.headers or {}
+        for header_name, header_value in list(headers.items()):
+            if isinstance(header_value, str) and header_value.startswith(
+                CHANNEL_VAULT_PREFIX
+            ):
+                headers[header_name] = ""
+    return missing
 
 
 def protect_channel_secrets(config: VigilConfig, store: SecretStore) -> int:
@@ -397,6 +458,16 @@ def protect_channel_secrets(config: VigilConfig, store: SecretStore) -> int:
             key = _channel_key(index, channel, field_name)
             store.set(key, value)
             setattr(channel, field_name, CHANNEL_VAULT_PREFIX + key)
+            protected += 1
+        headers = channel.headers or {}
+        for header_name, header_value in list(headers.items()):
+            if not isinstance(header_value, str) or not _sensitive_header(header_name):
+                continue
+            if not header_value or header_value.startswith(CHANNEL_VAULT_PREFIX):
+                continue
+            key = _channel_header_key(index, channel, header_name)
+            store.set(key, header_value)
+            headers[header_name] = CHANNEL_VAULT_PREFIX + key
             protected += 1
     return protected
 

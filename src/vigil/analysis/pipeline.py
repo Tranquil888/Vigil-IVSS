@@ -132,6 +132,7 @@ class InferenceWorker(threading.Thread):
         object_detector=None,
         rule_engine: Optional[RuleEngine] = None,
         liveness_checker=None,
+        cipher=None,
     ) -> None:
         super().__init__(name="vigil-inference", daemon=True)
         self._queue = queue
@@ -139,6 +140,7 @@ class InferenceWorker(threading.Thread):
         self._backend = backend
         self._object_detector = object_detector
         self._liveness_checker = liveness_checker
+        self._cipher = cipher
         self._rule_engine = (
             rule_engine if rule_engine is not None else RuleEngine(self._config)
         )
@@ -191,7 +193,8 @@ class InferenceWorker(threading.Thread):
         self._counters["frames"] += 1
         if frame.image is None:
             return []
-        tracker = self._tracker(frame.camera_id)
+        face_cfg = self._face_config_for(frame.camera_id, frame.wall_time)
+        tracker = self._tracker(frame.camera_id, face_cfg)
         now = float(frame.captured_at)
 
         # Close stale tracklets before matching, so a long gap can never be
@@ -220,9 +223,10 @@ class InferenceWorker(threading.Thread):
                 )
                 objects = []
         events.extend(self._object_events(frame, objects, detection_config))
-        events.extend(self._rule_events(frame, objects, detection_config))
 
-        detections = self._detect(frame, objects, detection_config)
+        detections = self._detect(
+            frame, objects, detection_config, face_cfg
+        )
         self._counters["faces"] += len(detections)
         tracks = tracker.update(detections, now)
 
@@ -240,9 +244,25 @@ class InferenceWorker(threading.Thread):
         track_states = [
             (track, self._state_for(frame, track)) for track in tracks
         ]
-        votes = self._observe_many(frame, track_states)
+        votes = self._observe_many(frame, track_states, face_cfg)
+        faces_for_rules = []
         for (track, state), vote in zip(track_states, votes):
             label, kind = self._label(vote, state)
+            if vote is not None:
+                face_kinds = {
+                    Decision.KNOWN: ("known_face", "known"),
+                    Decision.UNKNOWN: ("stranger", "unknown"),
+                    Decision.UNCERTAIN: ("uncertain_face", "uncertain"),
+                }.get(vote.decision, ())
+                if face_kinds:
+                    faces_for_rules.append(
+                        {
+                            "kind": face_kinds[0],
+                            "aliases": list(face_kinds),
+                            "rect": track.rect,
+                            "score": vote.distance,
+                        }
+                    )
             items.append(
                 OverlayItem(
                     camera_id=frame.camera_id,
@@ -252,6 +272,7 @@ class InferenceWorker(threading.Thread):
                     expires_at=0.0,
                 )
             )
+        events.extend(self._rule_events(frame, objects, detection_config, faces_for_rules))
 
         self._overlays.put(
             frame.camera_id,
@@ -421,14 +442,25 @@ class InferenceWorker(threading.Thread):
 
     # -- internals -----------------------------------------------------
 
-    def _tracker(self, camera_id: str) -> IouTracker:
+    def _face_config_for(self, camera_id: str, when: Optional[float] = None):
+        try:
+            camera = self._config.camera(camera_id)
+            return self._config.face_for(camera, when)
+        except Exception:
+            return self._face
+
+    def _tracker(self, camera_id: str, face_cfg=None) -> IouTracker:
+        cfg = face_cfg or self._face
         tracker = self._trackers.get(camera_id)
         if tracker is None:
             tracker = IouTracker(
-                iou_threshold=self._face.track_iou,
-                max_gap_s=self._face.track_max_gap_s,
+                iou_threshold=cfg.track_iou,
+                max_gap_s=cfg.track_max_gap_s,
             )
             self._trackers[camera_id] = tracker
+        else:
+            tracker.iou_threshold = float(cfg.track_iou)
+            tracker.max_gap_s = float(cfg.track_max_gap_s)
         return tracker
 
     def _detection_config_for(self, camera_id: str):
@@ -483,7 +515,11 @@ class InferenceWorker(threading.Thread):
         return events
 
     def _rule_events(
-        self, frame: Frame, objects: List[ObjectDetection], detection_config
+        self,
+        frame: Frame,
+        objects: List[ObjectDetection],
+        detection_config,
+        faces=None,
     ) -> List[EventRecord]:
         if self._rule_engine is None:
             return []
@@ -494,6 +530,7 @@ class InferenceWorker(threading.Thread):
                 float(frame.wall_time),
                 objects,
                 image_size=(width, height) if width and height else None,
+                faces=faces or (),
             )
         except Exception:
             self._counters["errors"] += 1
@@ -510,8 +547,15 @@ class InferenceWorker(threading.Thread):
             self._liveness_checker = checker
 
     def _detect(
-        self, frame: Frame, objects: Optional[List[ObjectDetection]] = None, detection_config=None
+        self,
+        frame: Frame,
+        objects: Optional[List[ObjectDetection]] = None,
+        detection_config=None,
+        face_cfg=None,
     ) -> List[Rect]:
+        face_cfg = face_cfg or self._face
+        if getattr(face_cfg, "detector", "") == "none":
+            return []
         if self._backend is None:
             return []
         if not getattr(getattr(self._backend, "status", None), "available", False):
@@ -531,7 +575,7 @@ class InferenceWorker(threading.Thread):
             and getattr(self._object_detector, "available", False)
         ):
             rects = person_gate(rects, objects or [], labels=("person",))
-        minimum = int(self._face.min_face_px)
+        minimum = int(face_cfg.min_face_px)
         return [
             rect
             for rect in rects
@@ -565,13 +609,17 @@ class InferenceWorker(threading.Thread):
         return self._observe_many(frame, [(track, state)])[0]
 
     def _observe_many(
-        self, frame: Frame, track_states: List[Tuple[Track, _TrackState]]
+        self,
+        frame: Frame,
+        track_states: List[Tuple[Track, _TrackState]],
+        face_cfg=None,
     ) -> List[Optional[ObservationVote]]:
+        face_cfg = face_cfg or self._face
         votes: List[Optional[ObservationVote]] = [None] * len(track_states)
         candidates = []
         for index, (track, state) in enumerate(track_states):
-            quality = assess_quality(frame.image, track.rect, self._face)
-            if quality.face_px < self._face.min_face_px_embed:
+            quality = assess_quality(frame.image, track.rect, face_cfg)
+            if quality.face_px < face_cfg.min_face_px_embed:
                 continue
             if self._backend is None or not getattr(self._backend, "can_embed", False):
                 state.detection_only = True
@@ -630,22 +678,25 @@ class InferenceWorker(threading.Thread):
         for (index, _track, state, quality), embedding in zip(candidates, embeddings):
             if embedding is None:
                 continue
-            vote = self._record_embedding(frame, state, quality, embedding)
+            vote = self._record_embedding(
+                frame, state, quality, embedding, face_cfg
+            )
             votes[index] = vote
         return votes
 
     def _record_embedding(
-        self, frame: Frame, state: _TrackState, quality, embedding
+        self, frame: Frame, state: _TrackState, quality, embedding, face_cfg=None
     ) -> ObservationVote:
-        scores = self._gallery.score(embedding, self._face.gallery_score)
-        vote = decide_observation(scores, self._face)
+        cfg = face_cfg or self._face
+        scores = self._gallery.score(embedding, cfg.gallery_score)
+        vote = decide_observation(scores, cfg)
         weight = float(quality.face_px * quality.face_px) * max(
             0.0, float(quality.score)
         )
         vote.weight = max(weight, 1e-6)
         state.votes.append(vote)
         state.votes.sort(key=lambda item: item.weight, reverse=True)
-        del state.votes[self._face.best_k :]
+        del state.votes[cfg.best_k :]
         if weight > state.best_weight:
             state.best_weight = weight
             state.best_image = frame.image
@@ -683,12 +734,17 @@ class InferenceWorker(threading.Thread):
             self._publish(events)
 
     def _finalise(self, state: _TrackState, events: List[EventRecord]) -> None:
-        if state.observations < self._face.min_tracklet_observations:
+        face_cfg = self._face_config_for(state.camera_id, state.last_wall)
+        if state.observations < face_cfg.min_tracklet_observations:
+            return
+        if state.liveness_rejected and not state.votes:
+            # Never turn a spoof-rejected face into a known/stranger event or
+            # enroll it into review queues.
             return
         if state.detection_only and not state.votes:
             decision = TrackletDecision(Decision.UNKNOWN)
         else:
-            decision = decide_tracklet(state.votes, self._face)
+            decision = decide_tracklet(state.votes, face_cfg)
         event_type = _EVENT_TYPES.get(decision.decision)
         if event_type is None:
             return
@@ -733,11 +789,14 @@ class InferenceWorker(threading.Thread):
                 assignment.first_seen,
             )
             if assignment.is_new:
+                centroid_blob = to_blob(assignment.centroid)
+                if self._cipher is not None:
+                    centroid_blob = self._cipher.encrypt(centroid_blob)
                 detail["unknown_cluster"] = {
                     "first_seen": assignment.first_seen,
                     "last_seen": assignment.last_seen,
                     "n_visits": assignment.n_visits,
-                    "centroid": to_blob(assignment.centroid),
+                    "centroid": centroid_blob,
                     "model_id": state.model_id or self._model_id(),
                 }
 

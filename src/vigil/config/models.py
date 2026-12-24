@@ -84,7 +84,7 @@ class ApiConfig(Section):
     tls_key: str = ""
     setup_token: str = ""
     trust_proxy: bool = False
-    max_body_bytes: int = Field(default=1_048_576, ge=1024, le=64 * 1024 * 1024)
+    max_body_bytes: int = Field(default=16 * 1024 * 1024, ge=1024, le=64 * 1024 * 1024)
 
     @field_validator("listen")
     @classmethod
@@ -346,9 +346,9 @@ class NotificationsConfig(Section):
     @model_validator(mode="after")
     def explicit_channel_ids_are_unique(self) -> "NotificationsConfig":
         seen = set()
-        for channel in self.channels:
+        for index, channel in enumerate(self.channels):
             if not channel.id:
-                continue
+                channel.id = "channel-%d" % (index + 1)
             if channel.id in seen:
                 raise ValueError("duplicate notification channel id %r" % channel.id)
             seen.add(channel.id)

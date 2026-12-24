@@ -17,17 +17,30 @@ from .schema import (
 
 
 class ClusterStore:
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, cipher=None) -> None:
         self.engine = engine
+        self.cipher = cipher
+
+    def _decode_centroid(self, blob: bytes) -> np.ndarray:
+        if self.cipher is not None:
+            blob = self.cipher.decrypt(blob)
+        return from_blob(blob)
+
+    def _encode_centroid(self, vector: np.ndarray) -> bytes:
+        blob = to_blob(vector)
+        if self.cipher is not None:
+            return self.cipher.encrypt(blob)
+        return blob
 
     @staticmethod
-    def _row(row) -> Dict[str, Any]:
+    def _row(row, *, include_vector: bool = False) -> Dict[str, Any]:
         item = dict(row._mapping)
-        if item.get("centroid") is not None:
-            item["centroid_vector"] = from_blob(item["centroid"]).copy()
+        blob = item.pop("centroid", None)
+        if include_vector and blob is not None:
+            item["centroid_vector"] = from_blob(blob).copy()
         return item
 
-    def list(self, limit: int = 100) -> List[Dict[str, Any]]:
+    def list(self, limit: int = 100, *, include_vectors: bool = False) -> List[Dict[str, Any]]:
         stmt = (
             select(unknown_cluster)
             .order_by(
@@ -36,7 +49,10 @@ class ClusterStore:
             .limit(max(1, min(1000, int(limit))))
         )
         with self.engine.connect() as conn:
-            rows = [self._row(row) for row in conn.execute(stmt)]
+            rows = [
+                self._row(row, include_vector=include_vectors)
+                for row in conn.execute(stmt)
+            ]
             for item in rows:
                 item["event_count"] = int(
                     conn.execute(
@@ -77,8 +93,8 @@ class ClusterStore:
                 raise ValueError("unknown cluster does not exist")
             if source.model_id != target.model_id:
                 raise ValueError("clusters use different embedding models")
-            source_vec = from_blob(source.centroid).astype(np.float32)
-            target_vec = from_blob(target.centroid).astype(np.float32)
+            source_vec = self._decode_centroid(source.centroid).astype(np.float32)
+            target_vec = self._decode_centroid(target.centroid).astype(np.float32)
             if source_vec.shape != target_vec.shape:
                 raise ValueError("cluster centroid dimensions do not match")
             source_weight = max(1, int(source.n_visits or 1))
@@ -99,7 +115,7 @@ class ClusterStore:
                 ),
                 "n_visits": int(source.n_visits or 0)
                 + int(target.n_visits or 0),
-                "centroid": to_blob(merged),
+                "centroid": self._encode_centroid(merged),
             }
             conn.execute(
                 update(unknown_cluster)

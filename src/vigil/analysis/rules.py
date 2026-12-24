@@ -98,32 +98,43 @@ class RuleEngine:
     def __init__(self, config_or_rules, zones: Optional[Dict[str, List[ZoneConfig]]] = None) -> None:
         if isinstance(config_or_rules, VigilConfig) or hasattr(config_or_rules, "rules"):
             config = config_or_rules
+            self._config = config
             self.rules: List[RuleConfig] = list(config.rules)
             self._zones: Dict[str, List[ZoneConfig]] = {
                 camera.id: list(camera.zones) for camera in config.cameras
             }
         else:
+            self._config = None
             self.rules = list(config_or_rules or [])
             self._zones = {
                 str(key): list(value or []) for key, value in (zones or {}).items()
             }
         self._inside: Dict[Tuple[str, str], bool] = {}
         self._loiter_start: Dict[Tuple[str, str], float] = {}
+        self._loiter_fired: Dict[Tuple[str, str], bool] = {}
+        self._count_active: Dict[Tuple[str, str], bool] = {}
         self._previous: Dict[Tuple[str, str], List[Point]] = {}
         self._last_fired: Dict[Tuple[str, str], float] = {}
 
     def reset(self, camera_id: Optional[str] = None) -> None:
+        stores = (
+            self._inside,
+            self._loiter_start,
+            self._loiter_fired,
+            self._count_active,
+            self._previous,
+            self._last_fired,
+        )
         if camera_id is None:
-            self._inside.clear()
-            self._loiter_start.clear()
-            self._previous.clear()
-            self._last_fired.clear()
+            for store in stores:
+                store.clear()
             return
-        for store in (self._inside, self._loiter_start, self._previous, self._last_fired):
+        for store in stores:
             for key in [item for item in store if item[0] == camera_id]:
                 store.pop(key, None)
 
     def reconfigure(self, config: VigilConfig) -> None:
+        self._config = config
         self.rules = list(config.rules)
         self._zones = {camera.id: list(camera.zones) for camera in config.cameras}
 
@@ -180,15 +191,12 @@ class RuleEngine:
         return result
 
     @staticmethod
-    def _matches(rule: RuleConfig, item: Dict[str, Any]) -> bool:
-        when = {str(token).lower() for token in rule.when}
-        if not when:
-            return True
-        label = item["label"]
-        aliases = {label, item["event_label"]}
+    def _aliases(item: Dict[str, Any]) -> set:
+        aliases = {item["label"], item["event_label"]}
         if item["event_label"] == "object":
             aliases.add("object")
-        return bool(when & aliases)
+        aliases.update(str(value).lower() for value in item.get("aliases", ()) or ())
+        return aliases
 
     def _zone_for(self, camera_id: str, name: str) -> Optional[ZoneConfig]:
         for zone in self._zones.get(camera_id, []):
@@ -215,6 +223,10 @@ class RuleEngine:
                 {
                     "label": kind,
                     "event_label": kind,
+                    "aliases": [
+                        str(value).lower()
+                        for value in (face.get("aliases") or ())
+                    ],
                     "rect": normalized,
                     "center": self._center(normalized),
                     "score": float(face.get("score") or 0.0),
@@ -226,6 +238,20 @@ class RuleEngine:
                 continue
             if rule.camera and rule.camera != camera_id:
                 continue
+            if self._config is not None:
+                try:
+                    camera = self._config.camera(camera_id)
+                except Exception:
+                    camera = None
+                if camera is not None:
+                    if rule.profile and self._config.active_profile(camera, now) != rule.profile:
+                        continue
+                    if rule.schedule:
+                        active = self._config.active_schedule(camera, now)
+                        schedules = self._config._all_schedules()
+                        named = schedules.get(rule.schedule)
+                        if active is None or named is None or active is not named:
+                            continue
             zone = None
             polygon: Optional[List[Point]] = None
             if rule.zone:
@@ -233,14 +259,29 @@ class RuleEngine:
                 if zone is None:
                     continue
                 polygon = [(float(x), float(y)) for x, y in zone.points]
-            matched = [item for item in items if self._matches(rule, item)]
+            candidate_items = items
             if polygon is not None:
-                matched = [
+                candidate_items = [
                     item
-                    for item in matched
+                    for item in items
                     if _point_in_polygon(item["center"], polygon)
                     and not bool(getattr(zone, "exclude", False))
                 ]
+            when = {str(token).lower() for token in rule.when if str(token).strip()}
+            if when:
+                present = set()
+                for item in candidate_items:
+                    present.update(self._aliases(item))
+                if not when.issubset(present):
+                    matched = []
+                else:
+                    matched = [
+                        item
+                        for item in candidate_items
+                        if self._aliases(item) & when
+                    ]
+            else:
+                matched = list(candidate_items)
             kind = rule.kind
             if kind is None:
                 if rule.line:
@@ -266,9 +307,11 @@ class RuleEngine:
             elif kind == "leave":
                 should_fire = previous_inside and not inside
             elif kind == "presence":
-                should_fire = inside
+                should_fire = inside and not previous_inside
             elif kind == "count":
-                should_fire = len(matched) >= max(1, int(rule.count_min))
+                count_active = len(matched) >= max(1, int(rule.count_min))
+                should_fire = count_active and not self._count_active.get(key, False)
+                self._count_active[key] = count_active
             elif kind == "loiter":
                 if inside:
                     started = self._loiter_start.get(key)
@@ -276,9 +319,13 @@ class RuleEngine:
                         started = now
                         self._loiter_start[key] = started
                     detail["loiter_s"] = now - started
-                    should_fire = (now - started) >= max(0.0, float(rule.loiter_s))
+                    threshold_met = (now - started) >= max(0.0, float(rule.loiter_s))
+                    should_fire = threshold_met and not self._loiter_fired.get(key, False)
+                    if should_fire:
+                        self._loiter_fired[key] = True
                 else:
                     self._loiter_start.pop(key, None)
+                    self._loiter_fired.pop(key, None)
             elif kind == "line" and rule.line:
                 line = [(float(x), float(y)) for x, y in rule.line]
                 current = [item["center"] for item in matched]

@@ -605,6 +605,129 @@ def test_cluster_review_promote_merge_and_privacy_delete(tmp_path):
         close_env(context, server)
 
 
+def test_review_regressions_cluster_vectors_env_token_json_camera_and_delete(tmp_path, monkeypatch):
+    camera = CameraConfig(
+        id="front",
+        name="Front",
+        source="rtsp://operator:s3cret@10.0.0.5/sub",
+    )
+    client, context, server, cfg, config_path = make_env(
+        tmp_path, cameras=[camera]
+    )
+    try:
+        setup_admin(client)
+        csrf = client.cookies["vigil_csrf"]
+        # Cluster list never serializes raw centroids or vectors.
+        from vigil.storage.embeddings import to_blob
+        from vigil.storage.schema import unknown_cluster as cluster_table, event as event_table
+
+        with context.database.engine.begin() as conn:
+            conn.execute(
+                cluster_table.insert().values(
+                    first_seen=1.0,
+                    last_seen=2.0,
+                    n_visits=1,
+                    centroid=to_blob([1.0, 0.0]),
+                    model_id="m",
+                )
+            )
+        status, _, body = client.get("/api/clusters")
+        assert status == 200
+        assert b"centroid" not in body
+        assert b"1.0, 0.0" not in body
+        # JSON config round-trip keeps camera credentials vaulted.
+        status, _, body = client.get("/api/config")
+        data = json.loads(body)
+        assert data["cameras"][0]["source"] == "vault"
+        payload = dict(data)
+        payload.pop("toml", None)
+        payload["face"]["min_votes"] = 3
+        status, _, body = client.post(
+            "/api/config", json_body=payload, headers={"X-CSRF-Token": csrf}
+        )
+        assert status == 200, body
+        assert context.config.face.min_votes == 3
+        assert "s3cret" in context.config.camera("front").source
+        assert "s3cret" not in config_path.read_text(encoding="utf-8")
+        # Environment-supplied setup token is never baked into config.toml.
+        monkeypatch.setenv("VIGIL__API__SETUP_TOKEN", "env-token-xyz")
+        context.config.api.setup_token = "env-token-xyz"
+        status, _, body = client.get("/api/config")
+        data = json.loads(body)
+        assert b"env-token-xyz" not in body
+        status, _, body = client.post(
+            "/api/config",
+            json_body={"toml": data["toml"]},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200, body
+        assert "env-token-xyz" not in config_path.read_text(encoding="utf-8")
+        # Numeric before filters events instead of silently deleting all.
+        with context.database.engine.begin() as conn:
+            conn.execute(
+                event_table.insert(),
+                [
+                    {"ts_start": 100.0, "camera_id": "front", "type": "motion"},
+                    {"ts_start": 200.0, "camera_id": "front", "type": "motion"},
+                ],
+            )
+        status, _, body = client.post(
+            "/api/events/delete",
+            json_body={"camera": "front", "before": 150},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200, body
+        assert json.loads(body)["deleted"] == 1
+        with context.database.engine.connect() as conn:
+            assert conn.exec_driver_sql("SELECT COUNT(*) FROM event").scalar() == 1
+    finally:
+        close_env(context, server)
+
+
+def test_review_regressions_header_secrets_and_last_admin(tmp_path):
+    kwargs = {
+        "notifications": {
+            "channels": [
+                {
+                    "id": "hook",
+                    "type": "webhook",
+                    "url": "https://example.test/hook",
+                    "headers": {"Authorization": "Bearer header-secret"},
+                }
+            ]
+        }
+    }
+    client, context, server, cfg, config_path = make_env(tmp_path, **kwargs)
+    try:
+        setup_admin(client)
+        csrf = client.cookies["vigil_csrf"]
+        status, _, body = client.get("/api/config")
+        assert b"header-secret" not in body
+        status, _, body = client.post(
+            "/api/config",
+            json_body={"toml": json.loads(body)["toml"]},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200, body
+        assert (
+            context.config.notifications.channels[0].headers["Authorization"]
+            == "Bearer header-secret"
+        )
+        assert "header-secret" not in config_path.read_text(encoding="utf-8")
+        # The last enabled administrator cannot be disabled via the API.
+        user = context.auth_store.verify("admin", "password123")
+        status, _, body = client.request(
+            "PATCH",
+            "/api/auth/users/%d" % user["id"],
+            json_body={"enabled": False},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 400
+        assert context.auth_store.verify("admin", "password123") is not None
+    finally:
+        close_env(context, server)
+
+
 def test_cli_setup_wizard_face_opt_in_and_opt_out(tmp_path):
     def run(argv):
         out, err = io.StringIO(), io.StringIO()

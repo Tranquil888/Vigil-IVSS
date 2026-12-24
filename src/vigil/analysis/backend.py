@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -178,6 +179,7 @@ class DlibBackend:
     ) -> None:
         self.models_dir = Path(models_dir)
         self.max_detect_side = int(max_detect_side)
+        self._lock = threading.RLock()
         self.status = probe_backend(
             FaceConfig(detector=detector, max_detect_side=max_detect_side),
             self.models_dir,
@@ -227,6 +229,10 @@ class DlibBackend:
     def detect(self, image: np.ndarray) -> List[Rect]:
         if self._detector is None or self._dlib is None:
             return []
+        with self._lock:
+            return self._detect_unlocked(image)
+
+    def _detect_unlocked(self, image: np.ndarray) -> List[Rect]:
         height, width = image.shape[:2]
         scale = min(1.0, float(self.max_detect_side) / float(max(width, height)))
         if scale < 1.0:
@@ -292,17 +298,22 @@ class DlibBackend:
     def landmarks(self, image: np.ndarray, rect: Rect) -> Optional[np.ndarray]:
         if self._shape is None or self._dlib is None:
             return None
-        x, y, width, height = rect
-        shape = self._shape(
-            image, self._dlib.rectangle(x, y, x + width, y + height)
-        )
-        return np.array(
-            [(point.x, point.y) for point in shape.parts()], dtype=np.float32
-        )
+        with self._lock:
+            x, y, width, height = rect
+            shape = self._shape(
+                image, self._dlib.rectangle(x, y, x + width, y + height)
+            )
+            return np.array(
+                [(point.x, point.y) for point in shape.parts()], dtype=np.float32
+            )
 
     def embed(self, image: np.ndarray, rect: Rect) -> Optional[np.ndarray]:
         if not self.can_embed or self._dlib is None:
             return None
+        with self._lock:
+            return self._embed_unlocked(image, rect)
+
+    def _embed_unlocked(self, image: np.ndarray, rect: Rect) -> Optional[np.ndarray]:
         x, y, width, height = rect
         rectangle = self._dlib.rectangle(x, y, x + width, y + height)
         try:

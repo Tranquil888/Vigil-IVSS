@@ -67,18 +67,28 @@ def _database(config, data_path):
     return Database(db_path(config, data_path)).create()
 
 
+def _cluster_store(config, database, data_path):
+    cipher = None
+    if getattr(getattr(config, "privacy", None), "encrypt_embeddings", False):
+        try:
+            from ..config.loader import resolve_data_dir
+            from ..secrets import SecretStore
+            from ..storage.crypto import EmbeddingCipher
+
+            cipher = EmbeddingCipher(SecretStore(resolve_data_dir(config, data_path)))
+        except Exception:
+            cipher = None
+    return ClusterStore(database.engine, cipher=cipher)
+
+
 def cmd_clusters_list(config, data_path, args) -> int:
     database = None
     try:
         database = _database(config, data_path)
-        rows = ClusterStore(database.engine).list(int(args.limit))
+        rows = _cluster_store(config, database, data_path).list(int(args.limit))
         payload = []
         for row in rows:
-            item = {key: value for key, value in row.items() if key != "centroid"}
-            item["centroid_vector"] = [
-                float(value) for value in row.get("centroid_vector", [])
-            ]
-            payload.append(item)
+            payload.append(dict(row))
         if getattr(args, "json", False):
             print(json.dumps(payload, indent=2, default=str))
         else:
@@ -107,7 +117,7 @@ def cmd_clusters_merge(config, data_path, args) -> int:
     database = None
     try:
         database = _database(config, data_path)
-        store = ClusterStore(database.engine)
+        store = _cluster_store(config, database, data_path)
         merged = store.merge(args.source, args.target)
         AuditStore(database.engine).record(
             "clusters.merge",
@@ -130,7 +140,7 @@ def cmd_clusters_promote(config, data_path, args) -> int:
     database = None
     try:
         database = _database(config, data_path)
-        clusters = ClusterStore(database.engine)
+        clusters = _cluster_store(config, database, data_path)
         if clusters.get(args.cluster_id) is None:
             print(
                 "Vigil: cluster %d does not exist." % args.cluster_id,
@@ -166,7 +176,7 @@ def cmd_clusters_split(config, data_path, args) -> int:
     database = None
     try:
         database = _database(config, data_path)
-        result = ClusterStore(database.engine).split(
+        result = _cluster_store(config, database, data_path).split(
             args.cluster_id, list(args.event_ids)
         )
         _emit(
@@ -191,7 +201,7 @@ def cmd_clusters_delete(config, data_path, args) -> int:
     database = None
     try:
         database = _database(config, data_path)
-        result = ClusterStore(database.engine).delete(
+        result = _cluster_store(config, database, data_path).delete(
             args.cluster_id,
             delete_events=not bool(args.keep_events),
             delete_snapshots=bool(args.delete_snapshots),

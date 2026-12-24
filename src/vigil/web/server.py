@@ -44,7 +44,12 @@ from ..export import csv_cell
 from ..licenses import license_report, third_party_licenses_text
 from ..paths import backups_dir, db_path, exports_dir, recordings_dir, snapshots_dir
 from ..permissions import private_dir
-from ..secrets import SecretError, resolve_camera_sources
+from ..secrets import (
+    SecretError,
+    has_credentials,
+    resolve_camera_sources,
+    unresolved_channel_secrets,
+)
 from ..storage.audit import AuditStore
 from ..storage.auth import AuthStore, has_permission
 from ..storage.clusters import ClusterStore
@@ -219,9 +224,27 @@ def _mask_config_dict(data: Dict[str, Any]) -> Dict[str, Any]:
     return masked
 
 
+def _env_setup_token() -> str:
+    import os
+
+    value = os.environ.get("VIGIL__API__SETUP_TOKEN")
+    if not value:
+        return ""
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        # tomllib-style quoted TOML string in env.
+        return text[1:-1]
+    return value
+
+
 def _restore_config_secrets(candidate: VigilConfig, previous: VigilConfig) -> None:
     if candidate.api.setup_token == MASKED_SECRET:
-        candidate.api.setup_token = previous.api.setup_token
+        env_token = _env_setup_token()
+        if previous.api.setup_token and previous.api.setup_token != env_token:
+            candidate.api.setup_token = previous.api.setup_token
+        else:
+            # Never bake an environment-supplied setup token into the file.
+            candidate.api.setup_token = ""
     old_channels = previous.notifications.channels
     for index, channel in enumerate(candidate.notifications.channels):
         old = None
@@ -250,6 +273,9 @@ class WebApp:
         self.config = config
         self.config_path = Path(config_path) if config_path else getattr(context, "config_path", None)
         self._lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self._jpeg_cache_lock = threading.Lock()
+        self._jpeg_cache: Dict[str, Tuple[int, bytes]] = {}
         self._limiter = LoginLimiter(
             threshold=config.auth.lockout_threshold,
             lockout_seconds=config.auth.lockout_seconds,
@@ -397,7 +423,9 @@ class WebApp:
         cookies = parse_cookies(headers.get("cookie"))
         client_ip = handler.client_address[0] if handler.client_address else ""
         if self.config.api.trust_proxy and headers.get("x-forwarded-for"):
-            client_ip = headers["x-forwarded-for"].split(",")[0].strip() or client_ip
+            # A trusted reverse proxy appends the connecting address; taking
+            # the right-most entry prevents client-controlled XFF spoofing.
+            client_ip = headers["x-forwarded-for"].split(",")[-1].strip() or client_ip
         scheme = "https" if isinstance(getattr(handler, "connection", None), ssl.SSLSocket) else "http"
         request = Request(
             method=method,
@@ -644,10 +672,10 @@ class WebApp:
         return False
 
     def _new_csrf(self, request: Request, response: Response) -> str:
-        token = request.cookies.get("vigil_csrf")
-        if not token:
-            token = secrets.token_urlsafe(24)
-            response.cookies.append(self._csrf_cookie(token))
+        # Issue a fresh server-generated token rather than trusting a
+        # client-supplied double-submit cookie.
+        token = secrets.token_urlsafe(24)
+        response.cookies.append(self._csrf_cookie(token))
         return token
 
     def _handle_setup(self, request: Request, needs_setup: bool) -> Response:
@@ -1308,7 +1336,17 @@ class WebApp:
         data = request.json_dict()
         camera = data.get("camera")
         person_id = data.get("person_id")
-        before = _parse_time(data.get("before") if isinstance(data.get("before"), str) else None) if data.get("before") is not None else None
+        raw_before = data.get("before")
+        before = None
+        if raw_before is not None:
+            if isinstance(raw_before, bool):
+                raise HTTPError(400, "invalid before value")
+            if isinstance(raw_before, (int, float)):
+                before = float(raw_before)
+            else:
+                before = _parse_time(str(raw_before))
+                if before is None:
+                    raise HTTPError(400, "invalid before value")
         if not camera and person_id is None and before is None:
             raise HTTPError(400, "at least one filter (camera, person_id, before) is required")
         from sqlalchemy import and_, delete
@@ -1365,7 +1403,7 @@ class WebApp:
                 deadline = time.monotonic() + 30.0
                 handler.wfile.write(b": connected\n\n")
                 handler.wfile.flush()
-                while time.monotonic() < deadline:
+                while time.monotonic() < deadline and not self.stop_event.is_set():
                     if queue is not None:
                         record = queue.get(timeout=1.0)
                         if isinstance(record, EventRecord):
@@ -1698,14 +1736,24 @@ class WebApp:
                 raise HTTPError(409, "camera id already exists")
             candidate.cameras.append(created)
             camera_id = created.id
-        # Validate secrets resolve, then persist through the vault-aware save.
-        source = data.get("source")
-        if source and "://" in str(source) and "@" in str(source):
+        # Persist through the vault-aware save; restore the previous vault
+        # value if validation/save fails so a rejected edit cannot rotate the
+        # stored credential.
+        try:
+            old_secret = self.context.secrets.get(camera_id)
+        except Exception:
+            old_secret = None
+        try:
+            self._save_config_model(candidate, request)
+        except Exception:
             try:
-                self.context.secrets.set(camera_id, str(source))
-            except Exception as err:
-                raise HTTPError(500, _safe_error("could not store camera secret: %s" % err))
-        self._save_config_model(candidate, request)
+                if old_secret is not None:
+                    self.context.secrets.set(camera_id, old_secret)
+                else:
+                    self.context.secrets.delete(camera_id)
+            except Exception:
+                pass
+            raise
         self._audit(request, "cameras.save", target=str(camera_id))
         try:
             saved = self._camera_summary(self.config.camera(camera_id))
@@ -1863,7 +1911,13 @@ class WebApp:
         start = _parse_time(request.query_one("start"))
         end = _parse_time(request.query_one("end"))
         limit_value = request.query_one("limit")
-        limit = max(1, min(2000, int(limit_value))) if limit_value else None
+        if limit_value:
+            try:
+                limit = max(1, min(2000, int(limit_value)))
+            except (TypeError, ValueError) as err:
+                raise HTTPError(400, "limit must be an integer") from err
+        else:
+            limit = None
         rows = self.recording_store.segments(
             camera, start, end, limit=limit, newest_first=limit is not None
         )
@@ -1933,7 +1987,8 @@ class WebApp:
         end = _parse_time(str(data.get("end")) if data.get("end") is not None else None)
         if not camera or start is None or end is None:
             raise HTTPError(400, "camera, start and end are required")
-        redact = bool(data.get("redact", False))
+        redact_value = data.get("redact", self.config.privacy.blur_export_default)
+        redact = redact_value if isinstance(redact_value, bool) else _bool(redact_value)
         out_dir = exports_dir(self.config, self.context.data_path)
         private_dir(out_dir)
         target = out_dir / ("clip-%s.mp4" % secrets.token_hex(8))
@@ -1980,6 +2035,39 @@ class WebApp:
         except KeyError:
             return None
 
+    def _jpeg_for_frame(self, camera_id: str, frame: Frame, quality: int = 80) -> Optional[bytes]:
+        image = getattr(frame, "image", None)
+        if image is None:
+            return None
+        key = id(image)
+        with self._jpeg_cache_lock:
+            cached = self._jpeg_cache.get(camera_id)
+            if cached is not None and cached[0] == key:
+                return cached[1]
+        work = image
+        try:
+            height, width = work.shape[:2]
+            if width > 640:
+                scale = 640.0 / float(width)
+                work = cv2.resize(
+                    work,
+                    (640, max(1, int(round(height * scale)))),
+                    interpolation=cv2.INTER_AREA,
+                )
+        except Exception:
+            work = image
+        ok, encoded = cv2.imencode(
+            ".jpg", work, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)]
+        )
+        if not ok:
+            return None
+        payload = encoded.tobytes()
+        with self._jpeg_cache_lock:
+            if len(self._jpeg_cache) > 64 and camera_id not in self._jpeg_cache:
+                self._jpeg_cache.pop(next(iter(self._jpeg_cache)), None)
+            self._jpeg_cache[camera_id] = (key, payload)
+        return payload
+
     def _api_snapshot_live(self, request, match, principal) -> Response:
         camera_id = str(match.group(1))
         if camera_id not in list(getattr(self.context.manager, "camera_ids", []) or []):
@@ -1987,10 +2075,10 @@ class WebApp:
         frame = self._latest_frame(camera_id)
         if frame is None or getattr(frame, "image", None) is None:
             raise HTTPError(503, "no frame is available yet")
-        ok, encoded = cv2.imencode(".jpg", frame.image, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
-        if not ok:
+        payload = self._jpeg_for_frame(camera_id, frame, quality=85)
+        if payload is None:
             raise HTTPError(500, "could not encode snapshot")
-        return Response(body=encoded.tobytes(), content_type="image/jpeg")
+        return Response(body=payload, content_type="image/jpeg")
 
     def _api_live_mjpeg(self, request, match, principal) -> Response:
         camera_id = str(match.group(1))
@@ -2004,14 +2092,11 @@ class WebApp:
             boundary = b"vigilframe"
             interval = 1.0 / fps
             try:
-                while True:
+                while not self.stop_event.is_set():
                     frame = self._latest_frame(camera_id)
                     if frame is not None and getattr(frame, "image", None) is not None:
-                        ok, encoded = cv2.imencode(
-                            ".jpg", frame.image, [int(cv2.IMWRITE_JPEG_QUALITY), 80]
-                        )
-                        if ok:
-                            payload = encoded.tobytes()
+                        payload = self._jpeg_for_frame(camera_id, frame, quality=78)
+                        if payload:
                             handler.wfile.write(
                                 b"--" + boundary + b"\r\nContent-Type: image/jpeg\r\n"
                                 b"Content-Length: " + str(len(payload)).encode() + b"\r\n\r\n"
@@ -2019,7 +2104,7 @@ class WebApp:
                             handler.wfile.write(payload)
                             handler.wfile.write(b"\r\n")
                             handler.wfile.flush()
-                    time.sleep(interval)
+                    self.stop_event.wait(interval)
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
 
@@ -2067,17 +2152,19 @@ class WebApp:
             cameras = int(request.query_one("cameras", "4") or 4)
             bitrate = float(request.query_one("bitrate_mbps", "2") or 2)
             days = float(request.query_one("days", "30") or 30)
+            audio = float(request.query_one("audio_bitrate_mbps", "0") or 0)
+            overhead = float(request.query_one("overhead_pct", "0") or 0)
         except ValueError as err:
-            raise HTTPError(400, "cameras, bitrate_mbps and days must be numbers") from err
-        if cameras < 0 or bitrate < 0 or days < 0:
+            raise HTTPError(400, "sizing inputs must be numbers") from err
+        if cameras < 0 or bitrate < 0 or days < 0 or audio < 0 or overhead < 0:
             raise HTTPError(400, "sizing inputs must not be negative")
         return _json_response(
             estimate(
                 cameras,
                 bitrate,
                 days,
-                audio_bitrate_mbps=float(request.query_one("audio_bitrate_mbps", "0") or 0),
-                overhead_pct=float(request.query_one("overhead_pct", "0") or 0),
+                audio_bitrate_mbps=audio,
+                overhead_pct=overhead,
             )
         )
 
@@ -2086,22 +2173,20 @@ class WebApp:
             self.config.model_dump(mode="json", exclude_none=True)
         )
         for camera in data.get("cameras", []):
-            if camera.get("source") and camera["source"] != "vault":
-                camera["source"] = redact_text(camera["source"])
+            source = camera.get("source")
+            if not source or source == "vault":
+                continue
+            if has_credentials(str(source)):
+                camera["source"] = "vault"
+            else:
+                camera["source"] = redact_text(str(source))
         data["toml"] = self._safe_config_toml()
         data["config_path"] = str(self.config_path or "")
         return _json_response(data)
 
     @staticmethod
     def _check_resolved_channel_secrets(candidate: VigilConfig) -> None:
-        missing = []
-        for channel in candidate.notifications.channels:
-            for field_name in _SECRET_FIELDS:
-                value = getattr(channel, field_name, "")
-                if isinstance(value, str) and value.startswith("vault:"):
-                    missing.append(
-                        "%s.%s" % (channel.id or channel.type, field_name)
-                    )
+        missing = unresolved_channel_secrets(candidate)
         if missing:
             raise HTTPError(
                 400,
@@ -2120,7 +2205,7 @@ class WebApp:
         try:
             with open(handle, "w", encoding="utf-8") as stream:
                 stream.write(text)
-            candidate = load_config(temp_path)
+            candidate = load_config(temp_path, env={})
         except ConfigError as err:
             raise HTTPError(400, _safe_error(str(err)))
         finally:
@@ -2170,6 +2255,12 @@ class WebApp:
             # JSON config input is convenient for automation/tests.
             try:
                 raw = json.loads(text)
+                if isinstance(raw, dict):
+                    raw = {
+                        key: value
+                        for key, value in raw.items()
+                        if key not in ("toml", "config_path")
+                    }
                 candidate = VigilConfig.model_validate(raw)
             except Exception as err:
                 raise HTTPError(400, _safe_error(str(err)))
@@ -2213,8 +2304,18 @@ class WebApp:
     def _api_user_update(self, request, match, principal) -> Response:
         user_id = int(match.group(1))
         data = request.json_dict()
-        if self.auth_store.get_user(user_id) is None:
+        existing = self.auth_store.get_user(user_id)
+        if existing is None:
             raise HTTPError(404, "user not found")
+        becomes_non_admin = "role" in data and str(data["role"]) != "admin"
+        becomes_disabled = "enabled" in data and not bool(data["enabled"])
+        if (
+            existing["role"] == "admin"
+            and existing["enabled"]
+            and (becomes_non_admin or becomes_disabled)
+            and self.auth_store.enabled_admin_count() <= 1
+        ):
+            raise HTTPError(400, "cannot remove the last enabled administrator")
         try:
             if "role" in data:
                 self.auth_store.set_role(user_id, str(data["role"]))
@@ -2231,7 +2332,18 @@ class WebApp:
         user_id = int(match.group(1))
         if user_id == int((principal.get("user") or {}).get("id") or 0):
             raise HTTPError(400, "cannot delete your own account")
-        self.auth_store.delete_user(user_id)
+        existing = self.auth_store.get_user(user_id)
+        if (
+            existing is not None
+            and existing["role"] == "admin"
+            and existing["enabled"]
+            and self.auth_store.enabled_admin_count() <= 1
+        ):
+            raise HTTPError(400, "cannot remove the last enabled administrator")
+        try:
+            self.auth_store.delete_user(user_id)
+        except ValueError as err:
+            raise HTTPError(400, _safe_error(str(err)))
         self._audit(request, "users.delete", target=str(user_id))
         return _json_response({"deleted": True, "id": user_id})
 
@@ -2327,9 +2439,10 @@ class WebApp:
         if path is None or not path.is_file():
             raise HTTPError(404, "backup not found")
         return Response(
-            body=path.read_bytes(),
+            file=path,
+            file_size=path.stat().st_size,
             content_type="application/octet-stream",
-            headers={"Content-Disposition": attachment_header(name)},
+            attachment=name,
         )
 
 
@@ -2579,6 +2692,10 @@ class WebServer(threading.Thread):
         self.serve_forever()
 
     def stop(self, timeout: float = 5.0) -> None:
+        try:
+            self.app.stop_event.set()
+        except Exception:
+            pass
         httpd = self._httpd
         if httpd is not None:
             try:

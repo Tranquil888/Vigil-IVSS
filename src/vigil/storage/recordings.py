@@ -274,6 +274,16 @@ class RecordingStore:
     ) -> List[Dict[str, Any]]:
         return self.segments(camera_id, start_ts, end_ts)
 
+    def segments_page(self, after_id: int = 0, limit: int = 500) -> List[Dict[str, Any]]:
+        stmt = (
+            select(recording_segment)
+            .where(recording_segment.c.id > int(after_id))
+            .order_by(recording_segment.c.id.asc())
+            .limit(max(1, int(limit)))
+        )
+        with self.engine.connect() as conn:
+            return [self._row(row) for row in conn.execute(stmt)]
+
     def exists(self, segment_id: int) -> bool:
         with self.engine.connect() as conn:
             row = conn.execute(
@@ -301,6 +311,7 @@ class StorageManager(threading.Thread):
         super().__init__(name="vigil-storage", daemon=True)
         self.store = store
         self.root = Path(root)
+        self._full_config = config if hasattr(config, "cameras") else None
         self.config = config.record if hasattr(config, "record") else config
         self._clock = clock
         self._free_space_fn = free_space_fn or shutil.disk_usage
@@ -331,6 +342,7 @@ class StorageManager(threading.Thread):
     def reconfigure(self, config, root: Optional[Path] = None) -> None:
         value = config.record if hasattr(config, "record") else config
         with self._lock:
+            self._full_config = config if hasattr(config, "cameras") else None
             self.config = value
             if root is not None:
                 self.root = Path(root)
@@ -447,16 +459,24 @@ class StorageManager(threading.Thread):
                 registered += 1
         return missing, registered
 
-    def _retention_days(self, row: Dict[str, Any]) -> float:
+    def _retention_days(self, row: Dict[str, Any], now: float = 0.0) -> float:
+        current = self.config
+        full = self._full_config
+        if full is not None:
+            try:
+                camera = full.camera(str(row.get("camera_id") or ""))
+                current = full.record_for(camera, now)
+            except Exception:
+                current = self.config
         if int(row.get("has_event") or 0):
             return max(
-                float(getattr(self.config, "event_days", 0.0)),
-                float(getattr(self.config, "detection_days", 0.0)),
-                float(getattr(self.config, "alert_days", 0.0)),
+                float(getattr(current, "event_days", 0.0)),
+                float(getattr(current, "detection_days", 0.0)),
+                float(getattr(current, "alert_days", 0.0)),
             )
         if int(row.get("has_motion") or 0):
-            return float(getattr(self.config, "motion_days", 0.0))
-        return float(getattr(self.config, "continuous_days", 0.0))
+            return float(getattr(current, "motion_days", 0.0))
+        return float(getattr(current, "continuous_days", 0.0))
 
     def cleanup_once(self, now: Optional[float] = None) -> Dict[str, int]:
         with self._lock:
@@ -478,19 +498,27 @@ class StorageManager(threading.Thread):
                 result["errors"] += 1
                 log.exception("storage orphan sync failed")
 
-            # Retention by per-segment flags and configured days.
-            for row in self.store.segments():
-                if int(row.get("locked") or 0):
-                    continue
-                days = self._retention_days(row)
-                if days > 0 and float(row.get("end_ts") or 0.0) >= stamp - days * 86400.0:
-                    continue
-                freed = self._delete_row(row)
-                if freed is None:
-                    result["errors"] += 1
-                else:
-                    result["deleted_retention"] += 1
-                    result["deleted_bytes"] += freed
+            # Retention by per-segment flags and configured days. Iterate in
+            # pages so millions of 64-camera segments do not load into RAM at
+            # once.
+            after_id = 0
+            while True:
+                page = self.store.segments_page(after_id, 500)
+                if not page:
+                    break
+                after_id = max(int(row["id"]) for row in page)
+                for row in page:
+                    if int(row.get("locked") or 0):
+                        continue
+                    days = self._retention_days(row, stamp)
+                    if days > 0 and float(row.get("end_ts") or 0.0) >= stamp - days * 86400.0:
+                        continue
+                    freed = self._delete_row(row)
+                    if freed is None:
+                        result["errors"] += 1
+                    else:
+                        result["deleted_retention"] += 1
+                        result["deleted_bytes"] += freed
 
             max_gb = float(getattr(self.config, "max_size_gb", 0.0) or 0.0)
             if max_gb > 0:
@@ -508,34 +536,43 @@ class StorageManager(threading.Thread):
                     result["deleted_quota"] += 1
                     result["deleted_bytes"] += freed
 
-            min_free_gb = float(getattr(self.config, "min_free_gb", 0.0) or 0.0)
-            if min_free_gb > 0:
-                self.root.mkdir(parents=True, exist_ok=True)
-                try:
-                    _total, _used, free = self._free_space_fn(self.root)
-                except OSError:
-                    free = 0
-                needed = int(min_free_gb * GB)
-                freed_total = 0
-                guard = 0
-                while int(free) + freed_total < needed and guard < 100000:
-                    guard += 1
-                    oldest = self.store.oldest(limit=1, unlocked_only=True)
-                    if not oldest:
-                        break
-                    freed = self._delete_row(oldest[0])
-                    if freed is None:
-                        result["errors"] += 1
-                        break
-                    freed_total += freed
-                    result["deleted_free_space"] += 1
-                    result["deleted_bytes"] += freed
+            free_result = self._enforce_free_space()
+            result["deleted_free_space"] += free_result.get("deleted_free_space", 0)
+            result["deleted_bytes"] += free_result.get("bytes", 0)
+            result["errors"] += free_result.get("errors", 0)
 
             self._totals["runs"] += 1
             self._totals["last_run"] = stamp
             for key in result:
                 self._totals[key] += result[key]
             return result
+
+    def _enforce_free_space(self) -> Dict[str, int]:
+        result = {"deleted_free_space": 0, "bytes": 0, "errors": 0}
+        min_free_gb = float(getattr(self.config, "min_free_gb", 0.0) or 0.0)
+        if min_free_gb <= 0:
+            return result
+        self.root.mkdir(parents=True, exist_ok=True)
+        try:
+            _total, _used, free = self._free_space_fn(self.root)
+        except OSError:
+            free = 0
+        needed = int(min_free_gb * GB)
+        freed_total = 0
+        guard = 0
+        while int(free) + freed_total < needed and guard < 100000:
+            guard += 1
+            oldest = self.store.oldest(limit=1, unlocked_only=True)
+            if not oldest:
+                break
+            freed = self._delete_row(oldest[0])
+            if freed is None:
+                result["errors"] += 1
+                break
+            freed_total += freed
+            result["deleted_free_space"] += 1
+            result["bytes"] += freed
+        return result
 
     def stats(self) -> Dict[str, Any]:
         with self._lock:
@@ -548,6 +585,7 @@ class StorageManager(threading.Thread):
 
     def run(self) -> None:
         next_cleanup = 0.0
+        next_free = 0.0
         while not self._stop_event.is_set():
             try:
                 self.drain_events()
@@ -555,6 +593,22 @@ class StorageManager(threading.Thread):
                 if now >= next_cleanup:
                     self.cleanup_once(now=now)
                     next_cleanup = now + self.interval_s
+                    next_free = now + min(self.interval_s, 30.0)
+                elif (
+                    float(getattr(self.config, "min_free_gb", 0.0) or 0.0) > 0
+                    and now >= next_free
+                ):
+                    # Emergency free-space pruning runs more often than the
+                    # hourly retention/index cleanup so a fast disk fill does
+                    # not wait a full hour.
+                    with self._lock:
+                        freed = self._enforce_free_space()
+                        self._totals["deleted_free_space"] += freed[
+                            "deleted_free_space"
+                        ]
+                        self._totals["deleted_bytes"] += freed["bytes"]
+                        self._totals["errors"] += freed["errors"]
+                    next_free = now + min(self.interval_s, 30.0)
                 wait = min(0.5, max(0.05, self.interval_s))
             except Exception:
                 log.exception("storage manager loop failed")
