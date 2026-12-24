@@ -138,6 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
     from .people import register_people_parser
     from .roles import register_roles_parser
 
+    from .models import register_models_parser
     from .setup import register_setup_parser
 
     register_roles_parser(sub, common)
@@ -145,6 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_events_parser(sub, common)
     register_licenses_parser(sub)
     register_setup_parser(sub, common)
+    register_models_parser(sub, common)
     return parser
 
 
@@ -270,5 +272,9 @@ def main(
         from .events import dispatch_events
 
         return dispatch_events(config, data_path, args)
+    if command == "models":
+        from .models import dispatch_models
+
+        return dispatch_models(config, data_path, args)
     parser.print_help()
     return 2

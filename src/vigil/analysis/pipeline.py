@@ -34,7 +34,9 @@ from .decisions import (
     decide_tracklet,
 )
 from .gallery import Gallery
+from .objects import ObjectDetection, event_label_for, person_gate
 from .quality import assess_quality
+from .rules import RuleEngine
 from .tracker import IouTracker, Track
 from .unknowns import StrangerGrouper
 
@@ -126,11 +128,18 @@ class InferenceWorker(threading.Thread):
         cameras: Optional[List[CameraConfig]] = None,
         names: Optional[Dict[int, str]] = None,
         clock=time.monotonic,
+        object_detector=None,
+        rule_engine: Optional[RuleEngine] = None,
     ) -> None:
         super().__init__(name="vigil-inference", daemon=True)
         self._queue = queue
         self._config = config or VigilConfig()
         self._backend = backend
+        self._object_detector = object_detector
+        self._rule_engine = (
+            rule_engine if rule_engine is not None else RuleEngine(self._config)
+        )
+        self._object_last: Dict[Tuple[str, str], float] = {}
         self._face = effective_face_config(self._config.face, self._model_id())
         self._gallery = gallery or Gallery()
         self._grouper = grouper or StrangerGrouper(
@@ -190,11 +199,41 @@ class InferenceWorker(threading.Thread):
             if state is not None:
                 self._finalise(state, events)
 
-        detections = self._detect(frame)
+        detection_config = self._detection_config_for(frame.camera_id)
+        objects: List[ObjectDetection] = []
+        if (
+            detection_config is not None
+            and detection_config.enabled
+            and self._object_detector is not None
+            and getattr(self._object_detector, "available", False)
+        ):
+            try:
+                objects = list(self._object_detector.detect(frame.image) or [])
+            except Exception:
+                self._counters["errors"] += 1
+                log.exception(
+                    "object detection failed",
+                    extra={"event": "objects.detect_failed"},
+                )
+                objects = []
+        events.extend(self._object_events(frame, objects, detection_config))
+        events.extend(self._rule_events(frame, objects, detection_config))
+
+        detections = self._detect(frame, objects, detection_config)
         self._counters["faces"] += len(detections)
         tracks = tracker.update(detections, now)
 
         items: List[OverlayItem] = []
+        for obj in objects:
+            items.append(
+                OverlayItem(
+                    camera_id=frame.camera_id,
+                    rect=obj.rect,
+                    label=obj.label,
+                    kind=event_label_for(obj.label),
+                    expires_at=0.0,
+                )
+            )
         for track in tracks:
             state = self._state_for(frame, track)
             vote = self._observe(frame, state, track)
@@ -255,6 +294,9 @@ class InferenceWorker(threading.Thread):
                 tracker.close_all()
             self._trackers.clear()
             self._grouper.clear()
+            self._object_last.clear()
+            if hasattr(self._rule_engine, "reset"):
+                self._rule_engine.reset()
             if config is not None:
                 self._config = config
             self._backend = backend
@@ -305,13 +347,18 @@ class InferenceWorker(threading.Thread):
                 for key in [key for key in self._states if key[0] == camera_id]:
                     state = self._states.pop(key)
                     self._finalise(state, events)
-                if self._trackers.pop(camera_id, None) is not None:
+                if camera_id in self._trackers:
                     # Dropping the tracker also drops its id counter, so the next
                     # tracklet starts fresh instead of reusing an old id.
+                    self._trackers.pop(camera_id, None)
                     log.debug(
                         "tracklets closed after reconnect",
                         extra={"event": "inference.reset", "camera_id": camera_id},
                     )
+                for key in [key for key in self._object_last if key[0] == camera_id]:
+                    self._object_last.pop(key, None)
+                if hasattr(self._rule_engine, "reset"):
+                    self._rule_engine.reset(camera_id)
             self._publish(events)
 
     def reconfigure(self, config: VigilConfig) -> None:
@@ -329,6 +376,8 @@ class InferenceWorker(threading.Thread):
             for tracker in self._trackers.values():
                 tracker.iou_threshold = float(self._face.track_iou)
                 tracker.max_gap_s = float(self._face.track_max_gap_s)
+            if hasattr(self._rule_engine, "reconfigure"):
+                self._rule_engine.reconfigure(config)
 
     def stats(self) -> dict:
         stats = dict(self._counters)
@@ -377,7 +426,83 @@ class InferenceWorker(threading.Thread):
             self._trackers[camera_id] = tracker
         return tracker
 
-    def _detect(self, frame: Frame) -> List[Rect]:
+    def _detection_config_for(self, camera_id: str):
+        try:
+            camera = self._config.camera(camera_id)
+        except Exception:
+            return self._config.detection
+        try:
+            return self._config.detection_for(camera)
+        except Exception:
+            return self._config.detection
+
+    def _object_events(
+        self, frame: Frame, objects: List[ObjectDetection], detection_config
+    ) -> List[EventRecord]:
+        if not detection_config or not detection_config.enabled or not objects:
+            return []
+        wall = float(frame.wall_time)
+        cooldown = float(getattr(detection_config, "event_cooldown_s", 5.0))
+        grouped: Dict[str, List[ObjectDetection]] = {}
+        for obj in objects:
+            grouped.setdefault(event_label_for(obj.label), []).append(obj)
+        events: List[EventRecord] = []
+        for event_type, found in grouped.items():
+            key = (frame.camera_id, event_type)
+            last = self._object_last.get(key)
+            if last is not None and wall - last < cooldown:
+                continue
+            self._object_last[key] = wall
+            best = max(found, key=lambda item: item.score)
+            events.append(
+                EventRecord(
+                    camera_id=frame.camera_id,
+                    type=event_type,
+                    ts_start=wall,
+                    ts_end=wall,
+                    score=float(best.score),
+                    detail={
+                        "label": best.label,
+                        "count": len(found),
+                        "objects": [
+                            {
+                                "label": item.label,
+                                "score": round(float(item.score), 3),
+                                "rect": list(item.rect),
+                            }
+                            for item in found[:20]
+                        ],
+                    },
+                )
+            )
+        return events
+
+    def _rule_events(
+        self, frame: Frame, objects: List[ObjectDetection], detection_config
+    ) -> List[EventRecord]:
+        if self._rule_engine is None:
+            return []
+        height, width = frame.image.shape[:2] if getattr(frame, "image", None) is not None else (0, 0)
+        try:
+            fired = self._rule_engine.evaluate(
+                frame.camera_id,
+                float(frame.wall_time),
+                objects,
+                image_size=(width, height) if width and height else None,
+            )
+        except Exception:
+            self._counters["errors"] += 1
+            log.exception("rules evaluation failed", extra={"event": "rules.failed"})
+            return []
+        return [item.to_record() for item in fired]
+
+    def set_object_detector(self, detector) -> None:
+        with self._process_lock:
+            self._object_detector = detector
+
+    def _detect(
+        self, frame: Frame, objects: Optional[List[ObjectDetection]] = None, detection_config=None
+    ) -> List[Rect]:
         if self._backend is None:
             return []
         if not getattr(getattr(self._backend, "status", None), "available", False):
@@ -388,6 +513,15 @@ class InferenceWorker(threading.Thread):
             self._counters["errors"] += 1
             log.exception("face detection failed", extra={"event": "face.detect_failed"})
             return []
+        config = detection_config or self._detection_config_for(frame.camera_id)
+        if (
+            config is not None
+            and getattr(config, "enabled", False)
+            and getattr(config, "person_gate_faces", False)
+            and self._object_detector is not None
+            and getattr(self._object_detector, "available", False)
+        ):
+            rects = person_gate(rects, objects or [], labels=("person",))
         minimum = int(self._face.min_face_px)
         return [
             rect

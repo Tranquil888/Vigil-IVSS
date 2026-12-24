@@ -1,0 +1,331 @@
+"""Audited model registry, verification and license-gated downloads."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import tempfile
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from .config.models import DetectionConfig, FaceConfig, VigilConfig
+
+USER_AGENT = "Vigil-model-manager/2.3"
+MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
+
+
+class ModelError(RuntimeError):
+    pass
+
+
+class ModelLicenseError(ModelError):
+    pass
+
+
+MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
+    "mmod_human_face_detector": {
+        "kind": "dlib",
+        "filename": "mmod_human_face_detector.dat",
+        "url": "https://dlib.net/files/mmod_human_face_detector.dat.bz2",
+        "sha256": "4cb19393e2fbaf2b1609a9319ad5386618c886a6234ec1b971f3e87c85d87fe6",
+        "size_bytes": 729_940,
+        "license": "CC0-1.0",
+        "notice": "dlib CNN face detector model (CC0/public domain).",
+        "audit_required": False,
+        "fetch_command": "scripts/fetch_models.py",
+    },
+    "shape_predictor_5_face_landmarks": {
+        "kind": "dlib",
+        "filename": "shape_predictor_5_face_landmarks.dat",
+        "url": "https://dlib.net/files/shape_predictor_5_face_landmarks.dat.bz2",
+        "sha256": "c4b1e9804792707d3a405c2c16a80a20269e6675021f64a41d30fffafbc41888",
+        "size_bytes": 9_150_489,
+        "license": "CC0-1.0",
+        "notice": "Preferred CC0 5-point landmark model; replaces legacy 68-point model.",
+        "audit_required": False,
+        "fetch_command": "scripts/fetch_models.py",
+    },
+    "dlib_face_recognition_resnet_model_v1": {
+        "kind": "dlib",
+        "filename": "dlib_face_recognition_resnet_model_v1.dat",
+        "url": "https://dlib.net/files/dlib_face_recognition_resnet_model_v1.dat.bz2",
+        "sha256": "55533b28a95800a551ba546ba62fe69625c7e95a7061c338adffead08719da30",
+        "size_bytes": 22_466_066,
+        "license": "CC0-1.0",
+        "notice": "dlib 128-d face recognition model (CC0/public domain).",
+        "audit_required": False,
+        "fetch_command": "scripts/fetch_models.py",
+    },
+    "insightface_buffalo_s": {
+        "kind": "insightface",
+        "pack": "buffalo_s",
+        "filename": "insightface/buffalo_s/det_500m.onnx",
+        "license": "Non-commercial research use only",
+        "notice": "InsightFace buffalo_s weights: non-commercial research use only.",
+        "audit_required": False,
+        "url": "",
+        "sha256": "",
+        "fetch_command": "scripts/fetch_insightface.py --pack buffalo_s --accept-license",
+    },
+    "insightface_buffalo_sc": {
+        "kind": "insightface",
+        "pack": "buffalo_sc",
+        "filename": "insightface/buffalo_sc/det_500m.onnx",
+        "license": "Non-commercial research use only",
+        "notice": "InsightFace buffalo_sc weights: non-commercial research use only.",
+        "audit_required": False,
+        "url": "",
+        "sha256": "",
+        "fetch_command": "scripts/fetch_insightface.py --pack buffalo_sc --accept-license",
+    },
+    "insightface_buffalo_l": {
+        "kind": "insightface",
+        "pack": "buffalo_l",
+        "filename": "insightface/buffalo_l/det_10g.onnx",
+        "license": "Non-commercial research use only",
+        "notice": "InsightFace buffalo_l weights: non-commercial research use only.",
+        "audit_required": False,
+        "url": "",
+        "sha256": "",
+        "fetch_command": "scripts/fetch_insightface.py --pack buffalo_l --accept-license",
+    },
+    "ssd_mobilenet_v2": {
+        "kind": "object",
+        "filename": "ssd_mobilenet_v2.onnx",
+        "url": "",
+        "sha256": "",
+        "license": "License audit required before download",
+        "notice": (
+            "No object detector weights are bundled. Audit the model and "
+            "training dataset licenses before supplying a pinned URL/SHA256."
+        ),
+        "audit_required": True,
+        "fetch_command": "",
+    },
+}
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1 << 20)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_filename(models_dir: Path, filename: str) -> Path:
+    root = Path(models_dir).resolve()
+    candidate = (root / filename).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as err:
+        raise ModelError("model path escapes models directory") from err
+    return candidate
+
+
+def list_models(models_dir: Path) -> List[Dict[str, Any]]:
+    root = Path(models_dir)
+    result = []
+    for name, entry in MODEL_REGISTRY.items():
+        path = _safe_filename(root, entry["filename"])
+        if entry["kind"] == "insightface":
+            pack_dir = path.parent
+            installed = (
+                path.is_file()
+                and (pack_dir / "w600k_mbf.onnx").is_file()
+                or (pack_dir / "w600k_r50.onnx").is_file()
+            )
+            if entry["pack"] == "buffalo_l":
+                installed = path.is_file() and (pack_dir / "w600k_r50.onnx").is_file()
+        else:
+            installed = path.is_file()
+        item = dict(entry)
+        item["name"] = name
+        item["installed"] = bool(installed)
+        item["path"] = str(path)
+        result.append(item)
+    return result
+
+
+def verify_model(name: str, models_dir: Path) -> Dict[str, Any]:
+    entry = MODEL_REGISTRY.get(str(name))
+    if entry is None:
+        return {"ok": False, "reason": "unknown model", "name": name}
+    path = _safe_filename(Path(models_dir), entry["filename"])
+    if entry["kind"] == "insightface":
+        try:
+            from .analysis.insightface_backend import PACKS, resolve_model_dir
+
+            spec = PACKS.get(entry["pack"])
+            pack_dir = resolve_model_dir(Path(models_dir), entry["pack"])
+            if spec is None or pack_dir is None:
+                return {"ok": False, "reason": "model pack is not installed", "path": str(path)}
+            for filename, minimum in (
+                (spec.detector, spec.detector_min_bytes),
+                (spec.recognizer, spec.recognizer_min_bytes),
+            ):
+                candidate = pack_dir / filename
+                if not candidate.is_file() or candidate.stat().st_size < minimum:
+                    return {"ok": False, "reason": "missing or incomplete %s" % filename, "path": str(candidate)}
+            license_file = pack_dir / "MODEL.LICENSE.txt"
+            if not license_file.is_file():
+                return {"ok": False, "reason": "MODEL.LICENSE.txt is missing", "path": str(pack_dir)}
+            return {"ok": True, "reason": "verified", "path": str(pack_dir)}
+        except Exception as err:
+            return {"ok": False, "reason": str(err), "path": str(path)}
+    if not path.is_file():
+        return {"ok": False, "reason": "model file is missing", "path": str(path)}
+    expected = str(entry.get("sha256") or "")
+    actual = _sha256(path)
+    if expected and actual.lower() != expected.lower():
+        return {
+            "ok": False,
+            "reason": "SHA256 mismatch",
+            "path": str(path),
+            "expected_sha256": expected,
+            "actual_sha256": actual,
+        }
+    size = int(entry.get("size_bytes") or 0)
+    if size and path.stat().st_size != size:
+        return {
+            "ok": False,
+            "reason": "size mismatch",
+            "path": str(path),
+            "expected_size": size,
+            "actual_size": path.stat().st_size,
+        }
+    return {"ok": True, "reason": "verified", "path": str(path), "sha256": actual}
+
+
+def _default_download(url: str, target: Path) -> None:
+    if not str(url).lower().startswith("https://"):
+        raise ModelError("refusing a non-HTTPS model download")
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            expected = response.headers.get("Content-Length")
+            if expected and expected.isdigit() and int(expected) > MAX_DOWNLOAD_BYTES:
+                raise ModelError("model download exceeds the size limit")
+            written = 0
+            with target.open("wb") as handle:
+                while True:
+                    chunk = response.read(1 << 20)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > MAX_DOWNLOAD_BYTES:
+                        raise ModelError("model download exceeds the size limit")
+                    handle.write(chunk)
+    except ModelError:
+        raise
+    except Exception as err:
+        raise ModelError("download failed: %s" % err) from err
+
+
+def fetch_model(
+    name: str,
+    models_dir: Path,
+    *,
+    accept_license: bool = False,
+    url: Optional[str] = None,
+    sha256: Optional[str] = None,
+    download_fn: Optional[Callable[[str, Path], None]] = None,
+) -> Dict[str, Any]:
+    entry = MODEL_REGISTRY.get(str(name))
+    if entry is None:
+        raise ModelError("unknown model: %s" % name)
+    if not accept_license:
+        raise ModelLicenseError(
+            "license acceptance is required for %s: %s" % (name, entry["license"])
+        )
+    if entry["kind"] == "insightface":
+        raise ModelError(
+            "InsightFace packs are fetched with: %s" % entry.get("fetch_command")
+        )
+    chosen_url = str(url or entry.get("url") or "")
+    chosen_sha = str(sha256 or entry.get("sha256") or "").lower()
+    if entry.get("audit_required") and (not url or not sha256):
+        raise ModelError(
+            "%s requires an audited URL and pinned SHA256 before download" % name
+        )
+    if not chosen_url:
+        raise ModelError("no download URL is configured for %s" % name)
+    if not chosen_url.lower().startswith("https://"):
+        raise ModelError("refusing a non-HTTPS model download URL")
+    if len(chosen_sha) != 64 or any(char not in "0123456789abcdef" for char in chosen_sha):
+        raise ModelError("a pinned 64-character SHA256 is required")
+    root = Path(models_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    final_path = _safe_filename(root, entry["filename"])
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp_name = tempfile.mkstemp(prefix=final_path.name + ".", suffix=".part", dir=str(final_path.parent))
+    os.close(handle)
+    temp = Path(temp_name)
+    downloader = download_fn or _default_download
+    try:
+        downloader(chosen_url, temp)
+        if not temp.is_file() or temp.stat().st_size <= 0:
+            raise ModelError("download produced no file")
+        actual = _sha256(temp)
+        if actual != chosen_sha:
+            raise ModelError("SHA256 mismatch (got %s)" % actual)
+        os.replace(str(temp), str(final_path))
+    finally:
+        if temp.exists():
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+    notice = final_path.parent / "MODEL.LICENSE.txt"
+    notice.write_text(
+        "%s\n\nLicense: %s\nSource: %s\nSHA256: %s\n"
+        % (name, entry.get("license"), chosen_url, chosen_sha),
+        encoding="utf-8",
+    )
+    return {
+        "ok": True,
+        "name": name,
+        "path": str(final_path),
+        "sha256": chosen_sha,
+        "license": entry.get("license"),
+        "notice_path": str(notice),
+    }
+
+
+def remove_model(name: str, models_dir: Path) -> Dict[str, Any]:
+    entry = MODEL_REGISTRY.get(str(name))
+    if entry is None:
+        raise ModelError("unknown model: %s" % name)
+    root = Path(models_dir)
+    path = _safe_filename(root, entry["filename"])
+    removed = False
+    if entry["kind"] == "insightface":
+        pack_dir = path.parent
+        if pack_dir.is_dir() and pack_dir.name == entry["pack"]:
+            shutil.rmtree(str(pack_dir))
+            removed = True
+    elif path.is_file():
+        path.unlink()
+        removed = True
+    notice = path.parent / "MODEL.LICENSE.txt"
+    if notice.is_file():
+        try:
+            notice.unlink()
+        except OSError:
+            pass
+    return {"ok": removed, "name": name, "path": str(path)}
+
+
+def resolve_object_model_path(
+    config: VigilConfig, models_dir: Path
+) -> Optional[Path]:
+    if config.detection.model_path:
+        candidate = Path(config.detection.model_path).expanduser()
+        return candidate if candidate.is_file() else None
+    candidate = Path(models_dir) / ("%s.onnx" % config.detection.model)
+    return candidate if candidate.is_file() else None

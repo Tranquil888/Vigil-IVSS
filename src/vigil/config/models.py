@@ -462,6 +462,12 @@ class RuleConfig(Section):
     when: List[str] = Field(default_factory=list)
     zone: Optional[str] = None
     actions: List[str] = Field(default_factory=list)
+    kind: Optional[
+        Literal["presence", "enter", "leave", "loiter", "line", "count"]
+    ] = None
+    loiter_s: float = Field(default=0.0, ge=0, le=86400)
+    line: List[Tuple[float, float]] = Field(default_factory=list)
+    count_min: int = Field(default=1, ge=1, le=10000)
     enabled: bool = True
     severity: str = "info"
     cooldown_s: float = Field(default=0.0, ge=0, le=86400)
@@ -473,6 +479,18 @@ class RuleConfig(Section):
         if len(cleaned) != len(values):
             raise ValueError("list entries must not be empty")
         return cleaned
+
+    @field_validator("line")
+    @classmethod
+    def line_points_are_normalized(
+        cls, points: List[Tuple[float, float]]
+    ) -> List[Tuple[float, float]]:
+        if points and len(points) != 2:
+            raise ValueError("line rules need exactly two normalized points")
+        for x, y in points:
+            if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+                raise ValueError("line points must be in the 0..1 range")
+        return points
 
 
 class ProfileConfig(Section):

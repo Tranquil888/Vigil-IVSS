@@ -21,8 +21,11 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from ..analysis.backend import MODEL_ID, create_backend
 from ..analysis.detection import crop_face, detect_faces
 from ..analysis.gallery import Gallery
+from ..analysis.objects import ObjectDetector
 from ..analysis.pipeline import InferenceWorker, OverlayStore
+from ..analysis.rules import RuleEngine
 from ..analysis.unknowns import StrangerGrouper
+from ..model_manager import resolve_object_model_path
 from ..config.models import VigilConfig
 from ..secrets import SecretStore, resolve_camera_sources
 from .bus import EventBus
@@ -72,6 +75,23 @@ def _backend_signature(config: VigilConfig, data_path: Path):
         config.face.insightface_det_size,
         config.face.insightface_det_thresh,
         str(models_for(config, data_path)),
+    )
+
+
+def _detection_signature(config: VigilConfig, data_path: Path):
+    return (
+        config.detection.model_dump(mode="json"),
+        config.hardware.objects.provider,
+        str(models_for(config, data_path)),
+    )
+
+
+def _make_object_detector(config: VigilConfig, data_path: Path):
+    model_path = resolve_object_model_path(config, models_for(config, data_path))
+    return ObjectDetector(
+        config.detection,
+        model_path,
+        provider=config.hardware.objects.provider,
     )
 
 
@@ -183,6 +203,8 @@ class AppContext:
             grouper.seed_next_id(self.reader.max_unknown_cluster_id() + 1)
         except Exception:
             log.exception("could not seed unknown cluster ids")
+        self.object_detector = _make_object_detector(config, self.data_path)
+        self._detection_signature = _detection_signature(config, self.data_path)
         self.inference = InferenceWorker(
             queue=self.manager.inference_queue,
             config=config,
@@ -195,6 +217,8 @@ class AppContext:
             cameras=config.cameras,
             names=self.names,
             clock=clock,
+            object_detector=self.object_detector,
+            rule_engine=RuleEngine(config),
         )
         link_base = (
             "http://%s" % config.api.listen if config.api.enabled else ""
@@ -357,6 +381,11 @@ class AppContext:
                         log.exception("old face backend close failed")
                 summary["backend_rebuilt"] = True
 
+        detection_signature = _detection_signature(self.config, self.data_path)
+        if detection_signature != self._detection_signature:
+            self.object_detector = _make_object_detector(self.config, self.data_path)
+            self.inference.set_object_detector(self.object_detector)
+            self._detection_signature = detection_signature
         self.inference.reconfigure(self.config)
         self.notifier.set_config(self.config.notify)
         self.notifier.set_channels(

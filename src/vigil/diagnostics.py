@@ -30,6 +30,16 @@ def _model_state(directory: Path, config=None) -> Dict[str, bool]:
     }
     if not state[SHAPE_MODEL] and resolve_shape_model(directory) is not None:
         state[LEGACY_SHAPE_MODEL] = True
+    if config is not None and getattr(config.detection, "enabled", False):
+        try:
+            from .model_manager import resolve_object_model_path
+
+            object_path = resolve_object_model_path(config, directory)
+            state["objects/%s" % config.detection.model] = bool(
+                object_path is not None and object_path.is_file()
+            )
+        except Exception:
+            pass
     if config is not None and getattr(config.face, "detector", None) == "insightface":
         try:
             from .analysis.insightface_backend import PACKS, resolve_model_dir
@@ -62,6 +72,18 @@ def _count(reader, method: str):
         return int(action())
     except Exception:
         return None
+
+
+def _object_report(context) -> Dict[str, Any]:
+    detector = getattr(context, "object_detector", None)
+    status = getattr(detector, "status", None)
+    return {
+        "available": bool(getattr(status, "available", False)),
+        "reason": getattr(status, "reason", "not configured"),
+        "provider": getattr(status, "provider", ""),
+        "model": getattr(status, "model", ""),
+        "labels": list(getattr(status, "labels", ()) or ()),
+    }
 
 
 def build_report(context) -> Dict[str, Any]:
@@ -99,6 +121,7 @@ def build_report(context) -> Dict[str, Any]:
             "reason": getattr(status, "reason", None),
             "can_embed": bool(getattr(getattr(context, "backend", None), "can_embed", False)),
         },
+        "objects": _object_report(context),
         "database": {
             "events": _count(reader, "count_events"),
             "notifications": _count(reader, "count_notifications"),
@@ -118,7 +141,12 @@ def build_report(context) -> Dict[str, Any]:
             "queue_size": config.inference.queue_size,
             "detector": config.face.detector,
             "motion_enabled": config.motion.enabled,
+            "record_segment_s": config.record.segment_s,
             "event_retention_days": config.storage.event_retention_days,
+            "schema": config.schema,
+            "record_enabled": config.record.enabled,
+            "api_enabled": config.api.enabled,
+            "detection_enabled": config.detection.enabled,
         }
 
     stats = getattr(context, "stats", None)
@@ -168,6 +196,14 @@ def format_report(report: Dict[str, Any]) -> str:
     lines.append("  cuDNN      %s" % _fmt(backend.get("cudnn")))
     lines.append("  embedding  %s" % _fmt(backend.get("can_embed")))
     lines.append("  reason     %s" % _fmt(backend.get("reason")))
+
+    objects = report.get("objects") or {}
+    lines.append("")
+    lines.append("Objects")
+    lines.append("  available  %s" % _fmt(objects.get("available")))
+    lines.append("  provider   %s" % _fmt(objects.get("provider")))
+    lines.append("  model      %s" % _fmt(objects.get("model")))
+    lines.append("  reason     %s" % _fmt(objects.get("reason")))
 
     database = report.get("database") or {}
     lines.append("")

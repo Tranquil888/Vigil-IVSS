@@ -20,6 +20,12 @@ TYPE_LABELS = {
     EventType.KNOWN_FACE: "Known face",
     EventType.STRANGER: "Stranger",
     EventType.UNCERTAIN_FACE: "Uncertain",
+    EventType.PERSON: "Person",
+    EventType.VEHICLE: "Vehicle",
+    EventType.ANIMAL: "Animal",
+    EventType.PACKAGE: "Package",
+    EventType.OBJECT: "Object",
+    EventType.RULE: "Rule",
     EventType.CAMERA_OFFLINE: "Camera offline",
     EventType.CAMERA_ONLINE: "Camera online",
 }
