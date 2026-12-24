@@ -147,6 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
     from .people import register_people_parser
     from .roles import register_roles_parser
 
+    from .backup import register_backup_parser
     from .clusters import register_clusters_parser
     from .models import register_models_parser
     from .setup import register_setup_parser
@@ -158,6 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_licenses_parser(sub)
     register_setup_parser(sub, common)
     register_models_parser(sub, common)
+    register_backup_parser(sub, common)
     return parser
 
 
@@ -295,5 +297,9 @@ def main(
         from .clusters import dispatch_clusters
 
         return dispatch_clusters(config, data_path, args)
+    if command == "backup":
+        from .backup import dispatch_backup
+
+        return dispatch_backup(config, data_path, args)
     parser.print_help()
     return 2

@@ -44,5 +44,12 @@ label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.85rem; }
 .timeline { display: grid; gap: 0.35rem; }
 .timeline-row { display: flex; gap: 0.5rem; align-items: center; padding: 0.35rem; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; }
 video { width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
+.timeline-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); margin: 0.5rem 0; }
+.timeline-track { position: relative; height: 72px; min-width: 100%; }
+.timeline-seg { position: absolute; top: 18px; height: 26px; background: #2d5a3a; border: 1px solid #34d058; border-radius: 3px; min-width: 2px; cursor: pointer; }
+.timeline-seg:hover { background: #3f7a50; }
+.timeline-event { position: absolute; top: 2px; width: 2px; height: 66px; background: var(--warning); opacity: 0.85; }
+.timeline-event.stranger { background: var(--danger); }
+.timeline-label { position: absolute; left: 6px; top: 2px; font-size: 0.72rem; color: var(--muted); }
 pre { overflow: auto; background: var(--panel); border: 1px solid var(--border); padding: 0.75rem; border-radius: 6px; font-size: 0.82rem; }
 @media (max-width: 700px) { .topbar { align-items: flex-start; } .logout { width: 100%; } }

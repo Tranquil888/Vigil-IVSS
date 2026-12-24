@@ -8,15 +8,17 @@ never downloaded at run time.
 
 ## dlib models
 
-| File | Role | Minimum size checked |
+| File | Role | License / size checked |
 |---|---|---|
-| `mmod_human_face_detector.dat` | CNN face detector | 700,000 bytes |
-| `shape_predictor_68_face_landmarks.dat` | 68 point landmarks, needed for alignment | 95,000,000 bytes |
-| `dlib_face_recognition_resnet_model_v1.dat` | ResNet, produces the 128-d embedding | 20,000,000 bytes |
+| `mmod_human_face_detector.dat` | CNN face detector | CC0/public domain; exact SHA256 pinned |
+| `shape_predictor_5_face_landmarks.dat` | Preferred 5-point landmarks for alignment | CC0/public domain; exact SHA256 pinned, 9,150,489 bytes |
+| `shape_predictor_68_face_landmarks.dat` | Legacy 68-point fallback accepted if already present | non-commercial ibug 300-W terms; no longer downloaded |
+| `dlib_face_recognition_resnet_model_v1.dat` | ResNet, produces the 128-d embedding | CC0/public domain; exact SHA256 pinned |
 
-The size check is a floor, not an exact match. It catches a truncated
-download or an HTML error page saved under a `.dat` name. The upstream files
-can be regenerated without breaking the check.
+Vigil 3.0 prefers the 5-point landmark model (smaller and aligned with dlib's
+face-recognition example) and keeps backwards compatibility with an existing
+68-point file. Hash pinning catches a truncated download or an HTML error page
+saved under a `.dat` name.
 
 ## Fetch them
 
@@ -44,8 +46,42 @@ python scripts\fetch_models.py --dest models
 The canonical URLs are kept in `scripts/fetch_models.py`:
 
 - `https://dlib.net/files/mmod_human_face_detector.dat.bz2`
-- `https://dlib.net/files/shape_predictor_68_face_landmarks.dat.bz2`
+- `https://dlib.net/files/shape_predictor_5_face_landmarks.dat.bz2`
 - `https://dlib.net/files/dlib_face_recognition_resnet_model_v1.dat.bz2`
+
+## Optional object detector (NanoDet, Apache-2.0)
+
+No object weights are bundled. The audited permissive option is OpenCV Zoo's
+NanoDet-Plus 1.5x 416 ONNX model:
+
+```powershell
+vigil models fetch nanodet_plus_m_1_5x_416 --accept-license
+```
+
+Registry entry (`vigil models list/verify`):
+- filename `nanodet_plus_m_1_5x_416.onnx`
+- SHA256 `4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186`
+- size 3,800,954 bytes; input 416x416; 80 COCO classes
+- license: OpenCV Zoo `object_detection_nanodet` directly is Apache-2.0;
+  NanoDet weights/scripts are Apache-2.0 (RangiLyu/nanodet). COCO dataset terms
+  apply to evaluation; review them for commercial use. The model notice is
+  written next to the downloaded file as `nanodet_plus_m_1_5x_416.onnx.LICENSE.txt`.
+
+Enable with `detection.enabled = true`, `detection.model =
+"nanodet_plus_m_1_5x_416"` (the audited default; input size 416 is applied
+automatically for NanoDet), `objects = ["person", "car", "truck", "bicycle"]`
+and optional `person_gate_faces = true`. The decoder groups the exported
+class/box maps by anchor count so both the ONNX Runtime order (three class maps
+then three box maps) and interleaved exports work. Missing runtime/model
+cleanly disables object detection only; motion and face recognition continue.
+
+## Liveness (optional hook)
+
+`liveness.enabled` defaults to false and no liveness weights are bundled.
+The adapter accepts a user-supplied local ONNX model whose output is a
+live/spoof score, reports score/reason, and rejects spoofed faces from events
+without claiming perfect anti-spoofing. Missing model/runtime reports an
+explicit unavailable reason.
 
 ## InsightFace packs
 

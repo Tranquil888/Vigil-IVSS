@@ -247,7 +247,9 @@ class HardwareConfig(Section):
 
 class DetectionConfig(Section):
     enabled: bool = False
-    model: str = Field(default="ssd_mobilenet_v2", pattern=SLUG.pattern)
+    model: str = Field(
+        default="nanodet_plus_m_1_5x_416", pattern=SLUG.pattern
+    )
     model_path: str = ""
     objects: List[str] = Field(
         default_factory=lambda: ["person", "car", "truck", "bicycle"]
@@ -255,7 +257,7 @@ class DetectionConfig(Section):
     person_gate_faces: bool = False
     min_score: float = Field(default=0.5, ge=0, le=1)
     nms_iou: float = Field(default=0.45, ge=0, le=1)
-    input_size: int = Field(default=300, ge=64, le=2048)
+    input_size: int = Field(default=416, ge=64, le=2048)
     event_cooldown_s: float = Field(default=5.0, ge=0, le=3600)
 
     @field_validator("objects")
@@ -273,6 +275,14 @@ class DetectionConfig(Section):
 class PrivacyConfig(Section):
     encrypt_embeddings: bool = False
     blur_export_default: bool = False
+
+
+class RestreamConfig(Section):
+    enabled: bool = False
+    binary: str = ""
+    api_port: int = Field(default=1984, ge=1, le=65535)
+    rtsp_port: int = Field(default=8554, ge=1, le=65535)
+    webrtc_port: int = Field(default=8555, ge=1, le=65535)
 
 
 class LivenessConfig(Section):
@@ -518,6 +528,7 @@ class ProfileConfig(Section):
     notifications: Optional[Dict[str, Any]] = None
     privacy: Optional[Dict[str, Any]] = None
     liveness: Optional[Dict[str, Any]] = None
+    restream: Optional[Dict[str, Any]] = None
     backup: Optional[Dict[str, Any]] = None
 
     @model_validator(mode="after")
@@ -563,6 +574,7 @@ class VigilConfig(Section):
     notifications: NotificationsConfig = Field(default_factory=NotificationsConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     liveness: LivenessConfig = Field(default_factory=LivenessConfig)
+    restream: RestreamConfig = Field(default_factory=RestreamConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
     cameras: List[CameraConfig] = Field(default_factory=list)
     profiles: Dict[str, ProfileConfig] = Field(default_factory=dict)
@@ -804,6 +816,7 @@ _PROFILE_SECTION_MODELS = {
     "notifications": NotificationsConfig,
     "privacy": PrivacyConfig,
     "liveness": LivenessConfig,
+    "restream": RestreamConfig,
     "backup": BackupConfig,
 }
 

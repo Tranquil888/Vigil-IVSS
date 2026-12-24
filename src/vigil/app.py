@@ -9,9 +9,10 @@ import traceback
 from pathlib import Path
 from typing import Optional, Sequence
 
+from .backup import apply_pending_restore
 from .config.loader import ConfigError, default_config_path, load_config
 from .core.app_context import AppContext
-from .paths import log_dir
+from .paths import data_dir, db_path, log_dir
 from .telemetry.logging_setup import prune_old_logs, setup_logging
 from .telemetry.redaction import redact_text
 
@@ -92,6 +93,19 @@ def main(
     )
     prune_old_logs(log_dir(config, data_path), config.storage.log_retention_days)
     install_exception_hook(logger)
+    root = Path(data_path) if data_path is not None else data_dir(config)
+    try:
+        restored = apply_pending_restore(db_path(config, root))
+        if restored:
+            logger.info(
+                "pending backup restore processed",
+                extra={"event": "backup.restore_processed", "detail": restored},
+            )
+    except Exception:
+        logger.exception(
+            "pending backup restore failed",
+            extra={"event": "backup.restore_failed"},
+        )
 
     try:
         from PySide6.QtWidgets import QApplication

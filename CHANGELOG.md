@@ -1,5 +1,72 @@
 # Changelog
 
+## 3.1.0 (2026-12-25)
+
+P0 software-completion update after the 3.0.0 NVR/API milestone. Synthetic
+verification and real CUDA inference/go2rtc checks passed locally; certified
+T1-T4 24-hour soak, Docker/installer builds and physical ONVIF hardware
+interop remain environment-limited external verification items. See
+`docs/competitive-plan.md` section 13.5.
+
+### Added
+
+- Per-camera hardware-decode selection (`auto/none/nvdec/qsv/vaapi/d3d11va/
+  videotoolbox`) passed as OpenCV capture open parameters with honest actual
+  mode/fallback reporting in capture stats and diagnostics; `ffmpeg -hwaccels`
+  reported by `vigil doctor`.
+- Optional loopback-only go2rtc sidecar (`[restream]`), generated private
+  config, lifecycle/status APIs, camera restream endpoint and Live-page
+  WebRTC/MSE link; MJPEG remains the universal fallback.
+- Verified SQLite backup create/list/verify/restore (CLI `vigil backup ...`,
+  web/API restore staged for the next app/server startup with a consistent
+  pre-restore safety backup including WAL data, and pre-migration backups).
+- Event clip endpoint `GET /api/events/<id>/clip` using configured pre/post-roll
+  with optional redaction; playback timeline zoom, segment/event markers,
+  click-to-play and clip export form in the web UI.
+- PWA manifest, service worker (root scope, network-first shell, offline
+  navigation fallback), icon and theme metadata.
+- Calibration report API `GET /api/calibration/report`, web link and
+  `vigil people calibration [--json] [--output]` (no embedding vectors).
+- Audited `nanodet_plus_m_1_5x_416` object model registry entry (Apache-2.0,
+  pinned SHA256/size, license notice, user-fetched only), NanoDet preprocessing
+  and decoder handling ONNX Runtime's 6-output export order and stride-64
+  head; detection default model switched to the audited NanoDet entry.
+- `Scale Soak` workflow with runner/seconds inputs and least-privilege token.
+
+### Changed
+
+- Pending restores apply explicitly during GUI/server startup before any
+  database connection opens; CLI commands opening a database do not swap the
+  live database underneath a running server.
+- go2rtc config escapes Windows paths/filters cleanly; failed starts and stops
+  clean up private credential-bearing config files and reap child processes.
+- 80-class COCO labels cover the full NanoDet label range.
+
+### Verified locally
+
+- Full suite: 697 passed, 3 skipped (POSIX-only permission tests on Windows).
+- Real NanoDet-Plus 1.5x 416 ONNX on CUDA: 5 detections on a street test image
+  (person 0.775, bus 0.642, 3 persons 0.37-0.49), 10.2 ms p50 / 10.8 ms p95.
+- Real go2rtc Windows binary started on loopback via `Go2RtcManager`, parsed
+  the generated Windows-path config, served `/api/streams`, and stopped with
+  config cleanup.
+- 8-camera synthetic record+analysis smoke: 0 errors, 0.0 s max segment gap,
+  296 inference frames, 88 segments, 1.9% CPU, 151 MB RSS (8 s run; not a
+  24-hour or T1-T4 certification).
+- Provider smoke: CPU and CUDA ONNX inference ok; dlib CUDA/cuDNN available;
+  OpenVINO/DirectML/CoreML/ROCm/XNNPACK not available in this environment.
+- Two virtual ONVIF HTTP devices exercised over real localhost HTTP.
+
+### Known gaps (not fixed in 3.1.0)
+
+- Certified T1/T2 long runs and T3/T4 24-hour soaks on reference hardware;
+  Docker image build/healthcheck on a real daemon (local daemon unavailable);
+  Windows installer/macOS real-OS builds; physical ONVIF camera/PTZ interop;
+  real provider matrix beyond CPU/CUDA; optional liveness model weights and
+  InsightFace 2.x compatibility; legal-counsel review of model/compliance
+  terms. Do not claim certified 64-128 camera parity until those published
+  results exist. See `docs/competitive-plan.md` section 13.5.
+
 ## 3.0.0 (2026-12-25)
 
 NVR/API milestone implementing the competitive plan's WS1-WS10 code and tests.

@@ -61,6 +61,10 @@ def collect(models_dir: Optional[Path] = None, onnx_model: Optional[Path] = None
     try:
         import onnxruntime as ort
 
+        try:
+            ort.set_default_logger_severity(3)
+        except Exception:
+            pass
         available = list(ort.get_available_providers())
         report["providers"]["available"] = available
         for name in PROVIDER_REQUESTS:

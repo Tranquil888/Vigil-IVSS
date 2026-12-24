@@ -96,6 +96,12 @@ def register_people_parser(subparsers, common_parent=None) -> None:
     )
     rebuild.add_argument("--json", action="store_true", help="print JSON")
 
+    calibration = psub.add_parser(
+        "calibration", parents=[common], help="print a calibration/gallery report"
+    )
+    calibration.add_argument("--json", action="store_true", help="print JSON")
+    calibration.add_argument("--output", default=None, help="write JSON report")
+
 
 def _emit(args, payload, text: str) -> None:
     if getattr(args, "json", False):
@@ -500,6 +506,66 @@ def cmd_people_rebuild(config, data_path, args, context_factory=None) -> int:
             context.shutdown(timeout=2.0)
 
 
+def cmd_people_calibration(config, data_path, args, context_factory=None) -> int:
+    from ..calibration_report import build_calibration_report
+
+    context = None
+    try:
+        context = _open_context(config, data_path, context_factory)
+        report = build_calibration_report(context)
+        text = json.dumps(report, indent=2, default=str)
+        output = getattr(args, "output", None)
+        if output:
+            import os
+
+            from ..permissions import private_dir, private_file
+
+            target = Path(output)
+            private_dir(target.parent)
+            temporary = target.with_name(
+                target.name + ".tmp-" + os.urandom(4).hex()
+            )
+            descriptor = os.open(
+                str(temporary),
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    handle.write(text + "\n")
+                os.replace(str(temporary), str(target))
+            finally:
+                if temporary.exists():
+                    try:
+                        temporary.unlink()
+                    except OSError:
+                        pass
+            private_file(target, 0o600)
+            print("Wrote calibration report to %s." % target)
+        elif getattr(args, "json", False):
+            print(text)
+        else:
+            print(
+                "Model %s: %d people, %d photos, %d embeddings, %d warning(s)."
+                % (
+                    report["model_id"],
+                    report["totals"]["people"],
+                    report["totals"]["photos"],
+                    report["totals"]["embeddings"],
+                    len(report["warnings"]),
+                )
+            )
+            for warning in report["warnings"]:
+                print("  warning: %s" % warning)
+        return 0
+    except Exception as err:
+        print("Vigil: could not build calibration report: %s" % err, file=sys.stderr)
+        return 1
+    finally:
+        if context is not None:
+            context.shutdown(timeout=2.0)
+
+
 def dispatch_people(config, data_path, args, context_factory=None) -> int:
     action = getattr(args, "people_command", None)
     if action == "list":
@@ -516,4 +582,6 @@ def dispatch_people(config, data_path, args, context_factory=None) -> int:
         return cmd_people_export(config, data_path, args)
     if action == "rebuild":
         return cmd_people_rebuild(config, data_path, args, context_factory=context_factory)
+    if action == "calibration":
+        return cmd_people_calibration(config, data_path, args, context_factory=context_factory)
     return 2

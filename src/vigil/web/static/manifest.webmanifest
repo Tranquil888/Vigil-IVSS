@@ -1,0 +1,18 @@
+{
+  "name": "Vigil NVR",
+  "short_name": "Vigil",
+  "description": "Local-first camera surveillance and calibrated face recognition",
+  "start_url": "/live",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#15181b",
+  "theme_color": "#15181b",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import sqlite3
+import time
 from pathlib import Path
 from typing import Union
 
@@ -410,12 +412,57 @@ def _ensure_indexes(engine: Engine) -> None:
                 index.create(conn, checkfirst=True)
 
 
+def _backup_before_migration(path: Path):
+    """Create a private backup before upgrading an existing database schema."""
+    try:
+        if not path.is_file() or path.stat().st_size <= 0:
+            return None
+        connection = sqlite3.connect(str(path))
+        try:
+            tables = {
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if not tables:
+                return None
+            version = None
+            if "schema_meta" in tables:
+                found = connection.execute(
+                    "SELECT value FROM schema_meta WHERE key='schema_version'"
+                ).fetchone()
+                version = str(found[0]) if found else None
+            if version == SCHEMA_VERSION:
+                return None
+            target = path.with_name(
+                "%s.pre-migrate-v%s-%s.bak"
+                % (
+                    path.name,
+                    version or "legacy",
+                    time.strftime("%Y%m%d-%H%M%S"),
+                )
+            )
+            destination = sqlite3.connect(str(target))
+            try:
+                connection.backup(destination)
+            finally:
+                destination.close()
+        finally:
+            connection.close()
+        private_file(target, 0o600)
+        return target
+    except (sqlite3.Error, OSError):
+        return None
+
+
 def create_schema(engine: Engine) -> Engine:
     database = engine.url.database
     if database and database != ":memory:":
         parent = Path(database).parent
         if str(parent) not in ("", "."):
             private_dir(parent)
+        _backup_before_migration(Path(database))
     metadata.create_all(engine)
     _ensure_indexes(engine)
     _migrate_person_columns(engine)

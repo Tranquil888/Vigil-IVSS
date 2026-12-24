@@ -230,6 +230,14 @@ class SettingsPage(Page):
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(12)
+        v2_note = QLabel(
+            "This desktop page edits the core eight sections. Schema-v2 "
+            "sections (API/auth, recording, hardware, detection, notifications, "
+            "rules, profiles/schedules, licenses) are edited in the local web "
+            "UI or config.toml / `vigil config`."
+        )
+        v2_note.setWordWrap(True)
+        content_layout.addWidget(v2_note)
 
         for title, section_name, fields in SPEC:
             content_layout.addWidget(

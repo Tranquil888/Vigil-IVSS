@@ -78,6 +78,9 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _STATIC_FILES = {
     "app.css": ("text/css; charset=utf-8", "app.css"),
     "app.js": ("application/javascript; charset=utf-8", "app.js"),
+    "manifest.webmanifest": ("application/manifest+json; charset=utf-8", "manifest.webmanifest"),
+    "sw.js": ("application/javascript; charset=utf-8", "sw.js"),
+    "icon.svg": ("image/svg+xml", "icon.svg"),
 }
 
 
@@ -336,7 +339,9 @@ class WebApp:
             ("GET", r"/api/events", "events.view", self._api_events),
             ("POST", r"/api/events/delete", "events.delete", self._api_events_delete),
             ("GET", r"/api/events/export.csv", "events.export", self._api_events_export),
+            ("GET", r"/api/events/(\d+)/clip", "recordings.export", self._api_event_clip),
             ("GET", r"/api/events/stream", "events.view", self._api_events_stream),
+            ("GET", r"/api/calibration/report", "people.view", self._api_calibration_report),
             ("GET", r"/api/people", "people.view", self._api_people),
             ("POST", r"/api/people", "people.edit", self._api_people_create),
             ("GET", r"/api/people/(\d+)", "people.view", self._api_person),
@@ -363,6 +368,8 @@ class WebApp:
             ("GET", r"/api/snapshots/(\d+)", "events.view", self._api_snapshot),
             ("GET", r"/api/cameras/([^/]+)/snapshot.jpg", "live.view", self._api_snapshot_live),
             ("GET", r"/api/cameras/([^/]+)/live.mjpg", "live.view", self._api_live_mjpeg),
+            ("GET", r"/api/cameras/([^/]+)/restream", "live.view", self._api_camera_restream),
+            ("GET", r"/api/restream", "live.view", self._api_restream),
             ("GET", r"/api/notifications", "notifications.view", self._api_notifications),
             ("GET", r"/api/diagnostics", "diagnostics.view", self._api_diagnostics),
             ("GET", r"/api/metrics", "diagnostics.view", self._api_metrics),
@@ -383,6 +390,7 @@ class WebApp:
             ("GET", r"/api/backups", "backup.manage", self._api_backups),
             ("POST", r"/api/backups", "backup.manage", self._api_backup_create),
             ("GET", r"/api/backups/([^/]+)", "backup.manage", self._api_backup_download),
+            ("POST", r"/api/backups/([^/]+)/restore", "backup.manage", self._api_backup_restore),
             ("GET", r"/licenses.json", None, lambda req, match, user: _json_response(license_report())),
         ]
         compiled = []
@@ -653,7 +661,12 @@ class WebApp:
         path = resolve_under(root, filename)
         if path is None or not path.is_file():
             raise HTTPError(404, "not found")
-        return Response(body=path.read_bytes(), content_type=content_type)
+        headers = {}
+        if name == "sw.js":
+            headers["Service-Worker-Allowed"] = "/"
+        return Response(
+            body=path.read_bytes(), content_type=content_type, headers=headers
+        )
 
     # -- setup/login ---------------------------------------------------
 
@@ -868,10 +881,27 @@ class WebApp:
         else:
             tiles = []
             for camera_id in ids:
+                restream = getattr(self.context, "restream", None)
+                restream_info = (
+                    restream.camera_endpoint(camera_id) if restream is not None else {}
+                )
+                if restream_info.get("available") and restream_info.get("stream_page_local"):
+                    stream_link = (
+                        ' · <a href="%s" target="_blank" rel="noopener">WebRTC/MSE (local sidecar)</a>'
+                        % escape(restream_info["stream_page_local"])
+                    )
+                else:
+                    stream_link = ""
                 tiles.append(
                     '<section class="tile"><h2>%s</h2>'
-                    '<img alt="Live view of %s" src="/api/cameras/%s/live.mjpg"></section>'
-                    % (escape(camera_id), escape(camera_id), escape(camera_id))
+                    '<img alt="Live view of %s" src="/api/cameras/%s/live.mjpg">'
+                    '<p class="muted">MJPEG live%s</p></section>'
+                    % (
+                        escape(camera_id),
+                        escape(camera_id),
+                        escape(camera_id),
+                        stream_link,
+                    )
                 )
             body = '<div class="grid">%s</div>' % "".join(tiles)
         return Response(
@@ -893,7 +923,18 @@ class WebApp:
             '<label>End <input name="end" type="datetime-local"></label>'
             '<button type="submit">Load</button></form>'
             '<p><video data-playback-video controls playsinline></video></p>'
+            '<div class="row"><label>Timeline zoom '
+            '<input data-playback-zoom type="range" min="1" max="8" value="1"></label>'
+            '<span data-playback-range class="muted"></span></div>'
+            '<div class="timeline-wrap"><div data-playback-timeline class="timeline-track"></div></div>'
             '<div data-playback-list class="timeline muted">No recordings loaded.</div>'
+            '<h2>Export clip</h2>'
+            '<form data-playback-export class="row">'
+            '<label>Start <input name="start" type="datetime-local"></label>'
+            '<label>End <input name="end" type="datetime-local"></label>'
+            '<label><span><input type="checkbox" name="redact"> Redact faces / full frame</span></label>'
+            '<button type="submit">Export MP4</button>'
+            '<span data-export-status class="muted"></span></form>'
             % options
         )
         return Response(
@@ -916,6 +957,11 @@ class WebApp:
                 if row.get("snapshot_id")
                 else ""
             )
+            clip = (
+                '<a href="/api/events/%s/clip">clip</a>' % escape(row["id"])
+                if row.get("id")
+                else ""
+            )
             rows.append(
                 [
                     escape(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row["ts_start"]))),
@@ -924,6 +970,7 @@ class WebApp:
                     escape(person),
                     escape("" if row.get("score") is None else "%.3f" % float(row["score"])),
                     snapshot,
+                    clip,
                 ]
             )
         query = request.query
@@ -938,7 +985,7 @@ class WebApp:
             % (camera, escape(query.get("type", [""])[0]), " checked" if query.get("alerts") else "")
         )
         body = filters + table(
-            ["Time", "Camera", "Type", "Person", "Score", "Snapshot"], rows
+            ["Time", "Camera", "Type", "Person", "Score", "Snapshot", "Clip"], rows
         )
         if not rows:
             body += '<p class="muted">No events match.</p>'
@@ -1004,6 +1051,7 @@ class WebApp:
                 ["Cluster", "Last seen", "Visits", "Review"], cluster_rows
             )
         body = (
+            '<p><a href="/api/calibration/report" target="_blank">Calibration report</a></p>'
             '<form data-api-form="/api/people" data-method="POST" class="row">'
             '<label>Name <input name="name" required></label>'
             '<label>Role <input name="role" value="resident"></label>'
@@ -1202,13 +1250,22 @@ class WebApp:
     def _page_backup(self, request, match, principal) -> Response:
         backups = self._list_backups()
         rows = [
-            [escape(name), escape("%.1f KB" % (size / 1024.0)), '<a href="/api/backups/%s">Download</a>' % escape(name)]
+            [
+                escape(name),
+                escape("%.1f KB" % (size / 1024.0)),
+                '<a href="/api/backups/%s">Download</a>' % escape(name),
+                '<button type="button" data-api-action="/api/backups/%s/restore" '
+                'data-method="POST" data-confirm="Restore this backup on next restart?">'
+                "Restore on restart</button>" % escape(name),
+            ]
             for name, size in backups
         ]
         body = (
             '<form data-api-form="/api/backups" data-method="POST" class="row">'
             '<button type="submit">Create SQLite backup</button></form>'
-            + table(["Backup", "Size", "Download"], rows)
+            '<p class="muted">Restore is staged safely and applied before the next '
+            "launch; the current database is backed up first.</p>"
+            + table(["Backup", "Size", "Download", "Restore"], rows)
         )
         return Response(
             body=render_page(
@@ -1319,6 +1376,10 @@ class WebApp:
         storage = getattr(self.context, "storage_manager", None)
         report["recording"] = recordings.status() if recordings is not None else {}
         report["storage"] = storage.stats() if storage is not None else {}
+        restream = getattr(self.context, "restream", None)
+        report["restream"] = (
+            restream.status(include_paths=True) if restream is not None else {}
+        )
         report["web"] = {
             "listen": self.config.api.listen,
             "auth_enabled": bool(self.config.auth.enabled),
@@ -1408,6 +1469,67 @@ class WebApp:
             content_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": attachment_header("events.csv")},
         )
+
+    def _api_event_clip(self, request, match, principal) -> Response:
+        from sqlalchemy import select
+
+        from ..storage.schema import event as event_table
+
+        event_id = int(match.group(1))
+        with self.context.database.engine.connect() as conn:
+            row = conn.execute(
+                select(event_table).where(event_table.c.id == event_id)
+            ).first()
+        if row is None:
+            raise HTTPError(404, "event not found")
+        camera_id = str(row.camera_id)
+        try:
+            camera = self.config.camera(camera_id)
+            record_cfg = self.config.record_for(camera)
+            pre = float(record_cfg.pre_capture_s)
+            post = float(record_cfg.post_capture_s)
+        except Exception:
+            pre, post = 5.0, 10.0
+        start = max(0.0, float(row.ts_start) - pre)
+        end = float(row.ts_end if row.ts_end is not None else row.ts_start) + post
+        redact_value = request.query_one("redact")
+        redact = (
+            _bool(redact_value)
+            if redact_value is not None
+            else bool(self.config.privacy.blur_export_default)
+        )
+        out_dir = exports_dir(self.config, self.context.data_path)
+        private_dir(out_dir)
+        target = out_dir / ("event-%d-%s.mp4" % (event_id, secrets.token_hex(4)))
+        try:
+            result = self.context.clips.export_clip(
+                camera_id, start, end, target, redact=redact
+            )
+        except Exception as err:
+            try:
+                if target.exists():
+                    target.unlink()
+            except OSError:
+                pass
+            raise HTTPError(400, _safe_error(str(err)))
+        self._audit(
+            request,
+            "clips.event_export",
+            target=str(event_id),
+            detail={"camera": camera_id, "pre": pre, "post": post, "redact": redact},
+        )
+        return Response(
+            file=target,
+            file_size=target.stat().st_size,
+            content_type="video/mp4",
+            attachment="vigil-event-%d.mp4" % event_id,
+            delete_after=True,
+        )
+
+    def _api_calibration_report(self, request, match, principal) -> Response:
+        from ..calibration_report import build_calibration_report
+
+        return _json_response(build_calibration_report(self.context))
 
     def _api_events_stream(self, request, match, principal) -> Response:
         bus = getattr(self.context, "bus", None)
@@ -2131,6 +2253,29 @@ class WebApp:
             stream=stream,
         )
 
+    def _api_restream(self, request, match, principal) -> Response:
+        manager = getattr(self.context, "restream", None)
+        if manager is None:
+            return _json_response({"enabled": False, "available": False, "mode": "mjpeg"})
+        return _json_response(manager.status())
+
+    def _api_camera_restream(self, request, match, principal) -> Response:
+        camera_id = str(match.group(1))
+        if camera_id not in list(getattr(self.context.manager, "camera_ids", []) or []):
+            raise HTTPError(404, "camera not found or disabled")
+        manager = getattr(self.context, "restream", None)
+        if manager is None:
+            return _json_response(
+                {
+                    "camera_id": camera_id,
+                    "mode": "mjpeg",
+                    "fallback": "mjpeg",
+                    "available": False,
+                    "mjpeg_url": "/api/cameras/%s/live.mjpg" % camera_id,
+                }
+            )
+        return _json_response(manager.camera_endpoint(camera_id))
+
     def _api_notifications(self, request, match, principal) -> Response:
         return _json_response(self.context.reader.notifications(limit=200))
 
@@ -2431,22 +2576,29 @@ class WebApp:
         return _json_response([{"name": name, "size": size} for name, size in self._list_backups()])
 
     def _api_backup_create(self, request, match, principal) -> Response:
-        root = self._backup_root()
-        name = "vigil-%s.db" % time.strftime("%Y%m%d-%H%M%S")
-        target = root / name
-        if target.exists():
-            target = root / ("vigil-%s-%s.db" % (time.strftime("%Y%m%d-%H%M%S"), secrets.token_hex(3)))
-        source = sqlite3.connect(str(db_path(self.config, self.context.data_path)))
+        from ..backup import create_backup
+
         try:
-            dest = sqlite3.connect(str(target))
-            try:
-                source.backup(dest)
-            finally:
-                dest.close()
-        finally:
-            source.close()
-        self._audit(request, "backup.create", target=name)
-        return _json_response({"name": name, "size": target.stat().st_size}, status=201)
+            result = create_backup(self.config, self.context.data_path)
+        except FileNotFoundError as err:
+            raise HTTPError(404, _safe_error(str(err))) from err
+        except (ValueError, OSError, sqlite3.Error) as err:
+            raise HTTPError(400, _safe_error(str(err))) from err
+        self._audit(request, "backup.create", target=result["name"])
+        return _json_response(result, status=201)
+
+    def _api_backup_restore(self, request, match, principal) -> Response:
+        from ..backup import stage_restore
+
+        name = str(match.group(1))
+        try:
+            result = stage_restore(self.config, self.context.data_path, name)
+        except FileNotFoundError as err:
+            raise HTTPError(404, "backup not found") from err
+        except (ValueError, OSError, sqlite3.Error) as err:
+            raise HTTPError(400, _safe_error(str(err))) from err
+        self._audit(request, "backup.restore", target=name, detail={"restart_required": True})
+        return _json_response(result)
 
     def _api_backup_download(self, request, match, principal) -> Response:
         name = str(match.group(1))
@@ -2491,7 +2643,8 @@ class _Handler(BaseHTTPRequestHandler):
         headers = {
             "Content-Security-Policy": (
                 "default-src 'self'; img-src 'self' data:; style-src 'self'; "
-                "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+                "script-src 'self'; worker-src 'self'; manifest-src 'self'; "
+                "connect-src 'self'; frame-ancestors 'none'; "
                 "base-uri 'none'; form-action 'self'"
             ),
             "X-Content-Type-Options": "nosniff",

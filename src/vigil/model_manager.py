@@ -91,6 +91,23 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "sha256": "",
         "fetch_command": "scripts/fetch_insightface.py --pack buffalo_l --accept-license",
     },
+    "nanodet_plus_m_1_5x_416": {
+        "kind": "object",
+        "filename": "nanodet_plus_m_1_5x_416.onnx",
+        "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/object_detection_nanodet/object_detection_nanodet_2022nov.onnx",
+        "sha256": "4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186",
+        "size_bytes": 3_800_954,
+        "input_size": 416,
+        "license": "Apache-2.0 (OpenCV Zoo model directory; NanoDet)",
+        "notice": (
+            "OpenCV Zoo object_detection_nanodet directory is Apache-2.0; "
+            "NanoDet weights/scripts are Apache-2.0 (RangiLyu/nanodet). "
+            "Trained/evaluated on COCO 2017; review COCO dataset/image terms "
+            "for your jurisdiction before commercial use. User-fetched only."
+        ),
+        "audit_required": False,
+        "fetch_command": "scripts/fetch_objects.py --model nanodet_plus_m_1_5x_416 --url <url> --sha256 <hash> --accept-license",
+    },
     "ssd_mobilenet_v2": {
         "kind": "object",
         "filename": "ssd_mobilenet_v2.onnx",
