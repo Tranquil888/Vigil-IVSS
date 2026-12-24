@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 MODEL_URLS = (
     "https://dlib.net/files/mmod_human_face_detector.dat.bz2",
-    "https://dlib.net/files/shape_predictor_68_face_landmarks.dat.bz2",
+    "https://dlib.net/files/shape_predictor_5_face_landmarks.dat.bz2",
     "https://dlib.net/files/dlib_face_recognition_resnet_model_v1.dat.bz2",
 )
 CUDA_DLLS = ("cudnn64_9.dll", "cudart64_12.dll", "cublasLt64_12.dll")

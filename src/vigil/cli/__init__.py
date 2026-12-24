@@ -134,12 +134,14 @@ def build_parser() -> argparse.ArgumentParser:
     secret_delete.add_argument("camera_id")
 
     from .events import register_events_parser
+    from .licenses import register_licenses_parser
     from .people import register_people_parser
     from .roles import register_roles_parser
 
     register_roles_parser(sub, common)
     register_people_parser(sub, common)
     register_events_parser(sub, common)
+    register_licenses_parser(sub)
     return parser
 
 
@@ -179,6 +181,15 @@ def main(
         }
         if action in handlers:
             return handlers[action](args)
+
+    if command == "licenses":
+        from .licenses import cmd_licenses
+
+        return cmd_licenses(args)
+    if command == "sbom":
+        from .licenses import cmd_sbom
+
+        return cmd_sbom(args)
 
     if command == "serve":
         from ..server import run_server

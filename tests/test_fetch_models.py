@@ -23,7 +23,7 @@ def test_models_pin_sha256_and_exact_size_limits():
     names = {model.filename for model in fetcher.MODELS}
     assert names == {
         "mmod_human_face_detector.dat",
-        "shape_predictor_68_face_landmarks.dat",
+        "shape_predictor_5_face_landmarks.dat",
         "dlib_face_recognition_resnet_model_v1.dat",
     }
     for model in fetcher.MODELS:

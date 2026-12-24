@@ -25,6 +25,7 @@ from typing import List, NamedTuple, Optional
 CHUNK_SIZE = 1 << 20
 USER_AGENT = "Vigil-model-fetch/2.3"
 MAX_ARCHIVE_BYTES = 80 * 1024 * 1024
+LEGACY_SHAPE_MODEL = "shape_predictor_68_face_landmarks.dat"
 
 
 class Model(NamedTuple):
@@ -49,12 +50,12 @@ MODELS = (
         729_940,
     ),
     Model(
-        "shape_predictor_68_face_landmarks.dat",
-        "https://dlib.net/files/shape_predictor_68_face_landmarks.dat.bz2",
-        95_000_000,
-        "68 point landmark predictor",
-        "fbdc2cb80eb9aa7a758672cbfdda32ba6300efe9b6e6c7a299ff7e736b11b92f",
-        99_693_937,
+        "shape_predictor_5_face_landmarks.dat",
+        "https://dlib.net/files/shape_predictor_5_face_landmarks.dat.bz2",
+        9_000_000,
+        "5 point landmark predictor (CC0, preferred)",
+        "c4b1e9804792707d3a405c2c16a80a20269e6675021f64a41d30fffafbc41888",
+        9_150_489,
     ),
     Model(
         "dlib_face_recognition_resnet_model_v1.dat",
@@ -77,7 +78,15 @@ def human_size(count: int) -> str:
 
 
 def existing_files(dest: Path) -> List[Path]:
-    return [dest / model.filename for model in MODELS if (dest / model.filename).is_file()]
+    files = [
+        dest / model.filename
+        for model in MODELS
+        if (dest / model.filename).is_file()
+    ]
+    legacy = dest / LEGACY_SHAPE_MODEL
+    if legacy.is_file():
+        files.append(legacy)
+    return files
 
 
 def download(url: str, target: Path) -> None:

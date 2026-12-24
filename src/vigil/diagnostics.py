@@ -12,15 +12,24 @@ import time
 from pathlib import Path
 from typing import Any, Dict
 
-from .analysis.backend import CNN_MODEL, FACE_MODEL, SHAPE_MODEL
+from .analysis.backend import (
+    CNN_MODEL,
+    FACE_MODEL,
+    LEGACY_SHAPE_MODEL,
+    SHAPE_MODEL,
+    resolve_shape_model,
+)
 from .paths import db_path, models_for, people_dir, snapshots_dir
 
 
 def _model_state(directory: Path, config=None) -> Dict[str, bool]:
     state = {
-        name: (directory / name).is_file()
-        for name in (CNN_MODEL, SHAPE_MODEL, FACE_MODEL)
+        CNN_MODEL: (directory / CNN_MODEL).is_file(),
+        SHAPE_MODEL: (directory / SHAPE_MODEL).is_file(),
+        FACE_MODEL: (directory / FACE_MODEL).is_file(),
     }
+    if not state[SHAPE_MODEL] and resolve_shape_model(directory) is not None:
+        state[LEGACY_SHAPE_MODEL] = True
     if config is not None and getattr(config.face, "detector", None) == "insightface":
         try:
             from .analysis.insightface_backend import PACKS, resolve_model_dir
@@ -86,6 +95,7 @@ def build_report(context) -> Dict[str, Any]:
             "model": getattr(status, "model", None),
             "model_id": getattr(context, "model_id", None),
             "recognition": getattr(status, "recognition", None),
+            "shape_model": getattr(status, "shape_model", ""),
             "reason": getattr(status, "reason", None),
             "can_embed": bool(getattr(getattr(context, "backend", None), "can_embed", False)),
         },

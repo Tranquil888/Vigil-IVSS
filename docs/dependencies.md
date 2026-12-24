@@ -1,0 +1,55 @@
+# Dependencies and compatibility policy
+
+Vigil keeps the headless server and core pipeline small. Optional subsystems
+load lazily and report an explicit status when their package, model or provider
+is missing; they never crash the process and never silently claim a provider.
+
+## Supported Python and platforms
+
+- Python **3.12, 3.13 and 3.14** (3.12 is the CI floor). Python 3.9/3.10 are
+  end-of-life and no longer supported; Vigil 2.3.0 is the last release that
+  advertised 3.9.
+- Windows 10/11 x64, Linux x86_64 and Linux arm64 (headless server / Docker).
+  macOS is experimental/community-supported.
+- PySide6 6.12 requires Python >=3.10; current `insightface` requires >=3.10;
+  PyAV 19 requires >=3.12, which is why the project floor is 3.12.
+
+## Extras
+
+| Extra | Packages | Notes |
+|---|---|---|
+| base | opencv-python-headless, numpy, pydantic, SQLAlchemy, tomlkit, psutil, cryptography | Headless server/CLI/core pipeline. No Qt. |
+| `server` | none | Local web/API uses the Python standard library (`http.server`, `ssl`, `smtplib`, `urllib`, `hashlib.scrypt`). |
+| `record` | `av>=12` (Python >=3.12) | Optional PyAV stream-copy path; system FFmpeg and OpenCV fallback are detected at runtime. |
+| `gui` | `PySide6-Essentials>=6.7,<6.13` | Dynamic Qt LGPLv3; kept out of base/dev installs. |
+| `dlib` | `dlib>=19.24` | Often installed separately because wheel availability varies. |
+| `insightface` | `insightface>=0.7.3,<3`, `onnxruntime>=1.16` | Optional SCRFD/ArcFace backend. Model weights are user-fetched and non-commercial research only. |
+| `onnx` | `onnxruntime>=1.16` | Optional object/liveness model inference. |
+| `dev` | pytest, pytest-cov, pyinstaller, alembic, pip-audit, cyclonedx-bom | Development/packaging only, never bundled. |
+
+## Pinning and the version matrix
+
+`constraints/recommended.txt` is the tested baseline; `constraints/min.txt`
+holds lower bounds for the CI matrix. CI exercises:
+
+- Python 3.12, 3.13 and 3.14 on Windows and Linux.
+- Minimum and current OpenCV/NumPy/Pydantic/SQLAlchemy/tomlkit combinations.
+- Headless installs with no Qt importable; GUI tests only in the GUI job.
+- Optional InsightFace CPU smoke with the verified compact pack.
+
+Do not add unbounded upper limits to core libraries without a compatibility
+test. Every optional dependency must degrade visibly:
+
+- missing dlib/InsightFace/ONNX Runtime: recognition or detection disabled with
+  a reason in Diagnostics and `vigil doctor`;
+- missing PyAV and FFmpeg: recording reports an explicit backend status and
+  uses the OpenCV re-encode fallback when available;
+- missing CUDA/cuDNN: CPU/fallback provider reported honestly.
+
+## Distribution and licenses
+
+See [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md) and run
+`python scripts/license_check.py`. Release builds must include the license
+bundle and `python scripts/generate_sbom.py` output. No model weights, GPL
+FFmpeg/libx264 builds, or unverified CUDA/cuDNN redistributables are shipped by
+default.

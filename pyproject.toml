@@ -5,33 +5,49 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "vigil"
 version = "2.3.0"
-description = "Local video surveillance with dlib or InsightFace face recognition and a non-blocking display"
+description = "Local-first NVR and calibrated face recognition with a non-blocking display"
 readme = "README.MD"
-requires-python = ">=3.9"
+requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "Vigil contributors" }]
+classifiers = [
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "License :: OSI Approved :: MIT License",
+]
 dependencies = [
-    "opencv-python-headless>=4.9,<5",
+    "opencv-python-headless>=4.9,<6",
     "numpy>=1.26,<3",
     "pydantic>=2.7",
     "SQLAlchemy>=2.0",
     "tomlkit>=0.12",
-    "tomli>=2.0; python_version<'3.11'",
     "psutil>=5.9",
     "cryptography>=42",
 ]
 
 [project.optional-dependencies]
-gui = ["PySide6-Essentials>=6.7"]
+# The local web UI/API/recording storage use the standard library plus the
+# base dependencies, so the server extra has no extra runtime packages.
+server = []
+# PyAV wheels bundle FFmpeg; audit the wheel build before redistributing.
+record = ["av>=12; python_version>='3.12'"]
+gui = ["PySide6-Essentials>=6.7,<6.13"]
+dlib = ["dlib>=19.24"]
 insightface = [
-    "insightface>=0.7.3,<2",
+    "insightface>=0.7.3,<3",
     "onnxruntime>=1.16",
 ]
+onnx = ["onnxruntime>=1.16"]
 dev = [
     "pytest>=8",
     "pytest-cov>=5",
     "pyinstaller>=6.10",
     "alembic>=1.13",
+    "pip-audit>=2.7",
+    "cyclonedx-bom>=4",
 ]
 
 [project.scripts]
