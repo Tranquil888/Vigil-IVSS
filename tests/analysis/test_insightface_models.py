@@ -162,3 +162,110 @@ def test_real_video_frame_is_detected_and_embedded():
         assert found, "expected at least one face in the live sample videos"
     finally:
         backend.close()
+
+
+def test_real_backend_rejects_non_face_patches():
+    from tools import recognition_validation as rv
+
+    backend = ifb.InsightFaceBackend(MODELS, model=PACK, device="auto")
+    try:
+        synthetic = rv.synthetic_non_face_patches(count=36, seed=17)
+        synthetic_result = rv.summarize_patch_detections(backend, synthetic)
+        assert synthetic_result["false_positives"] == 0
+
+        video_dir = Path("data/live-videos")
+        if video_dir.is_dir():
+            frames = rv._sample_live_frames(video_dir, 24, 10)
+            frames_with_boxes = [
+                (frame, backend.detect(frame)) for frame in frames
+            ]
+            patches = rv.sample_background_crops(
+                frames_with_boxes, count=32, seed=23
+            )
+            background_result = rv.summarize_patch_detections(backend, patches)
+            assert background_result["false_positives"] == 0
+    finally:
+        backend.close()
+
+
+def test_heldout_p1l_known_and_unknown_images_stay_separated():
+    from vigil.analysis.decisions import decide_observation
+    from vigil.analysis.thresholds import effective_face_config
+    from vigil.config.models import FaceConfig
+    from tools import recognition_validation as rv
+
+    p1l = DATASET.parent / "faces-p1l"
+    if not p1l.is_dir():
+        pytest.skip("P1L holdout crops are not available")
+    backend = ifb.InsightFaceBackend(MODELS, model=PACK, device="auto")
+    try:
+        known_labels = ["P1-0001", "P1-0003", "P1-0004"]
+        vectors = {}
+        for label in known_labels:
+            items = []
+            for path in sorted((DATASET / label).glob("*.jpg"))[:6]:
+                image = cv2.imread(str(path))
+                rects = backend.detect(image)
+                if not rects:
+                    continue
+                vector = backend.embed(image, rects[0])
+                if vector is not None:
+                    items.append(vector)
+            assert items
+            vectors[label] = items
+        gallery, id_to_label, _ = rv._make_gallery(vectors, known_labels)
+        face_config = effective_face_config(
+            FaceConfig(
+                detector="insightface",
+                insightface_model=PACK,
+            ),
+            backend.model_id,
+        )
+        face_config = face_config.model_copy(
+            update={
+                "known_threshold": 1.0,
+                "unknown_threshold": 1.10,
+                "margin": 0.08,
+            }
+        )
+
+        for label in known_labels:
+            outcomes = []
+            for path in sorted((p1l / label).glob("*.jpg"))[:4]:
+                image = cv2.imread(str(path))
+                rects = backend.detect(image)
+                if not rects:
+                    continue
+                vector = backend.embed(image, rects[0])
+                if vector is None:
+                    continue
+                vote = decide_observation(
+                    gallery.score(vector, face_config.gallery_score), face_config
+                )
+                outcomes.append(vote)
+                assert vote.decision != "unknown"
+                if vote.decision == "known":
+                    assert id_to_label.get(vote.person_id) == label
+            assert len(outcomes) >= 2
+            assert sum(1 for vote in outcomes if vote.decision == "known") >= max(
+                2, int(len(outcomes) * 0.75)
+            )
+
+        for label in ("P1-0015", "P1-0016", "P1-0024"):
+            checked = 0
+            for path in sorted((p1l / label).glob("*.jpg"))[:4]:
+                image = cv2.imread(str(path))
+                rects = backend.detect(image)
+                if not rects:
+                    continue
+                vector = backend.embed(image, rects[0])
+                if vector is None:
+                    continue
+                vote = decide_observation(
+                    gallery.score(vector, face_config.gallery_score), face_config
+                )
+                assert vote.decision != "known"
+                checked += 1
+            assert checked >= 2
+    finally:
+        backend.close()

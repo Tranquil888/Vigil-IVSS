@@ -241,6 +241,60 @@ large headroom. Process RSS grew to ~1.2-1.35 GB with the CUDA provider (mostly
 ONNX Runtime/CUDA runtime); measured GPU memory increase was roughly 0.1-0.3 GB
 for the two active sessions.
 
+### Held-out validation and false-positive checks
+
+`tools/recognition_validation.py` tests three failure modes on real data:
+
+```powershell
+.\dlib-env\Scripts\python.exe tools\recognition_validation.py `
+    --backend insightface --insightface-model buffalo_s `
+    --models "$env:LOCALAPPDATA\Vigil\models" --json
+```
+
+Measured on the same RTX 3050 machine with `buffalo_s` at default thresholds
+(known 1.00, unknown 1.10, margin 0.08):
+
+| Check | Sample | Result |
+|---|---:|---|
+| Synthetic non-face patterns (noise, gradients, checker, circles, skin-tone gradient, blank) | 60 | **0 false detections** (95% upper 6.0%) |
+| Random background crops from real `data/live-videos` frames, excluding known face boxes | 96 | **0 false detections** (95% upper 3.9%) |
+| Held-out P1L video, enrolled people P1-0001..P1-0014 from P1E only | 155 frames | **155/155 known correct identity**, 0 wrong id, 0 uncertain, **0 as Unknown** (upper 2.4%) |
+| Same P1L video, unenrolled people P1-0015..P1-0027 | 145 frames | **0/145 as Known** (upper 2.6%), 9 uncertain (6.2%), 136 correct Unknown |
+| Held-out P1L tracklet-level votes | 7 known / 8 unknown blocks | **7/7 known correct**, 0 as Unknown; **0/8 unknown as Known**, 1 uncertain, 7 Unknown |
+| Real live-video faces whose identities are not in the gallery | 63 faces | **0/63 as Known** (upper 5.8%), 0 uncertain, 63 correct Unknown |
+
+The P1L video is composed from the separate `test-dataset/P1L.tar` (leaving)
+sequence at a disjoint time/session from the P1E entering gallery, so no
+video frame is an enrolled photo. Detection missed 0 of 300 sampled P1L
+frames. Per-observation and block-vote decisions use the same
+`decide_observation` / `decide_tracklet` functions as the live pipeline.
+
+### Stream capacity from measured service time
+
+For continuous face-bearing frames (worst case, one analyzed face per camera
+frame), the held-out P1L validation measured detect + embed + gallery/decision
+service time: mean **12.9-13.5 ms**, p95 **14.1-15.4 ms**, p99 **16.2-18.3 ms**
+across repeat runs of the validation tool. Feeding those measured times through
+the live bounded drop-oldest queue model (queue size 4, 120 s, 5 analysis FPS):
+
+| Streams at 5 FPS | Queue drops across repeat runs |
+|---:|---:|
+| 4 | 0 (0%) |
+| 8 | 0 (0%) |
+| 10 | 0 (0%) |
+| 12 | 0 (0%) |
+| 14 | 0% to 0.32% |
+| 16 | 3.4% to 6.2% |
+| 20 | 22.7% to 25% |
+
+**Practical capacity on this RTX 3050 8 GB:** **12-14 streams at 5 analysis FPS
+with zero queue drops** (use **12** as the conservative planning number
+across runs), **14 streams with <=1% drops**, and drops rise sharply beyond
+that (roughly 3-6% at 16 streams and 23-25% at 20 in continuous-face load).
+Frames without faces cost only detection (~9 ms), so the live-video benchmark
+estimate is slightly higher (~14-15 streams); the four-camera probe actually
+ran 4 x 5 FPS with 0 drops and unchanged display latency.
+
 ### Scope and limits
 
 - One inference worker is shared by all cameras, as designed. At p95 ~13 ms

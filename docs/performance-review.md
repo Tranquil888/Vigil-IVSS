@@ -285,6 +285,16 @@ ONNX Runtime GPU 1.19.2).
   3.6-3.8 ms embedding p50 / 3.8-5.2 ms p95, 13.0-15.8 ms per-frame p95, and
   12-15 estimated 5-FPS streams at p95 across repeat runs. dlib CNN detected no
   faces on the same frames and took 12.5-13.6 ms detect p50 / 18.3-23.6 ms p95.
+- Held-out validation (`tools/recognition_validation.py`, 2026-12-24):
+  synthetic non-face 0/60 false detections; real-frame background crops 0/96;
+  P1L video with P1E-only enrollment (disjoint session/photos) 155/155 known
+  frames correct with 0 as Unknown, 0/145 unenrolled frames as Known (9
+  uncertain), tracklet level 7/7 known correct and 0/8 unknown as Known; live
+  video unknown identities 0/63 as Known. Continuous-face measured service
+  (detect + embed + decision) averaged 12.9-13.5 ms, p95 14.1-15.4 ms;
+  bounded-queue simulation gives 12-14 streams at 5 FPS with zero drops and 14
+  streams with <=1% drops; 16 streams begins dropping (3.4-6.2%), 20 streams
+  23-25%. Use 12 streams as the conservative planning number.
 - Four-camera 1080p probe (4 x 5 FPS, 10 s): 197-200 inference frames across
   runs, 0 drops, 0 errors, display p50/p95/p99 31/47/63 ms, within the display
   budget.
@@ -315,4 +325,5 @@ $models = "$env:LOCALAPPDATA\Vigil\models"
 .\dlib-env\Scripts\python.exe tools\recognition_benchmark.py --backend all --video-dir data\live-videos --frames 80 --stride 10 --models $models --json
 .\dlib-env\Scripts\python.exe tools\four_camera_probe.py --video-dir data\latency-1080p --detector insightface --insightface-model buffalo_s --seconds 10 --json
 .\dlib-env\Scripts\python.exe scripts\eval_recognition.py --detector insightface --insightface-model buffalo_s --dataset data\chokepoint\faces --models $models --limit-per-person 12 --gallery-score min --require-cnn --json
+.\dlib-env\Scripts\python.exe tools\recognition_validation.py --backend insightface --insightface-model buffalo_s --models $models --json
 ```
