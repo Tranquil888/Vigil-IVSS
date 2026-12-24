@@ -11,7 +11,14 @@ from .. import __version__
 from ..config.loader import ConfigError, default_config_path, load_config
 from ..telemetry.redaction import redact_text
 from .config import (
+    cmd_config_diff,
+    cmd_config_export,
+    cmd_config_get,
+    cmd_config_import,
+    cmd_config_migrate,
     cmd_config_path,
+    cmd_config_set,
+    cmd_config_unset,
     cmd_config_validate,
     cmd_doctor,
     cmd_secrets_delete,
@@ -71,6 +78,35 @@ def build_parser() -> argparse.ArgumentParser:
         "validate", parents=[common], help="validate config and vault secrets"
     )
     validate.add_argument("--json", action="store_true", help="print JSON")
+    get_cmd = config_sub.add_parser(
+        "get", parents=[common], help="print one dotted config key"
+    )
+    get_cmd.add_argument("key")
+    set_cmd = config_sub.add_parser(
+        "set", parents=[common], help="set one dotted config key"
+    )
+    set_cmd.add_argument("key")
+    set_cmd.add_argument("value")
+    unset_cmd = config_sub.add_parser(
+        "unset", parents=[common], help="remove one dotted config key"
+    )
+    unset_cmd.add_argument("key")
+    diff_cmd = config_sub.add_parser(
+        "diff", parents=[common], help="compare two config files"
+    )
+    diff_cmd.add_argument("--other", required=True, help="other config file")
+    config_sub.add_parser(
+        "migrate", parents=[common], help="back up and migrate config to schema 2"
+    )
+    export_cmd = config_sub.add_parser(
+        "export", parents=[common], help="export effective config"
+    )
+    export_cmd.add_argument("--output", default=None)
+    export_cmd.add_argument("--format", choices=("toml", "json"), default="toml")
+    import_cmd = config_sub.add_parser(
+        "import", parents=[common], help="validate and import a config file"
+    )
+    import_cmd.add_argument("input_file", help="config file to import")
 
     secrets_parser = sub.add_parser(
         "secrets", parents=[common], help="manage encrypted camera sources"
@@ -128,8 +164,21 @@ def main(
         parser.print_help()
         return 0
 
-    if command == "config" and getattr(args, "config_command", None) == "path":
-        return cmd_config_path(args)
+    if command == "config":
+        action = getattr(args, "config_command", None)
+        if action == "path":
+            return cmd_config_path(args)
+        handlers = {
+            "get": cmd_config_get,
+            "set": cmd_config_set,
+            "unset": cmd_config_unset,
+            "diff": cmd_config_diff,
+            "migrate": cmd_config_migrate,
+            "export": cmd_config_export,
+            "import": cmd_config_import,
+        }
+        if action in handlers:
+            return handlers[action](args)
 
     if command == "serve":
         from ..server import run_server

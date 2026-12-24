@@ -54,6 +54,7 @@ testpaths = ["tests"]
 addopts = "-ra"
 filterwarnings = [
     "ignore::DeprecationWarning",
+    "ignore:Field name \"schema\".*:UserWarning",
 ]
 markers = [
     "gpu: requires a working CUDA inference backend",
