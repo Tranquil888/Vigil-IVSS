@@ -102,6 +102,8 @@ class NotificationRecord:
     reason: Optional[str] = None
     title: str = "Vigil"
     body: str = ""
+    attempts: int = 0
+    error: str = ""
 
 
 @dataclass

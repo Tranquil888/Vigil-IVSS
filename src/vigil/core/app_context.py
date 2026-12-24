@@ -196,12 +196,18 @@ class AppContext:
             names=self.names,
             clock=clock,
         )
+        link_base = (
+            "http://%s" % config.api.listen if config.api.enabled else ""
+        )
         self.notifier = Notifier(
             bus=self.bus,
             config=config.notify,
             toast_callback=toast_callback,
             names=self.names,
             people_meta=self.people_meta,
+            channels=config.notifications.channels,
+            rules=config.rules,
+            link_base=link_base,
         )
         self.recording_store = RecordingStore(self.database.engine)
         self.recordings = RecordingManager(
@@ -353,6 +359,15 @@ class AppContext:
 
         self.inference.reconfigure(self.config)
         self.notifier.set_config(self.config.notify)
+        self.notifier.set_channels(
+            self.config.notifications.channels,
+            self.config.rules,
+        )
+        self.notifier.set_link_base(
+            "http://%s" % self.config.api.listen
+            if self.config.api.enabled
+            else ""
+        )
         self.snapshots.jpeg_quality = int(self.config.storage.snapshot_jpeg_quality)
         self.db_writer.set_retention_days(self.config.storage.event_retention_days)
         root = recordings_dir(self.config, self.data_path)
