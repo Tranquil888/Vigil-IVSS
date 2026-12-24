@@ -178,9 +178,19 @@ class AuthStore:
                 select(user_table).where(user_table.c.username == name)
             ).first()
         if row is None or not bool(row.enabled):
-            # Still spend the scrypt work for unknown users to reduce timing
-            # differences between a missing user and a bad password.
-            verify_password(password, "scrypt$16384$8$1$00$00")
+            # Spend comparable scrypt work for unknown/disabled users so
+            # username probing cannot rely on response timing.
+            try:
+                hashlib.scrypt(
+                    str(password or "").encode("utf-8"),
+                    salt=b"\x00" * 16,
+                    n=SCRYPT_N,
+                    r=SCRYPT_R,
+                    p=SCRYPT_P,
+                    dklen=SCRYPT_DKLEN,
+                )
+            except Exception:
+                pass
             return None
         if not verify_password(password, row.password_hash):
             return None

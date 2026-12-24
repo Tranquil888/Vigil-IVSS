@@ -38,6 +38,9 @@ from ..paths import (
 )
 from ..telemetry.logging_setup import prune_old_logs
 from ..permissions import private_dir, private_file
+from ..storage.audit import AuditStore
+from ..storage.auth import AuthStore
+from ..storage.clusters import ClusterStore
 from ..storage.db import Database
 from ..storage.embeddings import EmbeddingStore
 from ..storage.people import PeopleStore
@@ -85,13 +88,18 @@ class AppContext:
         gallery: Optional[Gallery] = None,
         toast_callback: Optional[Callable[[str, str], None]] = None,
         clock: Callable[[], float] = time.monotonic,
+        config_path: Optional[Path] = None,
     ) -> None:
         self.config = config
+        self.config_path = Path(config_path) if config_path is not None else None
         self.data_path = Path(data_path) if data_path is not None else data_dir(config)
         private_dir(self.data_path)
         self._clock = clock
         self._started = False
         self._shutdown_done = False
+        self.web = None
+        self._web_signature = None
+        self._web_timer = None
 
         self.secrets = SecretStore(self.data_path)
         try:
@@ -106,6 +114,9 @@ class AppContext:
 
         self.database = Database(db_path(config, self.data_path)).create()
         self.reader = Reader(self.database.path)
+        self.auth_store = AuthStore(self.database.engine)
+        self.audit_store = AuditStore(self.database.engine)
+        self.cluster_store = ClusterStore(self.database.engine)
         self.roles = RoleStore(self.database.engine)
         self.bus = bus if bus is not None else EventBus()
         self.db_writer = DBWriterThread(
@@ -356,6 +367,12 @@ class AppContext:
             and self.storage_manager.ident is None
         ):
             self.storage_manager.start()
+        web_signature = self._api_signature()
+        if (
+            self._started
+            and (web_signature != self._web_signature or (self.config.api.enabled and self.web is None))
+        ):
+            self._schedule_web_reconfigure()
         logging.getLogger("vigil").setLevel(
             getattr(logging, str(self.config.app.log_level).upper(), logging.INFO)
         )
@@ -380,6 +397,7 @@ class AppContext:
             self.recordings.start()
             if self.config.record.enabled:
                 self.storage_manager.start()
+            self._start_web()
         except Exception:
             log.exception("startup failed", extra={"event": "app.start_failed"})
             self.shutdown()
@@ -396,6 +414,7 @@ class AppContext:
             return max(0.05, deadline - time.monotonic())
 
         steps = [
+            ("web", self._stop_web),
             ("camera", self.manager.stop_all),
             ("inference", self.inference.stop),
             ("notifier", self.notifier.stop),
@@ -422,6 +441,70 @@ class AppContext:
                 log.exception("face backend close failed")
         self.reader.close()
         self.database.close()
+
+    def _api_signature(self):
+        return (
+            bool(self.config.api.enabled),
+            str(self.config.api.listen),
+            str(self.config.api.tls_cert),
+            str(self.config.api.tls_key),
+        )
+
+    def _start_web(self) -> None:
+        if not self.config.api.enabled:
+            self.web = None
+            self._web_signature = self._api_signature()
+            return
+        from ..web import WebServer
+
+        try:
+            server = WebServer(
+                self,
+                self.config,
+                config_path=self.config_path,
+            )
+            server.start()
+            self.web = server
+            self._web_signature = self._api_signature()
+            log.info(
+                "web server listening",
+                extra={"event": "web.started", "detail": {"url": server.url}},
+            )
+        except Exception:
+            self.web = None
+            self._web_signature = None
+            log.exception("web server failed to start", extra={"event": "web.start_failed"})
+
+    def _stop_web(self, timeout: float = 5.0) -> None:
+        if self._web_timer is not None:
+            try:
+                self._web_timer.cancel()
+            except Exception:
+                pass
+            self._web_timer = None
+        server = self.web
+        self.web = None
+        if server is not None:
+            try:
+                server.stop(timeout=timeout)
+            except Exception:
+                log.exception("web server stop failed")
+
+    def _reconfigure_web(self) -> None:
+        self._stop_web()
+        if self._started and not self._shutdown_done and self.config.api.enabled:
+            self._start_web()
+
+    def _schedule_web_reconfigure(self) -> None:
+        if self._web_timer is not None:
+            return
+        timer = threading.Timer(0.25, self._reconfigure_web)
+        timer.daemon = True
+        self._web_timer = timer
+        timer.start()
+
+    def web_url(self) -> Optional[str]:
+        return self.web.url if self.web is not None else None
 
     def set_toast_callback(
         self, callback: Optional[Callable[[str, str], None]]
@@ -838,6 +921,11 @@ class AppContext:
             "cameras": self.manager.stats(),
             "recordings": self.recordings.stats(),
             "storage": self.storage_manager.stats(),
+            "web": {
+                "enabled": bool(self.config.api.enabled),
+                "url": self.web_url(),
+                "error": getattr(self.web, "error", None) if self.web is not None else None,
+            },
             "threads": [
                 {"name": thread.name, "alive": thread.is_alive()}
                 for thread in self._threads()
@@ -851,6 +939,8 @@ class AppContext:
         threads.extend(getattr(self.recordings, "_recorders", []))
         if getattr(self.storage_manager, "ident", None) is not None:
             threads.append(self.storage_manager)
+        if self.web is not None:
+            threads.append(self.web)
         return threads
 
     def _seed_cameras(self) -> None:

@@ -138,10 +138,13 @@ def build_parser() -> argparse.ArgumentParser:
     from .people import register_people_parser
     from .roles import register_roles_parser
 
+    from .setup import register_setup_parser
+
     register_roles_parser(sub, common)
     register_people_parser(sub, common)
     register_events_parser(sub, common)
     register_licenses_parser(sub)
+    register_setup_parser(sub, common)
     return parser
 
 
@@ -190,6 +193,10 @@ def main(
         from .licenses import cmd_sbom
 
         return cmd_sbom(args)
+    if command == "setup":
+        from .setup import run_setup
+
+        return run_setup(args)
 
     if command == "serve":
         from ..server import run_server

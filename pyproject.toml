@@ -63,7 +63,7 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-vigil = ["gui/resources/*.png"]
+vigil = ["gui/resources/*.png", "web/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
