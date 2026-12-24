@@ -135,3 +135,34 @@ def test_existing_archives_reported_for_keep_archive(fetcher, tmp_path):
     archive.parent.mkdir(parents=True)
     archive.write_bytes(b"existing")
     assert fetcher.existing_archives(tmp_path, pack) == [archive]
+
+
+def test_extracted_pack_includes_model_license_notice(fetcher, tmp_path):
+    archive = _make_zip(tmp_path / "pack.zip", {"det_500m.onnx": b"detector"})
+    pack = _pack_for(fetcher, archive, {"det_500m.onnx": b"detector"})
+    target = tmp_path / "out"
+    fetcher.extract_pack(archive, target, pack)
+    notice = (target / fetcher.MODEL_LICENSE_FILE).read_text(encoding="utf-8")
+    assert "non-commercial research" in notice.lower()
+    assert pack.url in notice
+    assert "MIT" in notice
+
+
+def test_main_requires_explicit_model_license_acceptance(fetcher, tmp_path, capsys):
+    code = fetcher.main(
+        ["--dest", str(tmp_path / "models"), "--pack", "buffalo_s"]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "--accept-license" in (captured.out + captured.err)
+    assert "non-commercial" in (captured.out + captured.err).lower()
+
+
+def test_main_can_show_model_license_without_downloading(
+    fetcher, tmp_path, capsys
+):
+    code = fetcher.main(["--show-license"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "non-commercial research" in captured.out.lower()
+    assert "MIT" in captured.out

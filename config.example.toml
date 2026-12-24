@@ -14,6 +14,8 @@ queue_size = 4          # sampled frames waiting for inference; oldest is droppe
 max_frame_age_s = 2     # ignore frames older than this
 
 [face]
+# InsightFace model weights are for non-commercial research use only; see
+# docs/insightface.md. dlib model files have their own terms.
 detector = "dlib_cnn"   # dlib_cnn | dlib_hog | insightface | none
 # Thresholds used when an InsightFace model is active (distances, 0..2).
 insightface_model = "buffalo_s" # buffalo_s | buffalo_sc | buffalo_l

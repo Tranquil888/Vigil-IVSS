@@ -80,3 +80,13 @@ def test_linux_docs_run_cli_as_the_service_user():
     text = (ROOT / "docs" / "linux-server.md").read_text(encoding="utf-8")
     assert "sudo -u vigil" in text
     assert "root-owned" in text.lower()
+
+
+def test_ci_covers_insightface_cpu_on_windows_and_linux():
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "insightface-cpu:" in text
+    assert "windows-latest" in text
+    assert "ubuntu-24.04" in text
+    assert "buffalo_sc" in text
+    assert "MODEL.LICENSE.txt" in text
+    assert "insightface-cpu-smoke-ok" in text

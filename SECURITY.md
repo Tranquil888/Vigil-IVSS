@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 2.2.x | Yes |
-| 2.1.x and earlier | No |
+| 2.3.x | Yes |
+| 2.2.x and earlier | No |
 
 Security fixes are applied to the latest release branch and documented in the
 release notes.
@@ -40,7 +40,9 @@ platform supports them.
 The Linux installer runs as root and starts a restricted `vigil` systemd
 service. Run CLI management commands as the `vigil` service user so files are
 not created as root. Keep the configured data directory and model directory
-private to that account.
+private to that account. Optional InsightFace model packs are downloaded only
+after explicit acceptance and carry a non-commercial research license notice
+in their model directory; Vigil's MIT license does not cover those weights.
 
 See [docs/linux-server.md](docs/linux-server.md) for deployment details and
 [docs/architecture.md](docs/architecture.md) for the process and data model.

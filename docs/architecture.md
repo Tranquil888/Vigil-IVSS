@@ -15,10 +15,11 @@ import PySide6; the desktop `gui` extra is optional.
 | Thread | Count | Owns | Never does |
 |---|---|---|---|
 | Qt main | 1 | windows, pages, timers, tray, painting | face backends, database writes, blocking waits |
+| Settings apply | 1 transient | prepares a changed face backend off the Qt thread, then activates it atomically through the inference worker | painting, database writes |
 | Headless main | 1 | signal events, reload calls, shutdown | face backends, database writes, Qt |
 | Capture supervisor | one per enabled camera | one video source, `LatestFrame`, sampling | inference, painting |
 | Motion worker | one per camera with motion enabled | background model, zone masks | inference, database writes |
-| Inference worker | 1 for all cameras | tracker, gallery decisions, snapshots | painting, database writes |
+| Inference worker | 1 for all cameras | tracker, gallery decisions, snapshots, atomic backend activation | painting, database writes |
 | DB writer | 1 | every event insert | inference, painting |
 | Notifier | 1 | cooldowns, toast callbacks | inference, database writes |
 

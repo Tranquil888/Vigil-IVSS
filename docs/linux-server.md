@@ -48,6 +48,21 @@ installs `/etc/systemd/system/vigil.service`. It skips dlib or models with
 service can start in motion-only mode. It does not enable the service until
 you have edited the config.
 
+For the optional InsightFace backend, pass the opt-in flags (review
+[docs/insightface.md](insightface.md) first):
+
+```sh
+sudo ./deploy/install_linux.sh --insightface --accept-insightface-license --insightface-pack buffalo_sc
+```
+
+This installs the `insightface` extra (CPU ONNX Runtime) and writes the pack
+plus `MODEL.LICENSE.txt` under `/var/lib/vigil/models/insightface/<pack>/`.
+The installer prints the matching `[face]` settings. For GPU inference in that
+virtualenv, replace `onnxruntime` with `onnxruntime-gpu` and provide matching
+CUDA/cuDNN/CUFFT runtime libraries; otherwise the backend reports CPU fallback.
+The InsightFace pretrained weights are non-commercial research only; Vigil's
+MIT license does not cover them.
+
 Before installing, the script refuses a non-root-owned checkout or a checkout
 containing symlinks or group/world-writable source entries, copies an
 allowlisted snapshot into a root-owned staging directory, runs the model

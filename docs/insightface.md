@@ -57,8 +57,20 @@ if a full `buffalo_s`/`buffalo_l` directory is present.
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[insightface]"
 .\.venv\Scripts\python.exe scripts\fetch_insightface.py `
-    --dest "$env:LOCALAPPDATA\Vigil\models" --pack buffalo_s
+    --dest "$env:LOCALAPPDATA\Vigil\models" --pack buffalo_s --accept-license
 ```
+
+Or on Windows use the guided setup script:
+
+```powershell
+.\scripts\setup_env.ps1 -WithInsightFace -AcceptInsightFaceLicense
+```
+
+The script prompts for the model terms if `-AcceptInsightFaceLicense` is
+omitted; `-InsightFacePack buffalo_sc|buffalo_l` selects another pack. The
+fetch script refuses to download until `--accept-license` is passed, prints
+the notice with `--show-license`, and writes `MODEL.LICENSE.txt` beside the
+installed ONNX files.
 
 For NVIDIA GPUs install the GPU ONNX Runtime instead of the CPU build:
 
@@ -70,6 +82,30 @@ For NVIDIA GPUs install the GPU ONNX Runtime instead of the CPU build:
 The installed ONNX Runtime needs matching CUDA/cuDNN/CUFFT runtime DLLs on
 `PATH`. If the CUDA provider cannot be created, the backend falls back to CPU
 and reports the actual provider in Diagnostics; it does not claim GPU use.
+
+### Linux server install
+
+On Debian/Ubuntu the headless installer accepts the InsightFace extra and
+pack with explicit license acceptance:
+
+```sh
+sudo ./deploy/install_linux.sh --insightface --accept-insightface-license --insightface-pack buffalo_sc
+```
+
+It keeps the same sandboxed root-owned `/opt/vigil` layout, fetches the pack as
+the `vigil` service user into `/var/lib/vigil/models`, and writes the license
+notice there. See [Linux server](linux-server.md).
+
+### Model license
+
+The InsightFace model zoo states that its pretrained models are available for
+**non-commercial research purposes only**. Vigil's source code remains MIT
+licensed; the downloaded weights are separate data files with their own terms
+and are not redistributed in this repository. The fetcher records the source
+URL, archive SHA256, and these terms in `MODEL.LICENSE.txt` inside each pack
+and requires explicit acceptance (`--accept-license` or the setup switches).
+For commercial deployment, obtain appropriate model licensing from the model
+publisher or use your own compatible weights.
 
 The fetch script downloads the official InsightFace v0.7 release archive over
 HTTPS, verifies its pinned SHA256 and extracted member sizes, and installs only

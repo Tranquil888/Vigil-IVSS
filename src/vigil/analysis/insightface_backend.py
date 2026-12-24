@@ -846,6 +846,3 @@ class InsightFaceBackend:
             return detections
         self._cache.pop(key, None)
         return None
-
-    def _cached_for(self, image: np.ndarray) -> List[_CachedDetection]:
-        return self._cached_entry(image) or []

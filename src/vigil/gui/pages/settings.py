@@ -276,6 +276,15 @@ class SettingsPage(Page):
             self.rows.append(row)
             self._bindings.append((section_name, attribute, row))
             layout.addWidget(row)
+        if section_name == "face":
+            note = QLabel(
+                "InsightFace pretrained model weights are for non-commercial "
+                "research use only; dlib models keep their own terms. See "
+                "docs/insightface.md."
+            )
+            note.setObjectName("Muted")
+            note.setWordWrap(True)
+            layout.addWidget(note)
         return frame
 
     @staticmethod

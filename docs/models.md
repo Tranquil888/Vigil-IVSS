@@ -53,7 +53,7 @@ Install the optional backend with `pip install -e ".[insightface]"` (or
 `onnxruntime-gpu` on NVIDIA GPUs) and fetch a pack:
 
 ```powershell
-python scripts\fetch_insightface.py --dest "$env:LOCALAPPDATA\Vigil\models" --pack buffalo_s
+python scripts\fetch_insightface.py --dest "$env:LOCALAPPDATA\Vigil\models" --pack buffalo_s --accept-license
 ```
 
 The fetch script downloads the official InsightFace v0.7 zip over HTTPS,
@@ -67,11 +67,12 @@ into `<models dir>/insightface/<pack>/`:
 | `buffalo_l` | `det_10g.onnx` | `w600k_r50.onnx` | ~191 MB |
 
 Landmark, gender/age, and other models in a zip are ignored because Vigil
-does not load them. Resolution checks `<models_dir>/insightface/<pack>`,
-`<models_dir>/<pack>`, `<models_dir>/models/<pack>`, then the standard
-`~/.insightface/models/<pack>` cache (override the cache root with
-`VIGIL_INSIGHTFACE_HOME`). A missing pack degrades to motion-only mode and no
-network call is made.
+does not load them. Every install also writes `MODEL.LICENSE.txt` with the
+InsightFace non-commercial research terms and archive details. Resolution
+checks `<models_dir>/insightface/<pack>`, `<models_dir>/<pack>`,
+`<models_dir>/models/<pack>`, then the standard `~/.insightface/models/<pack>`
+cache (override the cache root with `VIGIL_INSIGHTFACE_HOME`). A missing pack
+degrades to motion-only mode and no network call is made.
 
 The canonical release URL is
 `https://github.com/deepinsight/insightface/releases/download/v0.7/<pack>.zip`.

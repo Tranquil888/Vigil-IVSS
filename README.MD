@@ -5,7 +5,7 @@
 <p><strong>Local camera surveillance with face recognition that keeps the live view responsive.</strong></p>
 
 <p>
-  <img alt="Version 2.2.0" src="https://img.shields.io/badge/version-2.2.0-34D058?style=flat-square&labelColor=15181B">
+  <img alt="Version 2.3.0" src="https://img.shields.io/badge/version-2.3.0-34D058?style=flat-square&labelColor=15181B">
   <img alt="Python 3.9 and 3.12" src="https://img.shields.io/badge/python-3.9%20%7C%203.12-2E3337?style=flat-square&labelColor=15181B">
   <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2E3337?style=flat-square&labelColor=15181B">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-34D058?style=flat-square&labelColor=15181B"></a>
@@ -24,7 +24,7 @@
 
 Vigil watches a few cameras on one machine, recognizes people you have enrolled, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no account, no cloud service, and no network call after the model files are downloaded.
 
-Version 2.2.0 adds custom person roles, high-contrast interface borders, a persistent grid view with no cameras enabled, display and logging live settings, preroll capture frames, schema and query improvements, and a faster recognition and database path. See [CHANGELOG.md](CHANGELOG.md) for the full list.
+Version 2.3.0 adds the optional InsightFace second recognition backend (SCRFD + ArcFace `buffalo_s`, 512-d), model-aware thresholds and storage, verified model pack fetching with license notices, live backend switching, multi-stream capacity tooling, and held-out false-positive/known-unknown validation. See [CHANGELOG.md](CHANGELOG.md) for the full list.
 
 ## Highlights
 
@@ -67,11 +67,15 @@ On Windows:
 The setup script creates `.venv`, installs the project with `gui` and `dev`
 extras, and downloads the three dlib model files. Pass `-SkipModels` if you
 manage models yourself. To include the optional InsightFace backend and its
-`buffalo_s` pack, pass `-WithInsightFace`:
+`buffalo_s` pack, accept the non-commercial InsightFace model terms explicitly:
 
 ```powershell
-.\scripts\setup_env.ps1 -WithInsightFace
+.\scripts\setup_env.ps1 -WithInsightFace -AcceptInsightFaceLicense
 ```
+
+Use `-InsightFacePack buffalo_sc` for the smallest download or `buffalo_l` for
+the highest-accuracy pack. Without `-AcceptInsightFaceLicense` the script shows
+the notice and asks you to type `YES`.
 
 `dlib` is installed separately because wheel availability varies. On NVIDIA
 GPUs install the InsightFace extra and replace CPU ONNX Runtime with
@@ -80,12 +84,14 @@ GPUs install the InsightFace extra and replace CPU ONNX Runtime with
 ```powershell
 .\.venv\Scripts\python.exe -m pip install dlib
 .\.venv\Scripts\python.exe -m pip install -e ".[insightface]"
-.\.venv\Scripts\python.exe scripts\fetch_insightface.py --dest "$env:LOCALAPPDATA\Vigil\models" --pack buffalo_s
+.\.venv\Scripts\python.exe scripts\fetch_insightface.py --dest "$env:LOCALAPPDATA\Vigil\models" --pack buffalo_s --accept-license
 ```
 
 Set `face.detector = "insightface"` in Settings or `config.toml` to use it.
+The fetch script writes the model license notice next to the pack as
+`MODEL.LICENSE.txt`; `--show-license` prints the terms without downloading.
 See [docs/insightface.md](docs/insightface.md) for model choice, provider
-settings, thresholds, and measured accuracy/performance.
+settings, thresholds, license terms, and measured accuracy/performance.
 
 Manual install:
 
@@ -134,8 +140,8 @@ Build a local bundle:
 
 ```powershell
 .\scripts\build_cpu.ps1
-.\scripts\build_portable.ps1 -Version 2.2
-.\scripts\build_installer.ps1 -Version 2.2
+.\scripts\build_portable.ps1 -Version 2.3
+.\scripts\build_installer.ps1 -Version 2.3
 ```
 
 The installer script requires Inno Setup 6. Release checks and packaging notes are in [docs/packaging.md](docs/packaging.md).
@@ -150,5 +156,6 @@ The installer script requires Inno Setup 6. Release checks and packaging notes a
 
 The dlib model files are downloaded from dlib.net and are not redistributed
 in this repository. The optional InsightFace model packs are downloaded from the
-official InsightFace release and are not redistributed either; check the terms
+official InsightFace release and are not redistributed either; InsightFace
+pretrained weights are for non-commercial research use only. Check the terms
 of both model sources before commercial use.

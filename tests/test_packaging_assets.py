@@ -149,3 +149,19 @@ def test_fetch_insightface_script_exists_with_verified_release_url():
     text = script.read_text(encoding="utf-8")
     assert "insightface/releases/download/v0.7" in text
     assert "buffalo_s.zip" in text
+
+
+def test_setup_env_requires_license_switch_for_insightface():
+    text = (ROOT / "scripts" / "setup_env.ps1").read_text(encoding="utf-8")
+    assert "AcceptInsightFaceLicense" in text
+    assert "--accept-license" in text
+    assert "non-commercial" in text.lower()
+
+
+def test_linux_installer_supports_opt_in_insightface_with_license():
+    text = (ROOT / "deploy" / "install_linux.sh").read_text(encoding="utf-8")
+    assert "--insightface" in text
+    assert "--accept-insightface-license" in text
+    assert "fetch_insightface.py" in text
+    assert "--accept-license" in text
+    assert "non-commercial" in text.lower()

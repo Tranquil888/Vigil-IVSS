@@ -1,11 +1,13 @@
 """Download verified InsightFace ONNX model packs for Vigil.
 
-    python scripts/fetch_insightface.py --dest models --pack buffalo_s
+    python scripts/fetch_insightface.py --dest models --pack buffalo_s --accept-license
+    python scripts/fetch_insightface.py --show-license
 
 Only the detector and recognition files are extracted from the official
 InsightFace v0.7 release archive. The archive SHA256 and each extracted file
-size are pinned before anything is installed. Vigil never downloads models at
-run time.
+size are pinned before anything is installed. A model license notice is written
+beside the files and downloading requires explicit acceptance of the
+non-commercial research terms. Vigil never downloads models at run time.
 """
 
 from __future__ import annotations
@@ -21,15 +23,44 @@ import urllib.error
 import urllib.request
 import urllib.parse
 import zipfile
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 CHUNK_SIZE = 1 << 20
 USER_AGENT = "Vigil-insightface-fetch/2.3"
+MODEL_LICENSE_FILE = "MODEL.LICENSE.txt"
+MODEL_LICENSE_HOMEPAGE = "https://github.com/deepinsight/insightface/tree/master/model_zoo"
+MODEL_LICENSE_NOTICE = (
+    "InsightFace pretrained model weights are provided for non-commercial "
+    "research purposes only. They are not covered by Vigil's MIT license. "
+    "Review the terms before downloading or using the files; commercial use "
+    "requires permission from the InsightFace model publisher."
+)
 BASE_URL = (
     "https://github.com/deepinsight/insightface/releases/download/v0.7"
 )
+
+
+def license_text(pack: "Pack") -> str:
+    return (
+        "Vigil InsightFace model pack license notice\n"
+        "===========================================\n\n"
+        "Pack: %s\n"
+        "Source archive: %s\n"
+        "Archive SHA256: %s\n"
+        "Model homepage: %s\n\n"
+        "%s\n\n"
+        "Individual model files in this directory are downloaded data files. "
+        "Vigil's application source code is licensed under the MIT License; "
+        "the InsightFace pretrained weights carry their own terms and are not "
+        "redistributed by Vigil.\n" % (
+            pack.name,
+            pack.url,
+            pack.archive_sha256,
+            MODEL_LICENSE_HOMEPAGE,
+            MODEL_LICENSE_NOTICE,
+        )
+    )
 
 
 class Pack(NamedTuple):
@@ -302,6 +333,26 @@ def extract_pack(
                         backup_path.unlink()
                 except OSError:
                     pass
+            license_fd, license_temp_name = tempfile.mkstemp(
+                prefix=MODEL_LICENSE_FILE + ".",
+                suffix=".part",
+                dir=str(target),
+            )
+            license_temp = Path(license_temp_name)
+            try:
+                with os.fdopen(
+                    license_fd, "w", encoding="utf-8", newline="\n"
+                ) as handle:
+                    handle.write(license_text(pack))
+                os.replace(
+                    str(license_temp), str(target / MODEL_LICENSE_FILE)
+                )
+            finally:
+                if license_temp.exists():
+                    try:
+                        license_temp.unlink()
+                    except OSError:
+                        pass
     return target
 
 
@@ -373,6 +424,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="keep the downloaded .zip in the models directory",
     )
+    parser.add_argument(
+        "--accept-license",
+        action="store_true",
+        help="accept the InsightFace non-commercial research model terms",
+    )
+    parser.add_argument(
+        "--show-license",
+        action="store_true",
+        help="print the model license notice and exit without downloading",
+    )
     args = parser.parse_args(argv)
 
     dest = Path(args.dest).expanduser()
@@ -381,6 +442,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.pack == "all"
         else [PACKS[args.pack]]
     )
+    if args.show_license:
+        for pack in packs:
+            print(license_text(pack))
+        return 0
+    if not args.accept_license:
+        print(MODEL_LICENSE_NOTICE, file=sys.stderr)
+        print(
+            "Pass --accept-license to confirm you have read and accept "
+            "these terms, or --show-license to print the full notice.",
+            file=sys.stderr,
+        )
+        return 2
     if not args.force:
         blocked = []
         for pack in packs:
