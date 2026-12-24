@@ -2,6 +2,25 @@
 # Values here are the shipped defaults. Every setting can also be changed in
 # the Settings page, which writes this file back without dropping comments.
 
+schema = 2
+
+[api]
+# Local web UI and REST API. Loopback-only by default; put TLS or a reverse
+# proxy in front before exposing it to a LAN.
+enabled = true
+listen = "127.0.0.1:8080"
+tls_cert = ""
+tls_key = ""
+setup_token = ""
+trust_proxy = false
+
+[auth]
+enabled = true
+session_ttl_hours = 12
+lockout_threshold = 5
+lockout_seconds = 300
+allow_loopback_setup = true
+
 [app]
 theme = "dark"          # system | dark | light
 log_level = "INFO"
@@ -79,13 +98,105 @@ event_retention_days = 90
 log_retention_days = 14
 snapshot_jpeg_quality = 90
 
+[record]
+enabled = false          # set true after confirming disk space and retention
+dir = ""                 # default <data_dir>/recordings
+cache_dir = ""           # default <data_dir>/cache/segments
+segment_s = 10
+codec = "copy"           # copy | h264 (fallback re-encode)
+audio = false            # audio recording is off by default for legal reasons
+mode = "continuous"      # off | continuous | motion | event
+continuous_days = 3
+motion_days = 14
+event_days = 30
+detection_days = 30
+alert_days = 30
+max_size_gb = 0          # 0 = unlimited
+min_free_gb = 10
+pre_capture_s = 5
+post_capture_s = 10
+rtsp_transport = "tcp"
+
+[hardware]
+decode = "auto"          # auto | none | nvdec | qsv | vaapi | d3d11va | videotoolbox
+
+[hardware.face]
+detect_provider = "auto"
+embed_provider = "auto"
+
+[hardware.objects]
+provider = "auto"
+
+[detection]
+enabled = false          # optional object detector; weights are never bundled
+model = "ssd_mobilenet_v2"
+model_path = ""
+objects = ["person", "car", "truck", "bicycle"]
+person_gate_faces = false
+min_score = 0.5
+event_cooldown_s = 5
+
+[notifications]
+# Configure channels as [[notifications.channels]] blocks. Disabled channels
+# make no network calls. See docs/notifications.md.
+channels = []
+
+[privacy]
+encrypt_embeddings = false   # next-launch; key is stored in the secret vault
+blur_export_default = false
+
+[liveness]
+enabled = false              # optional; no liveness weights are bundled
+model = ""
+model_path = ""
+threshold = 0.5
+provider = "auto"
+
+[backup]
+enabled = false
+dir = ""
+interval_hours = 24
+keep = 7
+
+[profiles.night]
+record.continuous_days = 0
+record.motion_days = 7
+face.detector = "none"
+
+[schedules.office]
+days = "mon-fri"
+start = "08:00"
+end = "18:00"
+profile = "night"
+
 [[cameras]]
 id = "front"
 name = "Front door"
 source = "rtsp://user:password@192.168.1.10:554/stream2"
 enabled = true
-analysis_stream = "sub"   # sub | main; replaces {stream} in source URLs
+analysis_stream = "sub"   # sub | main | third; replaces {stream} in source URLs
+record_stream = "main"
+detect_stream = "sub"
+live_stream = "sub"
+rtsp_transport = "tcp"
 snapshot_enabled = true
+
+# A camera can override any global section it needs. Per-camera values beat
+# the camera profile; an active schedule profile can override both.
+# [cameras.record]
+# continuous_days = 1
+# event_days = 60
+# [cameras.face]
+# detector = "insightface"
+# [cameras.detection]
+# enabled = true
+
+# [[cameras.streams]]
+# name = "main"
+# url = "rtsp://user:password@192.168.1.10:554/stream1"
+# [[cameras.streams]]
+# name = "sub"
+# url = "rtsp://user:password@192.168.1.10:554/stream2"
 
 # A camera can override any global section it needs.
 # [cameras.motion]

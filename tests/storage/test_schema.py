@@ -50,7 +50,7 @@ def test_schema_4_creates_the_role_table_and_performance_indexes(engine):
         version = conn.exec_driver_sql(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
         ).scalar()
-    assert version == "4"
+    assert version == "6"
     assert {"slug", "label", "alert", "created_at"} <= {
         column["name"] for column in inspect(engine).get_columns(role.name)
     }

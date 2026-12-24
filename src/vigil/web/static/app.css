@@ -1,0 +1,48 @@
+:root {
+  --bg: #15181b;
+  --panel: #1d2227;
+  --border: #343c44;
+  --text: #e6edf3;
+  --muted: #9aa7b4;
+  --accent: #34d058;
+  --danger: #f85149;
+  --warning: #d29922;
+  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); line-height: 1.45; }
+a { color: #7ee787; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; padding: 0.65rem 1rem; background: #101316; border-bottom: 1px solid var(--border); }
+.brand { font-weight: 700; letter-spacing: 0.02em; }
+nav { display: flex; flex-wrap: wrap; gap: 0.5rem; flex: 1; }
+nav a { color: var(--text); text-decoration: none; padding: 0.25rem 0.45rem; border-radius: 4px; }
+nav a.active, nav a:hover { background: var(--panel); }
+.logout { display: flex; gap: 0.5rem; align-items: center; margin: 0; }
+.who { color: var(--muted); font-size: 0.85rem; }
+.page { max-width: 1200px; margin: 0 auto; padding: 1rem; }
+h1 { margin: 0.2rem 0 1rem; font-size: 1.45rem; }
+h2 { margin: 1.4rem 0 0.6rem; font-size: 1.1rem; }
+.grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
+.tile, .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem; }
+.tile img { display: block; width: 100%; height: auto; background: #000; border-radius: 4px; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; }
+table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+th, td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; background: #171b20; }
+input, select, textarea, button { font: inherit; color: var(--text); background: #12161a; border: 1px solid var(--border); border-radius: 4px; padding: 0.4rem 0.5rem; }
+textarea { width: 100%; min-height: 28rem; font-family: ui-monospace, Consolas, monospace; font-size: 0.85rem; }
+button { cursor: pointer; background: #213028; border-color: #2d5a3a; }
+button:hover { background: #294a35; }
+.link-button { background: transparent; border: 0; color: #7ee787; padding: 0; }
+form.stack { display: grid; gap: 0.55rem; max-width: 480px; }
+label { display: grid; gap: 0.2rem; color: var(--muted); font-size: 0.85rem; }
+.row { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: end; }
+.notice { padding: 0.55rem 0.75rem; border: 1px solid var(--warning); background: #2b2415; border-radius: 4px; margin-bottom: 0.8rem; }
+.error { color: var(--danger); }
+.muted { color: var(--muted); }
+.pill { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 999px; background: #23303a; font-size: 0.78rem; }
+.timeline { display: grid; gap: 0.35rem; }
+.timeline-row { display: flex; gap: 0.5rem; align-items: center; padding: 0.35rem; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; }
+video { width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
+pre { overflow: auto; background: var(--panel); border: 1px solid var(--border); padding: 0.75rem; border-radius: 6px; font-size: 0.82rem; }
+@media (max-width: 700px) { .topbar { align-items: flex-start; } .logout { width: 100%; } }

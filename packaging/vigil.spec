@@ -111,21 +111,23 @@ def nvidia_signed(candidate: Path) -> bool:
     return result.returncode == 0 and "NVIDIA" in result.stdout.upper()
 
 
-# CUDA runtime libraries travel with the bundle when they are on this machine.
-# The model still selects CPU when CUDA is unavailable at run time.
+# NVIDIA CUDA/cuDNN DLL redistribution terms must be verified before bundling.
+# By default the bundle detects a user-installed runtime on PATH instead of
+# copying NVIDIA binaries. Set VIGIL_BUNDLE_CUDA=1 only after legal review.
 selected_cuda = []
-for dll_name in CUDA_DLLS:
-    for directory in cuda_dirs():
-        candidate = directory / dll_name
-        if candidate.is_file():
-            if not nvidia_signed(candidate):
-                raise RuntimeError(
-                    "Refusing CUDA DLL without a valid NVIDIA signature: %s"
-                    % candidate
-                )
-            binaries.append((str(candidate), "."))
-            selected_cuda.append((dll_name, candidate))
-            break
+if os.environ.get("VIGIL_BUNDLE_CUDA") == "1":
+    for dll_name in CUDA_DLLS:
+        for directory in cuda_dirs():
+            candidate = directory / dll_name
+            if candidate.is_file():
+                if not nvidia_signed(candidate):
+                    raise RuntimeError(
+                        "Refusing CUDA DLL without a valid NVIDIA signature: %s"
+                        % candidate
+                    )
+                binaries.append((str(candidate), "."))
+                selected_cuda.append((dll_name, candidate))
+                break
 
 
 def is_conda_icu(entry):

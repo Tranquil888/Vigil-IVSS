@@ -11,7 +11,14 @@ from .. import __version__
 from ..config.loader import ConfigError, default_config_path, load_config
 from ..telemetry.redaction import redact_text
 from .config import (
+    cmd_config_diff,
+    cmd_config_export,
+    cmd_config_get,
+    cmd_config_import,
+    cmd_config_migrate,
     cmd_config_path,
+    cmd_config_set,
+    cmd_config_unset,
     cmd_config_validate,
     cmd_doctor,
     cmd_secrets_delete,
@@ -71,6 +78,44 @@ def build_parser() -> argparse.ArgumentParser:
         "validate", parents=[common], help="validate config and vault secrets"
     )
     validate.add_argument("--json", action="store_true", help="print JSON")
+    get_cmd = config_sub.add_parser(
+        "get", parents=[common], help="print one dotted config key"
+    )
+    get_cmd.add_argument("key")
+    set_cmd = config_sub.add_parser(
+        "set", parents=[common], help="set one dotted config key"
+    )
+    set_cmd.add_argument("key")
+    set_cmd.add_argument("value")
+    unset_cmd = config_sub.add_parser(
+        "unset", parents=[common], help="remove one dotted config key"
+    )
+    unset_cmd.add_argument("key")
+    diff_cmd = config_sub.add_parser(
+        "diff", parents=[common], help="compare two config files"
+    )
+    diff_cmd.add_argument("--other", required=True, help="other config file")
+    config_sub.add_parser(
+        "migrate", parents=[common], help="back up and migrate config to schema 2"
+    )
+    sizing = sub.add_parser(
+        "sizing", parents=[common], help="estimate recording storage needs"
+    )
+    sizing.add_argument("--cameras", type=int, required=True)
+    sizing.add_argument("--bitrate-mbps", type=float, required=True)
+    sizing.add_argument("--days", type=float, required=True)
+    sizing.add_argument("--audio-bitrate-mbps", type=float, default=0.0)
+    sizing.add_argument("--overhead-pct", type=float, default=0.0)
+    sizing.add_argument("--json", action="store_true")
+    export_cmd = config_sub.add_parser(
+        "export", parents=[common], help="export effective config"
+    )
+    export_cmd.add_argument("--output", default=None)
+    export_cmd.add_argument("--format", choices=("toml", "json"), default="toml")
+    import_cmd = config_sub.add_parser(
+        "import", parents=[common], help="validate and import a config file"
+    )
+    import_cmd.add_argument("input_file", help="config file to import")
 
     secrets_parser = sub.add_parser(
         "secrets", parents=[common], help="manage encrypted camera sources"
@@ -98,12 +143,21 @@ def build_parser() -> argparse.ArgumentParser:
     secret_delete.add_argument("camera_id")
 
     from .events import register_events_parser
+    from .licenses import register_licenses_parser
     from .people import register_people_parser
     from .roles import register_roles_parser
+
+    from .clusters import register_clusters_parser
+    from .models import register_models_parser
+    from .setup import register_setup_parser
 
     register_roles_parser(sub, common)
     register_people_parser(sub, common)
     register_events_parser(sub, common)
+    register_clusters_parser(sub, common)
+    register_licenses_parser(sub)
+    register_setup_parser(sub, common)
+    register_models_parser(sub, common)
     return parser
 
 
@@ -128,8 +182,38 @@ def main(
         parser.print_help()
         return 0
 
-    if command == "config" and getattr(args, "config_command", None) == "path":
-        return cmd_config_path(args)
+    if command == "config":
+        action = getattr(args, "config_command", None)
+        if action == "path":
+            return cmd_config_path(args)
+        handlers = {
+            "get": cmd_config_get,
+            "set": cmd_config_set,
+            "unset": cmd_config_unset,
+            "diff": cmd_config_diff,
+            "migrate": cmd_config_migrate,
+            "export": cmd_config_export,
+            "import": cmd_config_import,
+        }
+        if action in handlers:
+            return handlers[action](args)
+
+    if command == "licenses":
+        from .licenses import cmd_licenses
+
+        return cmd_licenses(args)
+    if command == "sbom":
+        from .licenses import cmd_sbom
+
+        return cmd_sbom(args)
+    if command == "setup":
+        from .setup import run_setup
+
+        return run_setup(args)
+    if command == "sizing":
+        from .sizing import cmd_sizing
+
+        return cmd_sizing(args)
 
     if command == "serve":
         from ..server import run_server
@@ -203,5 +287,13 @@ def main(
         from .events import dispatch_events
 
         return dispatch_events(config, data_path, args)
+    if command == "models":
+        from .models import dispatch_models
+
+        return dispatch_models(config, data_path, args)
+    if command == "clusters":
+        from .clusters import dispatch_clusters
+
+        return dispatch_clusters(config, data_path, args)
     parser.print_help()
     return 2

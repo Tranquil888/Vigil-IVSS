@@ -25,25 +25,25 @@ missing DLL produces a warning, not a failed build.
 ## Portable zip
 
 ```powershell
-.\scripts\build_portable.ps1 -Version 2.3 -Force
+.\scripts\build_portable.ps1 -Version 3.0 -Force
 ```
 
 The script wraps the whole `dist\Vigil` folder, not only the executable, in
-`dist\Vigil-portable-2.3.zip` and writes a `.sha256` file next to it. The zip
+`dist\Vigil-portable-3.0.zip` and writes a `.sha256` file next to it. The zip
 keeps the `Vigil` folder as its root.
 
 ## Installer
 
 ```powershell
 winget install JRSoftware.InnoSetup
-.\scripts\build_installer.ps1 -Version 2.3
+.\scripts\build_installer.ps1 -Version 3.0
 ```
 
 `packaging\vigil.iss` installs the bundle under `{autopf}\Vigil`, adds a Start
 menu entry, and offers an optional desktop shortcut. The script searches the
 usual Inno Setup locations, fails with instructions when `iscc.exe` is absent,
 and never downloads the compiler itself. The output is
-`dist\installer\Vigil-2.3-setup.exe` plus a `.sha256` file.
+`dist\installer\Vigil-3.0-setup.exe` plus a `.sha256` file.
 
 ## Release check
 

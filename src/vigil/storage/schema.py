@@ -25,7 +25,7 @@ from sqlalchemy.engine import Engine
 
 from ..permissions import private_dir, private_file
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "6"
 
 EXPECTED_TABLES = frozenset(
     {
@@ -40,6 +40,11 @@ EXPECTED_TABLES = frozenset(
         "snapshot",
         "unknown_cluster",
         "notification",
+        "recording_segment",
+        "user",
+        "session",
+        "api_key",
+        "audit_log",
     }
 )
 
@@ -204,7 +209,93 @@ notification = Table(
     Column("status", String(32), nullable=False),
     Column("reason", String(64), nullable=True),
     Column("created_at", Float, nullable=False),
+    Column("attempts", Integer, nullable=False, default=0),
+    Column("error", Text, nullable=True),
+    Column("updated_at", Float, nullable=False, default=0.0),
     Index("ix_notification_created", "created_at"),
+)
+
+recording_segment = Table(
+    "recording_segment",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("camera_id", String(64), nullable=False),
+    Column("path", Text, nullable=False),
+    Column("start_ts", Float, nullable=False),
+    Column("end_ts", Float, nullable=False),
+    Column("duration", Float, nullable=False, default=0.0),
+    Column("size_bytes", Integer, nullable=False, default=0),
+    Column("codec", String(32), nullable=False, default=""),
+    Column("width", Integer, nullable=False, default=0),
+    Column("height", Integer, nullable=False, default=0),
+    Column("has_audio", Integer, nullable=False, default=0),
+    Column("has_motion", Integer, nullable=False, default=0),
+    Column("has_event", Integer, nullable=False, default=0),
+    Column("locked", Integer, nullable=False, default=0),
+    Column("state", String(32), nullable=False, default="ready"),
+    Column("created_at", Float, nullable=False),
+    Index("ix_recording_segment_camera_start", "camera_id", "start_ts"),
+    Index("ix_recording_segment_start", "start_ts"),
+    Index("ix_recording_segment_path", "path", unique=True),
+)
+
+user = Table(
+    "user",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("username", String(64), nullable=False, unique=True),
+    Column("password_hash", Text, nullable=False),
+    Column("role", String(16), nullable=False, default="viewer"),
+    Column("enabled", Integer, nullable=False, default=1),
+    Column("created_at", Float, nullable=False),
+    Column("updated_at", Float, nullable=False),
+    Column("last_login_at", Float, nullable=True),
+)
+
+session = Table(
+    "session",
+    metadata,
+    Column("token_hash", String(64), primary_key=True),
+    Column("user_id", Integer, ForeignKey("user.id", ondelete="CASCADE"), nullable=False),
+    Column("csrf_token", String(64), nullable=False),
+    Column("created_at", Float, nullable=False),
+    Column("expires_at", Float, nullable=False),
+    Column("last_seen_at", Float, nullable=False),
+    Column("ip", String(64), nullable=True),
+    Column("user_agent", Text, nullable=True),
+    Index("ix_session_user", "user_id"),
+    Index("ix_session_expires", "expires_at"),
+)
+
+api_key = Table(
+    "api_key",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("name", String(128), nullable=False),
+    Column("key_hash", String(64), nullable=False, unique=True),
+    Column("prefix", String(16), nullable=False),
+    Column("role", String(16), nullable=False, default="viewer"),
+    Column("scopes", Text, nullable=True),
+    Column("created_at", Float, nullable=False),
+    Column("expires_at", Float, nullable=True),
+    Column("last_used_at", Float, nullable=True),
+    Column("revoked_at", Float, nullable=True),
+    Index("ix_api_key_hash", "key_hash", unique=True),
+)
+
+audit_log = Table(
+    "audit_log",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("ts", Float, nullable=False),
+    Column("user_id", Integer, ForeignKey("user.id", ondelete="SET NULL"), nullable=True),
+    Column("username", String(64), nullable=True),
+    Column("action", String(64), nullable=False),
+    Column("target", String(255), nullable=False, default=""),
+    Column("detail", Text, nullable=True),
+    Column("ip", String(64), nullable=True),
+    Index("ix_audit_log_ts", "ts"),
+    Index("ix_audit_log_action_ts", "action", "ts"),
 )
 
 
@@ -285,6 +376,33 @@ def _migrate_person_columns(engine: Engine) -> None:
             )
 
 
+NOTIFICATION_MIGRATIONS = (
+    ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ("error", "TEXT"),
+    ("updated_at", "FLOAT NOT NULL DEFAULT 0"),
+)
+
+
+def _migrate_table_columns(engine: Engine, table_name: str, migrations) -> None:
+    with engine.connect() as conn:
+        existing = {
+            row[1]
+            for row in conn.exec_driver_sql(
+                "PRAGMA table_info(%s)" % table_name
+            ).fetchall()
+        }
+    if not existing:
+        return
+    with engine.begin() as conn:
+        for name, declaration in migrations:
+            if name in existing:
+                continue
+            conn.exec_driver_sql(
+                "ALTER TABLE %s ADD COLUMN %s %s"
+                % (table_name, name, declaration)
+            )
+
+
 def _ensure_indexes(engine: Engine) -> None:
     with engine.begin() as conn:
         for table in metadata.sorted_tables:
@@ -301,6 +419,10 @@ def create_schema(engine: Engine) -> Engine:
     metadata.create_all(engine)
     _ensure_indexes(engine)
     _migrate_person_columns(engine)
+    _migrate_table_columns(engine, "notification", NOTIFICATION_MIGRATIONS)
+    # create_all does not add columns to an existing table; create indexes that
+    # reference migrated columns only after those columns exist.
+    _ensure_indexes(engine)
     with engine.begin() as conn:
         conn.execute(
             sqlite_insert(schema_meta)

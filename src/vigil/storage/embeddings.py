@@ -21,8 +21,20 @@ def from_blob(blob: bytes) -> np.ndarray:
 
 
 class EmbeddingStore:
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, cipher=None) -> None:
         self.engine = engine
+        self.cipher = cipher
+
+    def _encode(self, vector: np.ndarray) -> bytes:
+        blob = to_blob(vector)
+        if self.cipher is not None:
+            return self.cipher.encrypt(blob)
+        return blob
+
+    def _decode(self, blob: bytes) -> np.ndarray:
+        if self.cipher is not None:
+            blob = self.cipher.decrypt(blob)
+        return from_blob(blob)
 
     def add(
         self,
@@ -41,7 +53,7 @@ class EmbeddingStore:
                     model_id=model_id,
                     model_version=model_version,
                     dim=int(vector.size),
-                    vector=to_blob(vector),
+                    vector=self._encode(vector),
                 )
             )
 
@@ -62,7 +74,7 @@ class EmbeddingStore:
                         model_id=model_id,
                         model_version=model_version,
                         dim=int(flat.size),
-                        vector=to_blob(flat),
+                        vector=self._encode(flat),
                     )
                 )
 
@@ -79,7 +91,7 @@ class EmbeddingStore:
                 )
             )
             for person_id, blob in rows:
-                grouped[int(person_id)].append(from_blob(blob))
+                grouped[int(person_id)].append(self._decode(blob))
         return {pid: np.vstack(vectors) for pid, vectors in grouped.items()}
 
     def image_ids(self, model_id: str) -> set:

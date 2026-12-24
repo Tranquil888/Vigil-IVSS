@@ -10,6 +10,51 @@
 Security fixes are applied to the latest release branch and documented in the
 release notes.
 
+## Threat model (local web/API and new subsystems)
+
+- **Default exposure:** the web server is disabled by default in model
+  defaults and enabled by `vigil setup`; it binds `127.0.0.1:8080`. Binding a
+  non-loopback address without TLS is reported as a Diagnostics warning. Use
+  TLS (`api.tls_cert`/`api.tls_key`) or a hardened reverse proxy for LAN
+  access; `api.trust_proxy` only trusts `X-Forwarded-For` when explicitly set.
+- **Authentication:** first-run setup is limited to loopback unless
+  `api.setup_token` is configured; admin passwords use salted scrypt; login
+  attempts are rate-limited/locked out; sessions are random HttpOnly,
+  SameSite=Lax cookies with server-side hashed tokens; password changes and
+  disabling a user invalidate sessions; API keys are hashed, scoped and
+  revocable.
+- **Authorization and CSRF:** RBAC (admin/operator/viewer) and API-key scopes
+  are enforced in the web service layer before handlers run. Session-based
+  mutations require a CSRF token matching the session; bearer-token API calls
+  are exempt from CSRF but still subject to scopes. Admin actions (config,
+  users, keys, backups, deletion/export) are audited.
+- **Input and media safety:** request bodies have a configurable size limit;
+  paths are validated and media is served only by indexed DB row through a
+  root-resolution check; byte ranges are parsed strictly (no multipart ranges);
+  response headers include CSP, nosniff, frame denial and no-referrer.
+- **Secrets and privacy:** camera credentials use the existing DPAPI/Fernet
+  vault; config GET/TOML output masks camera URLs and notification secrets;
+  embeddings and thresholds never appear in notification payloads; logs are
+  redacted. Optional embedding encryption at rest uses Fernet with the key in
+  the vault. Face recognition is off for new installs unless explicitly opted
+  in.
+- **Notifications:** outbound URLs are validated to reject credentials,
+  non-HTTP schemes, metadata hosts and link-local/unspecified addresses;
+  disabled channels make no network call; payloads contain no embeddings or
+  model internals. MQTT requires an optional dependency.
+- **Recording/web isolation:** recording and web threads only read
+  `LatestFrame`, indexed files and DB reader connections; model calls remain
+  in the inference worker; display latency invariants remain tested.
+- **Model/runtime supply chain:** model weights are never bundled; fetches
+  require HTTPS, pinned SHA256 and explicit license acceptance; InsightFace
+  weights remain non-commercial research only; NVIDIA CUDA/cuDNN DLLs are not
+  bundled by default; FFmpeg stream copy is preferred and GPL x264 builds are
+  not required.
+- **Known limits:** no built-in multi-factor authentication yet (P1), no
+  built-in TLS certificate management, no web upload malware scanner, no
+  enterprise SSO/2FA, no multi-site failover. Report suspected issues via the
+  process below.
+
 ## Reporting a vulnerability
 
 Please do not open a public issue for a security problem. Use GitHub's private

@@ -41,12 +41,15 @@ class Reader:
         since: Optional[float] = None,
         alerts_only: bool = False,
         alert_person_ids: Optional[Iterable[int]] = None,
+        person_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         stmt = select(event).order_by(event.c.ts_start.desc()).limit(limit)
         if camera_id:
             stmt = stmt.where(event.c.camera_id == camera_id)
         if event_type:
             stmt = stmt.where(event.c.type == event_type)
+        if person_id is not None:
+            stmt = stmt.where(event.c.person_id == int(person_id))
         if since is not None:
             stmt = stmt.where(event.c.ts_start >= since)
         if alerts_only:

@@ -13,6 +13,12 @@ class EventType:
     KNOWN_FACE = "known_face"
     STRANGER = "stranger"
     UNCERTAIN_FACE = "uncertain_face"
+    PERSON = "person"
+    VEHICLE = "vehicle"
+    ANIMAL = "animal"
+    PACKAGE = "package"
+    OBJECT = "object"
+    RULE = "rule"
     CAMERA_OFFLINE = "camera_offline"
     CAMERA_ONLINE = "camera_online"
 
@@ -21,6 +27,12 @@ class EventType:
         KNOWN_FACE,
         STRANGER,
         UNCERTAIN_FACE,
+        PERSON,
+        VEHICLE,
+        ANIMAL,
+        PACKAGE,
+        OBJECT,
+        RULE,
         CAMERA_OFFLINE,
         CAMERA_ONLINE,
     )
@@ -102,6 +114,8 @@ class NotificationRecord:
     reason: Optional[str] = None
     title: str = "Vigil"
     body: str = ""
+    attempts: int = 0
+    error: str = ""
 
 
 @dataclass

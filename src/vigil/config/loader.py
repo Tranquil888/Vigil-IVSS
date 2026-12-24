@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import glob
 import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Set
 
 import tomlkit
 
@@ -76,11 +77,92 @@ def read_toml(path: Path) -> Dict[str, Any]:
         raise ConfigError("cannot read %s: %s" % (path, err)) from err
 
 
-def load_config(path: Optional[Path] = None) -> VigilConfig:
+def _parse_env_scalar(value: str) -> Any:
+    """Parse an environment override as a TOML literal, falling back to text."""
+    text = value.strip()
+    try:
+        parsed = _toml_reader.loads("value = %s" % text)
+        if isinstance(parsed, dict) and "value" in parsed:
+            return parsed["value"]
+    except Exception:
+        pass
+    return value
+
+
+def _env_overrides(env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+    values = os.environ if env is None else env
+    result: Dict[str, Any] = {}
+    for key in sorted(values):
+        if not key.startswith("VIGIL__"):
+            continue
+        parts = [part.lower() for part in key[len("VIGIL__") :].split("__") if part]
+        if len(parts) < 2:
+            continue
+        cursor = result
+        for part in parts[:-1]:
+            child = cursor.get(part)
+            if not isinstance(child, dict):
+                child = {}
+                cursor[part] = child
+            cursor = child
+        cursor[parts[-1]] = _parse_env_scalar(values[key])
+    return result
+
+
+def _load_raw(
+    path: Path,
+    seen: Optional[Set[Path]] = None,
+    env: Optional[Mapping[str, str]] = None,
+) -> Dict[str, Any]:
+    resolved = path.resolve()
+    seen = set() if seen is None else seen
+    if resolved in seen:
+        raise ConfigError("include cycle detected at %s" % path)
+    seen.add(resolved)
+    raw = read_toml(path)
+    raw = dict(raw) if isinstance(raw, dict) else {}
+    includes = raw.get("include", [])
+    if includes:
+        if not isinstance(includes, list) or not all(
+            isinstance(item, str) for item in includes
+        ):
+            raise ConfigError("%s: include must be a list of paths" % path)
+        merged: Dict[str, Any] = {}
+        for pattern in includes:
+            matches = sorted(
+                glob.glob(str((path.parent / pattern).resolve()), recursive=True)
+            )
+            for match in matches:
+                candidate = Path(match)
+                if not candidate.is_file():
+                    continue
+                merged = deep_merge(merged, _load_raw(candidate, seen, env))
+        merged = deep_merge(merged, raw)
+        raw = merged
+    overrides = _env_overrides(env)
+    if overrides:
+        raw = deep_merge(raw, overrides)
+    return raw
+
+
+def load_config(
+    path: Optional[Path] = None, *, env: Optional[Mapping[str, str]] = None
+) -> VigilConfig:
     target = Path(path) if path is not None else default_config_path()
     if not target.exists():
-        return VigilConfig()
-    raw = read_toml(target)
+        raw = _env_overrides(env)
+    else:
+        raw = _load_raw(target, env=env)
+    schema = raw.get("schema", 1)
+    if schema not in (1, 2):
+        raise ConfigError(
+            "%s: unsupported config schema %r (this version supports 1 and 2)"
+            % (target, schema)
+        )
+    # Schema 1 is the 2.3 layout; all existing sections keep their names and
+    # defaults, so migration is additive and in-memory until saved.
+    raw = dict(raw)
+    raw["schema"] = 2
     try:
         return VigilConfig.model_validate(deep_merge(defaults_dict(), raw))
     except Exception as err:  # pydantic raises ValidationError

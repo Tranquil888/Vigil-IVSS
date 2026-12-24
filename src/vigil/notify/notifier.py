@@ -5,14 +5,24 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from ..config.models import NotifyConfig
+from ..config.models import ChannelConfig, NotifyConfig
 from ..core.records import EventRecord, EventType, NotificationRecord
+from .channels import build_message, dispatch_channel
+from .routing import channel_matches
 
 log = logging.getLogger(__name__)
 
 _WORTH_A_TOAST = frozenset({EventType.KNOWN_FACE, EventType.STRANGER})
+_CHANNEL_COUNTER_KEYS = (
+    "delivered",
+    "failed",
+    "suppressed",
+    "unavailable",
+    "disabled",
+    "skipped",
+)
 
 
 class Notifier(threading.Thread):
@@ -25,6 +35,11 @@ class Notifier(threading.Thread):
         people_meta: Optional[Dict[int, dict]] = None,
         queue_size: int = 256,
         clock: Callable[[], float] = time.time,
+        channels: Optional[List[ChannelConfig]] = None,
+        rules: Optional[List[Any]] = None,
+        sleep: Callable[[float], Any] = time.sleep,
+        opener_factory: Optional[Callable[[], Any]] = None,
+        link_base: str = "",
     ) -> None:
         super().__init__(name="vigil-notifier", daemon=True)
         self._config = config or NotifyConfig()
@@ -38,6 +53,16 @@ class Notifier(threading.Thread):
         self._stop_event = threading.Event()
         self._last_shown: Dict[Tuple[str, str, Optional[int], Optional[int]], float] = {}
         self._last_prune = 0.0
+        self._channels: List[ChannelConfig] = (
+            list(channels) if channels is not None else []
+        )
+        self._rules: List[Any] = list(rules) if rules is not None else []
+        self._sleep = sleep
+        self._opener_factory = opener_factory
+        self._link_base = link_base
+        self._channel_cooldowns: Dict[Tuple[Any, ...], float] = {}
+        self._channel_cooldown_prune = 0.0
+        self._channel_stats: Dict[str, Dict[str, int]] = {}
         self.shown = 0
         self.suppressed = 0
         self.disabled = 0
@@ -49,10 +74,22 @@ class Notifier(threading.Thread):
     ) -> Optional[NotificationRecord]:
         if not isinstance(record, EventRecord):
             return None
-        if record.type not in _WORTH_A_TOAST:
-            return None
         now = self._clock() if now is None else float(now)
         self._prune_cooldowns(now)
+        self._prune_channel_cooldowns(now)
+        desktop_notification = None
+        if record.type in _WORTH_A_TOAST:
+            desktop_notification = self._handle_desktop(record, now)
+        channel_notifications = self._handle_channels(record, now)
+        if desktop_notification is not None:
+            return desktop_notification
+        if channel_notifications:
+            return channel_notifications[0]
+        return None
+
+    def _handle_desktop(
+        self, record: EventRecord, now: float
+    ) -> Optional[NotificationRecord]:
         if record.type == EventType.KNOWN_FACE and record.person_id is not None:
             meta = self._meta.get(int(record.person_id)) or {}
             if not bool(meta.get("notify_enabled", True)):
@@ -107,6 +144,109 @@ class Notifier(threading.Thread):
         self._publish(notification)
         return notification
 
+    def _handle_channels(
+        self, record: EventRecord, now: float
+    ) -> List[NotificationRecord]:
+        notifications: List[NotificationRecord] = []
+        if not self._channels:
+            return notifications
+        meta: Dict[str, Any] = {}
+        if record.person_id is not None:
+            try:
+                meta = self._meta.get(int(record.person_id)) or {}
+            except (TypeError, ValueError):
+                meta = {}
+        base_message = build_message(
+            record,
+            self._names,
+            self._meta,
+            camera_name=self._camera_name(record.camera_id),
+            link_base=self._link_base,
+        )
+        snapshot = self._snapshot_value(record)
+        for channel in list(self._channels):
+            if not bool(getattr(channel, "enabled", True)):
+                continue
+            if str(getattr(channel, "type", "")).strip().lower() == "desktop":
+                continue
+            if not channel_matches(channel, record, meta, self._rules, now):
+                continue
+            channel_key = str(
+                getattr(channel, "id", "")
+                or getattr(channel, "type", "")
+                or "channel"
+            )
+            message = dict(base_message)
+            if bool(getattr(channel, "include_snapshot", False)) and snapshot:
+                message["snapshot"] = snapshot
+            cooldown = float(getattr(channel, "cooldown_s", 0.0) or 0.0)
+            cooldown_key = (
+                record.camera_id,
+                record.type,
+                record.person_id,
+                record.unknown_cluster_id,
+                channel_key,
+            )
+            if cooldown > 0.0:
+                last = self._channel_cooldowns.get(cooldown_key)
+                if last is not None and now - last < cooldown:
+                    notification = NotificationRecord(
+                        event_id=None,
+                        channel=channel_key,
+                        status="suppressed",
+                        reason="cooldown",
+                        title=str(message.get("title") or "Vigil"),
+                        body=str(message.get("body") or ""),
+                        attempts=0,
+                        error="",
+                    )
+                    self._record_channel_status(channel_key, "suppressed")
+                    self._publish(notification)
+                    notifications.append(notification)
+                    continue
+                self._channel_cooldowns[cooldown_key] = now
+            result = dispatch_channel(
+                channel,
+                message,
+                sleep=self._sleep,
+                opener_factory=self._opener_factory,
+            )
+            notification = NotificationRecord(
+                event_id=None,
+                channel=channel_key,
+                status=result.status,
+                reason=result.reason,
+                title=str(message.get("title") or "Vigil"),
+                body=str(message.get("body") or ""),
+                attempts=result.attempts,
+                error=result.error,
+            )
+            self._record_channel_status(channel_key, result.status)
+            self._publish(notification)
+            notifications.append(notification)
+        return notifications
+
+    def _record_channel_status(self, channel_key: str, status: str) -> None:
+        counts = self._channel_stats.setdefault(
+            channel_key,
+            {key: 0 for key in _CHANNEL_COUNTER_KEYS},
+        )
+        if status not in counts:
+            counts[status] = 0
+        counts[status] = int(counts.get(status, 0)) + 1
+
+    @staticmethod
+    def _snapshot_value(record: EventRecord) -> str:
+        detail = record.detail if isinstance(record.detail, dict) else {}
+        value = detail.get("snapshot_path")
+        if not value:
+            snapshot = detail.get("snapshot")
+            if isinstance(snapshot, dict):
+                value = snapshot.get("path")
+            elif isinstance(snapshot, str):
+                value = snapshot
+        return str(value) if value else ""
+
     def _prune_cooldowns(self, now: float) -> None:
         cooldown = float(self._config.stranger_cooldown_s)
         interval = max(60.0, cooldown)
@@ -120,6 +260,24 @@ class Notifier(threading.Thread):
                 if timestamp > cutoff
             }
         self._last_prune = now
+
+    def _prune_channel_cooldowns(self, now: float) -> None:
+        max_cooldown = 0.0
+        for channel in self._channels:
+            max_cooldown = max(
+                max_cooldown, float(getattr(channel, "cooldown_s", 0.0) or 0.0)
+            )
+        interval = max(60.0, max_cooldown)
+        if now - self._channel_cooldown_prune < interval:
+            return
+        cutoff = now - max_cooldown
+        if self._channel_cooldowns:
+            self._channel_cooldowns = {
+                key: timestamp
+                for key, timestamp in self._channel_cooldowns.items()
+                if timestamp > cutoff
+            }
+        self._channel_cooldown_prune = now
 
     def run(self) -> None:
         while True:
@@ -154,6 +312,13 @@ class Notifier(threading.Thread):
             )
 
     def stats(self) -> dict:
+        channels: Dict[str, Dict[str, int]] = {}
+        totals = {key: 0 for key in _CHANNEL_COUNTER_KEYS}
+        for name, counts in self._channel_stats.items():
+            item = {key: int(counts.get(key, 0)) for key in _CHANNEL_COUNTER_KEYS}
+            for key in _CHANNEL_COUNTER_KEYS:
+                totals[key] += item[key]
+            channels[name] = item
         return {
             "shown": self.shown,
             "suppressed": self.suppressed,
@@ -161,6 +326,11 @@ class Notifier(threading.Thread):
             "unavailable": self.unavailable,
             "errors": self.errors,
             "queued": self._queue.qsize() if self._queue is not None else 0,
+            "channel_delivered": totals["delivered"],
+            "channel_failed": totals["failed"],
+            "channel_suppressed": totals["suppressed"],
+            "channel_unavailable": totals["unavailable"],
+            "channels": channels,
         }
 
     def set_toast_callback(self, callback: Optional[Callable[[str, str], None]]) -> None:
@@ -168,6 +338,18 @@ class Notifier(threading.Thread):
 
     def set_config(self, config: NotifyConfig) -> None:
         self._config = config
+
+    def set_channels(
+        self,
+        channels: Optional[List[ChannelConfig]],
+        rules: Optional[List[Any]] = None,
+    ) -> None:
+        self._channels = list(channels) if channels is not None else []
+        if rules is not None:
+            self._rules = list(rules)
+
+    def set_link_base(self, link_base: str) -> None:
+        self._link_base = str(link_base or "")
 
     # -- internals -----------------------------------------------------
 

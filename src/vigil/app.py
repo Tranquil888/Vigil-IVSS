@@ -110,7 +110,7 @@ def main(
     application = QApplication(list(argv) if argv is not None else sys.argv)
     application.setApplicationName("Vigil")
 
-    context = AppContext(config, data_path=data_path)
+    context = AppContext(config, data_path=data_path, config_path=target)
     window = MainWindow(context, config, config_path=target)
     console = has_console()
     if should_show_window(

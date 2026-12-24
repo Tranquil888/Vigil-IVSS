@@ -118,6 +118,10 @@ def run_server(
     context = None
     try:
         context = context_factory(config, data_path=root)
+        try:
+            context.config_path = target
+        except Exception:
+            pass
         if install_signals:
             previous = install_signal_handlers(stop, reload_requested)
         context.start()

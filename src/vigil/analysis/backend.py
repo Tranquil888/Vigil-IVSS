@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -15,11 +16,24 @@ from ..config.models import FaceConfig
 Rect = Tuple[int, int, int, int]
 
 CNN_MODEL = "mmod_human_face_detector.dat"
-SHAPE_MODEL = "shape_predictor_68_face_landmarks.dat"
+SHAPE_MODEL = "shape_predictor_5_face_landmarks.dat"
+LEGACY_SHAPE_MODEL = "shape_predictor_68_face_landmarks.dat"
 FACE_MODEL = "dlib_face_recognition_resnet_model_v1.dat"
 MODEL_ID = "dlib_resnet_v1"
 
 log = logging.getLogger(__name__)
+
+
+def resolve_shape_model(models_dir: Path) -> Optional[Path]:
+    """Prefer the CC0 5-point predictor; accept an existing 68-point file."""
+    root = Path(models_dir)
+    preferred = root / SHAPE_MODEL
+    if preferred.is_file():
+        return preferred
+    legacy = root / LEGACY_SHAPE_MODEL
+    if legacy.is_file():
+        return legacy
+    return None
 
 
 @dataclass
@@ -32,6 +46,7 @@ class BackendStatus:
     provider: str = ""
     model: str = ""
     recognition: bool = True
+    shape_model: str = ""
 
 
 def _cuda_available(dlib) -> bool:
@@ -96,14 +111,17 @@ def probe_backend(
             detector = "dlib_hog"
             notes.append("CNN model missing at %s, using HOG" % model)
 
-    missing = [
-        name
-        for name in (SHAPE_MODEL, FACE_MODEL)
-        if not (Path(models_dir) / name).exists()
-    ]
+    shape_path = resolve_shape_model(Path(models_dir))
+    missing = []
+    if shape_path is None:
+        missing.append("%s (or legacy %s)" % (SHAPE_MODEL, LEGACY_SHAPE_MODEL))
+    if not (Path(models_dir) / FACE_MODEL).exists():
+        missing.append(FACE_MODEL)
     if missing:
         notes.append("recognition is disabled, missing %s" % ", ".join(missing))
         return BackendStatus(True, cuda, detector, "; ".join(notes), cudnn)
+    if shape_path is not None and shape_path.name == LEGACY_SHAPE_MODEL:
+        notes.append("using legacy 68-point landmark model")
 
     if cuda and detector == "dlib_cnn":
         notes.append("ready on GPU")
@@ -111,7 +129,14 @@ def probe_backend(
         notes.append("HOG detection is CPU based; CUDA is available")
     else:
         notes.append("dlib is running on CPU")
-    return BackendStatus(True, cuda, detector, "; ".join(notes), cudnn)
+    return BackendStatus(
+        True,
+        cuda,
+        detector,
+        "; ".join(notes),
+        cudnn,
+        shape_model=(shape_path.name if shape_path is not None else ""),
+    )
 
 
 def backend_model_id(face: FaceConfig) -> str:
@@ -154,6 +179,7 @@ class DlibBackend:
     ) -> None:
         self.models_dir = Path(models_dir)
         self.max_detect_side = int(max_detect_side)
+        self._lock = threading.RLock()
         self.status = probe_backend(
             FaceConfig(detector=detector, max_detect_side=max_detect_side),
             self.models_dir,
@@ -175,13 +201,16 @@ class DlibBackend:
         else:
             self._detector = dlib.get_frontal_face_detector()
 
-        shape_path = self.models_dir / SHAPE_MODEL
-        if shape_path.exists():
+        shape_path = resolve_shape_model(self.models_dir)
+        if shape_path is not None:
             self._shape = dlib.shape_predictor(str(shape_path))
         else:
             log.warning(
                 "landmark model missing, embedding is disabled",
-                extra={"event": "face.shape_missing", "detail": str(shape_path)},
+                extra={
+                    "event": "face.shape_missing",
+                    "detail": str(self.models_dir / SHAPE_MODEL),
+                },
             )
 
         face_path = self.models_dir / FACE_MODEL
@@ -200,6 +229,10 @@ class DlibBackend:
     def detect(self, image: np.ndarray) -> List[Rect]:
         if self._detector is None or self._dlib is None:
             return []
+        with self._lock:
+            return self._detect_unlocked(image)
+
+    def _detect_unlocked(self, image: np.ndarray) -> List[Rect]:
         height, width = image.shape[:2]
         scale = min(1.0, float(self.max_detect_side) / float(max(width, height)))
         if scale < 1.0:
@@ -265,17 +298,22 @@ class DlibBackend:
     def landmarks(self, image: np.ndarray, rect: Rect) -> Optional[np.ndarray]:
         if self._shape is None or self._dlib is None:
             return None
-        x, y, width, height = rect
-        shape = self._shape(
-            image, self._dlib.rectangle(x, y, x + width, y + height)
-        )
-        return np.array(
-            [(point.x, point.y) for point in shape.parts()], dtype=np.float32
-        )
+        with self._lock:
+            x, y, width, height = rect
+            shape = self._shape(
+                image, self._dlib.rectangle(x, y, x + width, y + height)
+            )
+            return np.array(
+                [(point.x, point.y) for point in shape.parts()], dtype=np.float32
+            )
 
     def embed(self, image: np.ndarray, rect: Rect) -> Optional[np.ndarray]:
         if not self.can_embed or self._dlib is None:
             return None
+        with self._lock:
+            return self._embed_unlocked(image, rect)
+
+    def _embed_unlocked(self, image: np.ndarray, rect: Rect) -> Optional[np.ndarray]:
         x, y, width, height = rect
         rectangle = self._dlib.rectangle(x, y, x + width, y + height)
         try:
@@ -290,3 +328,9 @@ class DlibBackend:
         if norm > 0:
             vector = vector / norm
         return vector
+
+    def embed_batch(
+        self, image: np.ndarray, rects: List[Rect]
+    ) -> List[Optional[np.ndarray]]:
+        """Embed several faces from one frame; dlib uses a safe loop."""
+        return [self.embed(image, rect) for rect in rects]

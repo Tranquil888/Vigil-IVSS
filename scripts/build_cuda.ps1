@@ -2,7 +2,8 @@ param(
     [string]$Python = "python",
     [string]$DistPath = "dist",
     [string]$WorkPath = "build",
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$BundleCudaRuntime
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,6 +27,11 @@ if ($env:CONDA_PREFIX) { $SourceDirs += (Join-Path $env:CONDA_PREFIX "Library\bi
     -Python $Python -DistPath $DistPath -WorkPath $WorkPath -Clean:$Clean
 
 $Target = Join-Path $Root "$DistPath\Vigil\_internal"
+if (-not $BundleCudaRuntime) {
+    Write-Host "CUDA: NVIDIA runtime DLLs are not bundled by default (verify redistribution terms; pass -BundleCudaRuntime to copy signed DLLs from this machine)."
+    Write-Host "CUDA build ready at $Target (detects a user-installed CUDA/cuDNN runtime on PATH)."
+    exit 0
+}
 foreach ($Dll in $CudaDlls) {
     $InBundle = Join-Path $Target $Dll
     if (Test-Path $InBundle) {
