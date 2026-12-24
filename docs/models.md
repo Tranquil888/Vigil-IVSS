@@ -1,11 +1,16 @@
 # Models
 
-Vigil uses three dlib model files. They are data files, not Python packages,
-and they are never downloaded at run time.
+Vigil supports two face backends. The default uses three dlib model files; an
+optional second backend uses InsightFace ONNX model packs (see
+[InsightFace](insightface.md) for model choices, calibration, and measured
+results). All model files are data files, not Python packages, and they are
+never downloaded at run time.
+
+## dlib models
 
 | File | Role | Minimum size checked |
 |---|---|---|
-| `mmod_human_face_detector.dat` | CNN face detector | 7,000,000 bytes |
+| `mmod_human_face_detector.dat` | CNN face detector | 700,000 bytes |
 | `shape_predictor_68_face_landmarks.dat` | 68 point landmarks, needed for alignment | 95,000,000 bytes |
 | `dlib_face_recognition_resnet_model_v1.dat` | ResNet, produces the 128-d embedding | 20,000,000 bytes |
 
@@ -42,6 +47,36 @@ The canonical URLs are kept in `scripts/fetch_models.py`:
 - `https://dlib.net/files/shape_predictor_68_face_landmarks.dat.bz2`
 - `https://dlib.net/files/dlib_face_recognition_resnet_model_v1.dat.bz2`
 
+## InsightFace packs
+
+Install the optional backend with `pip install -e ".[insightface]"` (or
+`onnxruntime-gpu` on NVIDIA GPUs) and fetch a pack:
+
+```powershell
+python scripts\fetch_insightface.py --dest "$env:LOCALAPPDATA\Vigil\models" --pack buffalo_s --accept-license
+```
+
+The fetch script downloads the official InsightFace v0.7 zip over HTTPS,
+checks its pinned SHA256 and member sizes, and extracts only the active files
+into `<models dir>/insightface/<pack>/`:
+
+| Pack | Detector | Recognizer | Active files |
+|---|---|---|---|
+| `buffalo_s` (default) | `det_500m.onnx` | `w600k_mbf.onnx` | ~16 MB |
+| `buffalo_sc` | `det_500m.onnx` | `w600k_mbf.onnx` | ~16 MB (15 MB archive) |
+| `buffalo_l` | `det_10g.onnx` | `w600k_r50.onnx` | ~191 MB |
+
+Landmark, gender/age, and other models in a zip are ignored because Vigil
+does not load them. Every install also writes `MODEL.LICENSE.txt` with the
+InsightFace non-commercial research terms and archive details. Resolution
+checks `<models_dir>/insightface/<pack>`, `<models_dir>/<pack>`,
+`<models_dir>/models/<pack>`, then the standard `~/.insightface/models/<pack>`
+cache (override the cache root with `VIGIL_INSIGHTFACE_HOME`). A missing pack
+degrades to motion-only mode and no network call is made.
+
+The canonical release URL is
+`https://github.com/deepinsight/insightface/releases/download/v0.7/<pack>.zip`.
+
 ## Where Vigil looks
 
 `face.models_dir` in the config sets the directory. When it is empty, Vigil
@@ -68,9 +103,14 @@ instead of crashing:
 | Landmark file missing | Detection works, embedding is disabled. The status says why. |
 | ResNet file missing | Detection works, embedding is disabled. The status says why. |
 | All files present | Detection and recognition run. The status reports CPU or GPU. |
+| InsightFace package missing | Backend unavailable, motion events still work. The status says InsightFace is not installed. |
+| InsightFace pack missing | Backend unavailable, motion events still work. The status names the pack and search directory. |
+| InsightFace recognition file missing | Detection runs with the detector; embedding is disabled with the missing file listed. |
+| ONNX Runtime CUDA provider fails | Falls back to `CPUExecutionProvider`; Diagnostics reports the provider actually used. |
 
-Recognition requires both the landmark predictor and the ResNet model. Without
-them the People page still stores names and photos. An imported photo is saved
+Recognition requires both the landmark predictor and the ResNet model for
+dlib, or both the detector and recognizer files for InsightFace. Without them
+the People page still stores names and photos. An imported photo is saved
 to the person folder and shown in the list even when no embedding could be
 computed. When the models are installed later, open People and press
 Rebuild embeddings to fill in the missing vectors without importing the photos
@@ -78,16 +118,18 @@ again.
 
 ## Embeddings
 
-Each imported photo contributes one normalized 128-d vector. Vectors are
-stored in the `embedding` table with `model_id = "dlib_resnet_v1"` and
-`model_version = "1"`. The gallery is rebuilt from enabled people only, in
-memory, and is swapped atomically.
+Each imported photo contributes one normalized vector per active backend.
+dlib vectors are 128-d under `model_id = "dlib_resnet_v1"`; InsightFace vectors
+are 512-d under `model_id = "insightface_buffalo_s"`,
+`insightface_buffalo_sc`, or `insightface_buffalo_l`. The gallery is rebuilt
+from enabled people only, in memory, for the active model id, and is swapped
+atomically.
 
 If the model version changes, old vectors stay in the database under the old
 `model_id`. The People page Rebuild embeddings button embeds every stored photo
 that has no vector for the current model. It reports how many were added,
 already indexed, and failed, so a partially installed model set is visible
-instead of silent.
+instead of silent. Switching backends never mixes 128-d and 512-d vectors.
 
 ## CUDA
 
@@ -103,11 +145,14 @@ library forces the detector to HOG, while a library that loads but fails later
 shows up as an inference error in the Diagnostics report.
 
 `inference.device` accepts `auto`, `cpu`, `cuda`, and `cuda:N`, and the value
-is validated at startup. The current dlib backend does not switch the
-inference device at run time: dlib uses CUDA when it was compiled with CUDA
-and a device is visible, otherwise it runs on the CPU. Treat the field as a
-declaration of intent, not a runtime switch. The Settings page reports what
-dlib actually selected.
+is validated at startup. For dlib the value is a declaration of intent, not a
+runtime switch: dlib uses CUDA when it was compiled with CUDA and a device is
+visible, otherwise it runs on the CPU. For InsightFace it selects the ONNX
+Runtime provider list (`CUDAExecutionProvider` with CPU fallback, or CPU only);
+`cuda:N` sets the provider device id. The backend verifies the provider each
+session actually received, falls back to CPU if CUDA cannot initialize, and
+reports the real provider in Diagnostics. The Settings page shows both the
+configured detector and the runtime status.
 
 CUDA builds also need the matching runtime DLLs at run time. `build_cuda.ps1`
 copies `cudnn64_9.dll`, `cudart64_12.dll`, and `cublasLt64_12.dll` when they
@@ -118,5 +163,8 @@ provided dlib itself can load.
 
 ## License
 
-The files are downloaded from dlib.net, not redistributed with Vigil. Check
-dlib.net for the terms that apply to each model file before commercial use.
+The dlib files are downloaded from dlib.net, not redistributed with Vigil.
+The InsightFace archives are downloaded from the official InsightFace release,
+not redistributed with Vigil, and their pretrained weights are published for
+non-commercial research use. Check the terms that apply to each model file
+before commercial use.

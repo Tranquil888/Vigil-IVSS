@@ -5,20 +5,48 @@ set -eu
 
 SKIP_DLIB=0
 SKIP_MODELS=0
-for arg in "$@"; do
-    case "$arg" in
+INSIGHTFACE=0
+ACCEPT_INSIGHTFACE_LICENSE=0
+INSIGHTFACE_PACK=buffalo_s
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --skip-dlib) SKIP_DLIB=1 ;;
         --skip-models) SKIP_MODELS=1 ;;
+        --insightface) INSIGHTFACE=1 ;;
+        --accept-insightface-license) ACCEPT_INSIGHTFACE_LICENSE=1 ;;
+        --insightface-pack)
+            shift
+            if [ "$#" -eq 0 ]; then
+                echo "--insightface-pack requires buffalo_s, buffalo_sc, or buffalo_l." >&2
+                exit 2
+            fi
+            INSIGHTFACE_PACK=$1
+            ;;
         -h|--help)
-            echo "Usage: sudo $0 [--skip-dlib] [--skip-models]"
+            echo "Usage: sudo $0 [--skip-dlib] [--skip-models] [--insightface] [--accept-insightface-license] [--insightface-pack buffalo_s|buffalo_sc|buffalo_l]"
             exit 0
             ;;
         *)
-            echo "Unknown option: $arg" >&2
+            echo "Unknown option: $1" >&2
             exit 2
             ;;
     esac
+    shift
 done
+
+case "$INSIGHTFACE_PACK" in
+    buffalo_s|buffalo_sc|buffalo_l) ;;
+    *)
+        echo "Unknown InsightFace pack: $INSIGHTFACE_PACK" >&2
+        exit 2
+        ;;
+esac
+
+if [ "$INSIGHTFACE" -eq 1 ] && [ "$ACCEPT_INSIGHTFACE_LICENSE" -eq 0 ]; then
+    echo "InsightFace pretrained model weights are for non-commercial research use only." >&2
+    echo "They are not covered by Vigil's MIT license. Review docs/insightface.md and re-run with --accept-insightface-license to proceed." >&2
+    exit 2
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "Run this installer as root (for example with sudo)." >&2
@@ -78,7 +106,11 @@ if [ ! -x "$VENV/bin/python" ]; then
     python3 -m venv "$VENV"
 fi
 "$VENV/bin/python" -m pip install --upgrade pip
-"$VENV/bin/python" -m pip install "$STAGE"
+if [ "$INSIGHTFACE" -eq 1 ]; then
+    "$VENV/bin/python" -m pip install "${STAGE}[insightface]"
+else
+    "$VENV/bin/python" -m pip install "$STAGE"
+fi
 
 if [ "$SKIP_DLIB" -eq 0 ]; then
     if ! DLIB_NO_GUI_SUPPORT=ON "$VENV/bin/python" -m pip install "dlib==20.0.1"; then
@@ -102,6 +134,11 @@ chmod -R g+rX "$STAGE"
 if [ "$SKIP_MODELS" -eq 0 ]; then
     if ! runuser -u vigil -- "$VENV/bin/python" "$STAGE/scripts/fetch_models.py" --dest /var/lib/vigil/models; then
         echo "Warning: model download failed; Vigil will start in motion-only mode." >&2
+    fi
+    if [ "$INSIGHTFACE" -eq 1 ]; then
+        if ! runuser -u vigil -- "$VENV/bin/python" "$STAGE/scripts/fetch_insightface.py" --dest /var/lib/vigil/models --pack "$INSIGHTFACE_PACK" --accept-license; then
+            echo "Warning: InsightFace model download failed; dlib or motion-only mode remains available." >&2
+        fi
     fi
 fi
 
@@ -130,3 +167,12 @@ Run management commands as the service user (for example with sudo -u vigil or
 runuser -u vigil) so secrets and the database stay owned by vigil. Running them
 as root creates root-owned files that the service cannot read or write.
 EOF
+
+if [ "$INSIGHTFACE" -eq 1 ]; then
+    echo ""
+    echo "Enable InsightFace in /etc/vigil/config.toml:"
+    echo "  [face]"
+    echo '  detector = "insightface"'
+    echo "  insightface_model = \"$INSIGHTFACE_PACK\""
+    echo "Model license notice: /var/lib/vigil/models/insightface/$INSIGHTFACE_PACK/MODEL.LICENSE.txt"
+fi

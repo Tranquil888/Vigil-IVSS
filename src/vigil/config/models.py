@@ -29,7 +29,7 @@ class InferenceConfig(Section):
 
 
 class FaceConfig(Section):
-    detector: Literal["dlib_cnn", "dlib_hog", "none"] = "dlib_cnn"
+    detector: Literal["dlib_cnn", "dlib_hog", "insightface", "none"] = "dlib_cnn"
     known_threshold: float = Field(default=0.28, gt=0, le=2)
     unknown_threshold: float = Field(default=0.38, gt=0, le=2)
     margin: float = Field(default=0.05, ge=0, le=1)
@@ -46,6 +46,15 @@ class FaceConfig(Section):
     track_max_gap_s: float = Field(default=1.0, gt=0, le=60)
     min_tracklet_observations: int = Field(default=1, ge=1, le=100)
     models_dir: Optional[str] = None
+    insightface_model: Literal["buffalo_s", "buffalo_l", "buffalo_sc"] = "buffalo_s"
+    insightface_det_size: int = Field(default=640, ge=160, le=1280)
+    insightface_det_thresh: float = Field(default=0.5, gt=0, lt=1)
+    insightface_known_threshold: float = Field(default=1.00, gt=0, le=2)
+    # 1.00 = cosine 0.50; 1.10 = cosine 0.395. Measured ChokePoint/local
+    # calibration puts genuine pairs around 0.46-0.66 and impostors above 1.0.
+    insightface_unknown_threshold: float = Field(default=1.10, gt=0, le=2)
+    insightface_margin: float = Field(default=0.08, ge=0, le=1)
+    insightface_unknown_merge_threshold: float = Field(default=0.90, gt=0, le=2)
 
     @model_validator(mode="after")
     def thresholds_must_leave_a_band(self) -> "FaceConfig":
@@ -53,6 +62,11 @@ class FaceConfig(Section):
             raise ValueError(
                 "unknown_threshold must be greater than known_threshold "
                 "so the uncertain band survives"
+            )
+        if self.insightface_unknown_threshold <= self.insightface_known_threshold:
+            raise ValueError(
+                "insightface_unknown_threshold must be greater than "
+                "insightface_known_threshold so the uncertain band survives"
             )
         return self
 

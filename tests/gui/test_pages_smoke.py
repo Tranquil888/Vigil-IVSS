@@ -392,3 +392,47 @@ def test_settings_spec_covers_every_section_field():
         for name in model.model_fields
     }
     assert expected <= covered
+
+
+def test_settings_backend_reload_runs_outside_gui_thread(window, qapp):
+    import threading
+    import time
+
+    page = window.settings_page
+    started = threading.Event()
+    release = threading.Event()
+    seen = []
+
+    def apply_config():
+        seen.append(threading.current_thread() is threading.main_thread())
+        started.set()
+        release.wait(2.0)
+        return {"backend_rebuilt": True, "cameras_rebuilt": False}
+
+    window.context.backend_will_rebuild = lambda: True
+    window.context.apply_config = apply_config
+    page.save()
+
+    assert started.wait(1.0)
+    assert seen == [False]
+    assert not page.save_button.isEnabled()
+    release.set()
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and not page.save_button.isEnabled():
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert page.save_button.isEnabled()
+    assert "applied" in page.feedback.text().lower()
+    assert "face backend was reloaded" in page.feedback.text()
+
+
+def test_settings_page_shows_the_insightface_model_license_note(window):
+    from PySide6.QtWidgets import QLabel
+
+    labels = [
+        label.text()
+        for label in window.settings_page.findChildren(QLabel)
+    ]
+    assert any(
+        "non-commercial research" in text.lower() for text in labels
+    )

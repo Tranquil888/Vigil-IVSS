@@ -65,7 +65,12 @@ def default_models_dir() -> Path:
 
 
 def build_config(
-    paths: List[Path], models: Path, analysis_fps: float
+    paths: List[Path],
+    models: Path,
+    analysis_fps: float,
+    detector: str = "dlib_cnn",
+    insightface_model: str = "buffalo_s",
+    device: str = "auto",
 ) -> VigilConfig:
     cameras = [
         CameraConfig(
@@ -76,8 +81,13 @@ def build_config(
         for index, path in enumerate(paths)
     ]
     config = VigilConfig(cameras=cameras)
-    config.face = FaceConfig(detector="dlib_cnn", models_dir=str(models))
+    config.face = FaceConfig(
+        detector=detector,
+        models_dir=str(models),
+        insightface_model=insightface_model,
+    )
     config.inference = InferenceConfig(
+        device=device,
         analysis_fps=analysis_fps,
         queue_size=4,
         max_frame_age_s=60.0,
@@ -99,9 +109,19 @@ def probe(
     seconds: float,
     analysis_fps: float,
     display_interval_ms: float,
+    detector: str = "dlib_cnn",
+    insightface_model: str = "buffalo_s",
+    device: str = "auto",
 ) -> dict:
     data_dir = Path(tempfile.mkdtemp(prefix="vigil-four-camera-"))
-    config = build_config(paths, models, analysis_fps)
+    config = build_config(
+        paths,
+        models,
+        analysis_fps,
+        detector=detector,
+        insightface_model=insightface_model,
+        device=device,
+    )
     context = AppContext(config, data_path=data_dir)
     status = context.backend.status
     context.start()
@@ -139,6 +159,9 @@ def probe(
             "detector": status.detector,
             "cuda": bool(status.cuda),
             "cudnn": bool(getattr(status, "cudnn", False)),
+            "provider": getattr(status, "provider", ""),
+            "model": getattr(status, "model", ""),
+            "model_id": getattr(context, "model_id", ""),
             "available": bool(status.available),
             "reason": status.reason,
         },
@@ -183,6 +206,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--analysis-fps", type=float, default=5.0)
     parser.add_argument("--display-interval-ms", type=float, default=15.0)
     parser.add_argument("--models", default=None)
+    parser.add_argument(
+        "--detector",
+        default="dlib_cnn",
+        choices=["dlib_cnn", "dlib_hog", "insightface"],
+    )
+    parser.add_argument(
+        "--insightface-model",
+        default="buffalo_s",
+        choices=["buffalo_s", "buffalo_sc", "buffalo_l"],
+    )
+    parser.add_argument("--device", default="auto")
     parser.add_argument("--max-p95", type=float, default=0.0)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -200,6 +234,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             max(1.0, args.seconds),
             max(0.1, args.analysis_fps),
             max(1.0, args.display_interval_ms),
+            detector=args.detector,
+            insightface_model=args.insightface_model,
+            device=args.device,
         )
     except RuntimeError as err:
         print(str(err), file=sys.stderr)

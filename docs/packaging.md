@@ -25,25 +25,25 @@ missing DLL produces a warning, not a failed build.
 ## Portable zip
 
 ```powershell
-.\scripts\build_portable.ps1 -Version 2.2 -Force
+.\scripts\build_portable.ps1 -Version 2.3 -Force
 ```
 
 The script wraps the whole `dist\Vigil` folder, not only the executable, in
-`dist\Vigil-portable-2.2.zip` and writes a `.sha256` file next to it. The zip
+`dist\Vigil-portable-2.3.zip` and writes a `.sha256` file next to it. The zip
 keeps the `Vigil` folder as its root.
 
 ## Installer
 
 ```powershell
 winget install JRSoftware.InnoSetup
-.\scripts\build_installer.ps1 -Version 2.2
+.\scripts\build_installer.ps1 -Version 2.3
 ```
 
 `packaging\vigil.iss` installs the bundle under `{autopf}\Vigil`, adds a Start
 menu entry, and offers an optional desktop shortcut. The script searches the
 usual Inno Setup locations, fails with instructions when `iscc.exe` is absent,
 and never downloads the compiler itself. The output is
-`dist\installer\Vigil-2.2-setup.exe` plus a `.sha256` file.
+`dist\installer\Vigil-2.3-setup.exe` plus a `.sha256` file.
 
 ## Release check
 
@@ -63,6 +63,9 @@ The spec:
 - Collects `vigil`, `cv2`, `sqlalchemy`, `pydantic`, `tomlkit`, `psutil`, and
   `cryptography`.
 - Collects `dlib` only when it imports in the build environment.
+- Collects optional `insightface` and `onnxruntime` packages when the build
+  interpreter has them installed; absent packages still build in dlib/motion
+  mode.
 - Bundles the checkmark PNGs under `vigil/gui/resources`.
 - Bundles the three CUDA DLLs only after validating an NVIDIA Authenticode
   signature, and records their SHA256 hashes in `cuda-dlls.sha256` in the

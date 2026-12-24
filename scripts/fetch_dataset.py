@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional
 
 CHUNK_SIZE = 1 << 20
-USER_AGENT = "Vigil-dataset-fetch/2.2"
+USER_AGENT = "Vigil-dataset-fetch/2.3"
 MAX_FILE_BYTES = 512 * 1024 * 1024
 API_ROOT = "https://huggingface.co/api/datasets"
 FILE_ROOT = "https://huggingface.co/datasets"

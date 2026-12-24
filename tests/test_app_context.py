@@ -626,3 +626,131 @@ def test_apply_config_resets_inference_tracklets_when_cameras_rebuild(tmp_path):
         assert context.manager.inference_queue.qsize() == 0
     finally:
         context.shutdown(timeout=1.0)
+
+
+class ModelFakeBackend(FakeBackend):
+    def __init__(self, model_id, vector=None, close_log=None):
+        super().__init__(vector=vector)
+        self.model_id = model_id
+        self.closed = False
+        self.close_log = close_log
+
+    def close(self):
+        self.closed = True
+        if self.close_log is not None:
+            self.close_log.append(self.model_id)
+
+
+def test_embeddings_are_stored_under_the_active_backend_model_id(tmp_path):
+    backend = ModelFakeBackend("insightface_buffalo_s")
+    context = AppContext(build_config(), data_path=tmp_path, backend=backend)
+    try:
+        person_id = context.people_store.add("Ann")
+        photo = write_photo(tmp_path / "ann.jpg")
+        ok, message = context.add_person_photo(person_id, photo)
+        assert ok, message
+        assert context.embeddings.count("insightface_buffalo_s") == 1
+        assert context.embeddings.count(MODEL_ID) == 0
+        assert 1 in context.gallery.person_ids()
+    finally:
+        context.shutdown(timeout=1.0)
+
+
+def test_applying_insightface_config_rebuilds_backend_and_reloads_gallery(
+    tmp_path, monkeypatch
+):
+    import vigil.core.app_context as app_context_module
+
+    created = []
+    closed = []
+
+    def factory(face, models_dir, device="auto"):
+        model_id = (
+            "insightface_%s" % face.insightface_model
+            if face.detector == "insightface"
+            else MODEL_ID
+        )
+        backend = ModelFakeBackend(model_id, close_log=closed)
+        created.append((face.detector, model_id, backend))
+        return backend
+
+    monkeypatch.setattr(app_context_module, "create_backend", factory)
+    config = build_config()
+    context = AppContext(config, data_path=tmp_path)
+    try:
+        old_backend = context.backend
+        assert old_backend.model_id == MODEL_ID
+        assert created[0][0] == "dlib_cnn"
+
+        person_id = context.people_store.add("Ann")
+        assert context.add_person_photo(
+            person_id, write_photo(tmp_path / "ann.jpg")
+        )[0]
+        assert context.embeddings.count(MODEL_ID) == 1
+
+        config.face.detector = "insightface"
+        summary = context.apply_config()
+
+        assert summary["backend_rebuilt"] is True
+        assert old_backend.closed is True
+        new_backend = context.backend
+        assert new_backend.model_id == "insightface_buffalo_s"
+        assert context.inference._backend is new_backend
+        assert context.inference._face.known_threshold == 1.0
+        assert context.inference._states == {}
+        assert context.inference._trackers == {}
+        assert context.gallery.person_ids() == []
+        assert context.embeddings.count(MODEL_ID) == 1
+
+        assert context.add_person_photo(
+            person_id, write_photo(tmp_path / "ann2.jpg")
+        )[0]
+        assert context.embeddings.count("insightface_buffalo_s") == 1
+        assert context.gallery.person_ids() == [person_id]
+    finally:
+        context.shutdown(timeout=1.0)
+
+
+def test_backend_signature_tracks_insightface_model_and_detector_settings():
+    from vigil.core.app_context import _backend_signature
+
+    config = build_config()
+    config.face.detector = "insightface"
+    base = _backend_signature(config, Path("data"))
+    config.face.insightface_model = "buffalo_l"
+    assert _backend_signature(config, Path("data")) != base
+    config.face.insightface_model = "buffalo_s"
+    config.face.insightface_det_size = 320
+    assert _backend_signature(config, Path("data")) != base
+    config.face.insightface_det_size = 640
+    config.face.insightface_det_thresh = 0.6
+    assert _backend_signature(config, Path("data")) != base
+
+
+def test_backend_will_rebuild_tracks_prepared_backend_signature(tmp_path, monkeypatch):
+    import vigil.core.app_context as app_context_module
+
+    class Backend:
+        def __init__(self, face, models_dir, device="auto"):
+            self.models_dir = models_dir
+            self.model_id = (
+                "insightface_%s" % face.insightface_model
+                if face.detector == "insightface"
+                else MODEL_ID
+            )
+            self.status = __import__(
+                "vigil.analysis.backend", fromlist=["BackendStatus"]
+            ).BackendStatus(True, False, "fake", "fake")
+            self.can_embed = True
+
+    monkeypatch.setattr(app_context_module, "create_backend", Backend)
+    config = build_config()
+    context = AppContext(config, data_path=tmp_path)
+    try:
+        assert context.backend_will_rebuild() is False
+        config.face.detector = "insightface"
+        assert context.backend_will_rebuild() is True
+        context.apply_config()
+        assert context.backend_will_rebuild() is False
+    finally:
+        context.shutdown(timeout=1.0)

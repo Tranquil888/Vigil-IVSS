@@ -19,3 +19,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Third-party model files downloaded by scripts/fetch_models.py or
+scripts/fetch_insightface.py are separate data files and are not licensed under
+this MIT License. InsightFace pretrained models are for non-commercial research
+use only; see their accompanying MODEL.LICENSE.txt notice and the model sources.

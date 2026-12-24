@@ -129,3 +129,39 @@ def test_console_scripts_split_cli_and_gui():
     data = tomlkit.parse((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert data["project"]["scripts"]["vigil"] == "vigil.cli:main"
     assert data["project"]["gui-scripts"]["vigil-gui"] == "vigil.app:main"
+
+
+def test_pyproject_exposes_optional_insightface_extra():
+    import tomlkit
+
+    data = tomlkit.parse((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    deps = list(data["project"]["dependencies"])
+    assert not any("insightface" in dep.lower() for dep in deps)
+    assert not any("onnxruntime" in dep.lower() for dep in deps)
+    extra = data["project"]["optional-dependencies"]["insightface"]
+    assert any("insightface" in dep.lower() for dep in extra)
+    assert any("onnxruntime" in dep.lower() for dep in extra)
+
+
+def test_fetch_insightface_script_exists_with_verified_release_url():
+    script = ROOT / "scripts" / "fetch_insightface.py"
+    assert script.is_file()
+    text = script.read_text(encoding="utf-8")
+    assert "insightface/releases/download/v0.7" in text
+    assert "buffalo_s.zip" in text
+
+
+def test_setup_env_requires_license_switch_for_insightface():
+    text = (ROOT / "scripts" / "setup_env.ps1").read_text(encoding="utf-8")
+    assert "AcceptInsightFaceLicense" in text
+    assert "--accept-license" in text
+    assert "non-commercial" in text.lower()
+
+
+def test_linux_installer_supports_opt_in_insightface_with_license():
+    text = (ROOT / "deploy" / "install_linux.sh").read_text(encoding="utf-8")
+    assert "--insightface" in text
+    assert "--accept-insightface-license" in text
+    assert "fetch_insightface.py" in text
+    assert "--accept-license" in text
+    assert "non-commercial" in text.lower()

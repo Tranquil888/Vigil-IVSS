@@ -28,6 +28,27 @@ from vigil.analysis.backend import DlibBackend
 SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
+def _insightface_backend_class():
+    from vigil.analysis.insightface_backend import InsightFaceBackend
+
+    return InsightFaceBackend
+
+
+def build_backend(args):
+    if args.detector == "insightface":
+        return _insightface_backend_class()(
+            Path(args.models),
+            model=args.insightface_model,
+            device=args.device,
+            det_size=args.det_size,
+        )
+    return DlibBackend(
+        Path(args.models),
+        detector=args.detector,
+        max_detect_side=args.max_detect_side,
+    )
+
+
 def gather(root: Path, limit: int) -> Dict[str, List[Path]]:
     groups: Dict[str, List[Path]] = {}
     for person_dir in sorted(path for path in root.iterdir() if path.is_dir()):
@@ -177,6 +198,7 @@ def calibrate(
     genuine: List[float],
     impostor: List[float],
     target_genuine: float = 0.97,
+    sweep_max: float = 0.60,
 ) -> Optional[dict]:
     """Pick thresholds from measured distances instead of copying a default.
 
@@ -187,15 +209,23 @@ def calibrate(
     """
     if not genuine or not impostor:
         return None
-    candidates = sorted({round(float(value), 4) for value in genuine + impostor})
+    # Report thresholds on a 2-decimal grid and compute every rate at exactly
+    # that grid value, so the numbers in the report match what the app uses.
+    candidates = set()
+    for value in list(genuine) + list(impostor):
+        scaled = float(value) * 100.0
+        low = max(0.0, min(2.0, int(scaled // 1) / 100.0))
+        high = max(0.0, min(2.0, int(-(-scaled // 1)) / 100.0))
+        candidates.add(round(low, 2))
+        candidates.add(round(high, 2))
     rows = []
-    for threshold in candidates:
-        genuine_accept = sum(1 for value in genuine if value <= threshold) / float(
-            len(genuine)
-        )
-        impostor_accept = sum(1 for value in impostor if value <= threshold) / float(
-            len(impostor)
-        )
+    for threshold in sorted(candidates):
+        genuine_accept = sum(
+            1 for value in genuine if value <= threshold
+        ) / float(len(genuine))
+        impostor_accept = sum(
+            1 for value in impostor if value <= threshold
+        ) / float(len(impostor))
         rows.append((threshold, genuine_accept, impostor_accept))
 
     youden = max(rows, key=lambda row: row[1] - row[2])
@@ -207,10 +237,23 @@ def calibrate(
     unknown = round(unknown_row[0], 2)
     if unknown <= known:
         unknown = round(known + 0.05, 2)
+    known_genuine = sum(1 for value in genuine if value <= known) / float(
+        len(genuine)
+    )
+    known_impostor = sum(1 for value in impostor if value <= known) / float(
+        len(impostor)
+    )
+    unknown_genuine = sum(1 for value in genuine if value <= unknown) / float(
+        len(genuine)
+    )
+    unknown_impostor = sum(1 for value in impostor if value <= unknown) / float(
+        len(impostor)
+    )
 
     sweep = []
-    for step in range(20, 61, 2):
-        threshold = step / 100.0
+    max_step = max(60, int(round(float(sweep_max) * 100)))
+    for step in range(20, max_step + 1, 2):
+        threshold = round(step / 100.0, 2)
         sweep.append(
             {
                 "threshold": threshold,
@@ -235,7 +278,11 @@ def calibrate(
         "youden_genuine_accept": round(youden[1], 4),
         "youden_impostor_accept": round(youden[2], 4),
         "suggested_known": known,
+        "suggested_known_genuine_accept": round(known_genuine, 4),
+        "suggested_known_impostor_accept": round(known_impostor, 4),
         "suggested_unknown": unknown,
+        "suggested_unknown_genuine_accept": round(unknown_genuine, 4),
+        "suggested_unknown_impostor_accept": round(unknown_impostor, 4),
         "target_genuine": target_genuine,
         "sweep": sweep,
     }
@@ -248,10 +295,22 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--detector",
         default="dlib_cnn",
-        choices=["dlib_cnn", "dlib_hog"],
-        help="requested detector; the probe may fall back to HOG",
+        choices=["dlib_cnn", "dlib_hog", "insightface"],
+        help="face backend to evaluate; dlib_cnn may fall back to HOG",
+    )
+    parser.add_argument(
+        "--insightface-model",
+        default="buffalo_s",
+        choices=["buffalo_s", "buffalo_sc", "buffalo_l"],
+        help="InsightFace model pack when --detector insightface",
+    )
+    parser.add_argument(
+        "--device",
+        default="auto",
+        help="Inference device for InsightFace: auto, cpu, cuda, or cuda:N",
     )
     parser.add_argument("--max-detect-side", type=int, default=800)
+    parser.add_argument("--det-size", type=int, default=640)
     parser.add_argument("--limit-per-person", type=int, default=8)
     parser.add_argument(
         "--gallery-score",
@@ -259,8 +318,18 @@ def main(argv=None) -> int:
         choices=["min", "top3_mean"],
         help="match face.gallery_score",
     )
-    parser.add_argument("--known-threshold", type=float, default=0.6)
-    parser.add_argument("--unknown-threshold", type=float, default=0.7)
+    parser.add_argument(
+        "--known-threshold",
+        type=float,
+        default=None,
+        help="known cutoff; defaults to the active backend's shipped value",
+    )
+    parser.add_argument(
+        "--unknown-threshold",
+        type=float,
+        default=None,
+        help="unknown cutoff; defaults to the active backend's shipped value",
+    )
     parser.add_argument(
         "--target-genuine",
         type=float,
@@ -270,28 +339,43 @@ def main(argv=None) -> int:
     parser.add_argument("--require-cnn", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if args.known_threshold is None:
+        args.known_threshold = 1.00 if args.detector == "insightface" else 0.28
+    if args.unknown_threshold is None:
+        args.unknown_threshold = 1.10 if args.detector == "insightface" else 0.38
 
     dataset = Path(args.dataset)
     if not dataset.is_dir():
         print("Dataset directory not found: %s" % dataset, file=sys.stderr)
         return 2
 
-    backend = DlibBackend(
-        Path(args.models),
-        detector=args.detector,
-        max_detect_side=args.max_detect_side,
-    )
+    backend = build_backend(args)
+    try:
+        return _run_evaluation(args, dataset, backend)
+    finally:
+        _close_backend(backend)
+
+
+def _close_backend(backend) -> None:
+    close = getattr(backend, "close", None)
+    if callable(close):
+        close()
+
+
+def _run_evaluation(args, dataset, backend) -> int:
     status = backend.status
     if not status.available or not backend.can_embed:
         print("Backend cannot embed: %s" % status.reason, file=sys.stderr)
         return 3
-    if args.require_cnn and status.detector != "dlib_cnn":
-        print(
-            "CNN was required but the backend chose %s: %s"
-            % (status.detector, status.reason),
-            file=sys.stderr,
-        )
-        return 3
+    if args.require_cnn:
+        required = "insightface" if args.detector == "insightface" else "dlib_cnn"
+        if status.detector != required:
+            print(
+                "A full detector was required but the backend chose %s: %s"
+                % (status.detector, status.reason),
+                file=sys.stderr,
+            )
+            return 3
 
     groups = gather(dataset, int(args.limit_per_person))
     if not groups:
@@ -305,13 +389,19 @@ def main(argv=None) -> int:
     genuine = summarize(result["genuine"])
     impostor = summarize(result["impostor"])
     calibration = calibrate(
-        result["genuine"], result["impostor"], args.target_genuine
+        result["genuine"],
+        result["impostor"],
+        args.target_genuine,
+        sweep_max=1.40 if args.detector == "insightface" else 0.60,
     )
     payload = {
         "backend": {
             "detector": status.detector,
             "cuda": status.cuda,
             "cudnn": status.cudnn,
+            "provider": getattr(status, "provider", ""),
+            "model": getattr(status, "model", ""),
+            "model_id": getattr(backend, "model_id", ""),
             "reason": status.reason,
         },
         "dataset": str(dataset.resolve()),
@@ -348,6 +438,11 @@ def main(argv=None) -> int:
         "  backend    detector=%s cuda=%s cudnn=%s"
         % (status.detector, status.cuda, status.cudnn)
     )
+    if getattr(status, "provider", ""):
+        print(
+            "             provider=%s model=%s"
+            % (status.provider, getattr(status, "model", ""))
+        )
     print("  reason     %s" % status.reason)
     print("  dataset    %s" % payload["dataset"])
     print("  scoring    %s" % payload["gallery_score"])

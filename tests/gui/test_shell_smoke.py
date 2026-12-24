@@ -168,3 +168,14 @@ def test_page_panel_can_be_hidden_and_restored(qapp, tmp_path):
     assert window.rail_toggle.size() == start_size
     window._quitting = True
     window.close()
+
+
+def test_shell_shows_the_major_minor_version(qapp, tmp_path):
+    window, _context = build_window(tmp_path)
+    try:
+        from vigil import __version__
+
+        assert window.version_label.text() == __version__.rsplit(".", 1)[0]
+    finally:
+        window._quitting = True
+        window.close()

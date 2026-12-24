@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.3.0 (2026-12-24)
+
+### Added
+
+- Optional InsightFace recognition backend built on SCRFD + ArcFace ONNX
+  models (`buffalo_s` default, `buffalo_sc` compact and `buffalo_l`
+  high-accuracy packs) running alongside dlib.
+- Model-aware thresholds (`insightface_*` settings), 512-d embeddings stored
+  under `insightface_<pack>` model ids, and live backend/gallery switching
+  with atomic worker activation and tracklet reset.
+- Verified InsightFace model fetcher with HTTPS-only downloads, pinned archive
+  SHA256/member sizes, atomic replacement, `--show-license`, explicit
+  `--accept-license` acceptance, and a `MODEL.LICENSE.txt` notice in each pack.
+- Local-only model resolution with adaptive SCRFD input sizes, weak-reference
+  landmark caching, embedding region fallback, CPU/CUDA/mixed provider
+  reporting, hard CUDA-failure CPU retry, and quiet ONNX Runtime loading.
+- CUDA cuDNN `HEURISTIC` search + warmup for fast startup and reloads.
+- Recognition benchmark, four-camera backend probe option, held-out
+  validation tool, and non-face/known-unknown/stream-capacity regression tests.
+- InsightFace settings, diagnostics provider/model fields, setup script
+  `-WithInsightFace`/`-AcceptInsightFaceLicense`, and Linux installer
+  `--insightface` flags.
+
+### Changed
+
+- Settings saves that reload the face backend now run off the Qt GUI thread.
+- Calibration thresholds are evaluated on a 2-decimal grid at the exact
+  reported values.
+
+### Removed
+
+- Stale legacy `requirements.txt`; the package metadata is authoritative.
+
 ## 2.2.0 (2026-12-23)
 
 ### Added

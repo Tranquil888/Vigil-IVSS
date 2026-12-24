@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vigil"
-version = "2.2.0"
-description = "Local video surveillance with dlib face recognition and a non-blocking display"
+version = "2.3.0"
+description = "Local video surveillance with dlib or InsightFace face recognition and a non-blocking display"
 readme = "README.MD"
 requires-python = ">=3.9"
 license = { text = "MIT" }
@@ -23,6 +23,10 @@ dependencies = [
 
 [project.optional-dependencies]
 gui = ["PySide6-Essentials>=6.7"]
+insightface = [
+    "insightface>=0.7.3,<2",
+    "onnxruntime>=1.16",
+]
 dev = [
     "pytest>=8",
     "pytest-cov>=5",
@@ -52,9 +56,10 @@ filterwarnings = [
     "ignore::DeprecationWarning",
 ]
 markers = [
-    "gpu: requires a working CUDA dlib build",
+    "gpu: requires a working CUDA inference backend",
     "models: requires downloaded dlib model files",
     "gui: requires a Qt platform plugin",
+    "insightface: requires InsightFace and a local model pack",
     "e2e: end-to-end tests with real threads and a synthetic video",
 ]
 

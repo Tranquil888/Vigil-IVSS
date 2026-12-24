@@ -207,3 +207,123 @@ behavior, preroll resolution/cap/frames, motion-disabled queues, analysis-stream
 substitution, camera-rebuild queue clearing and pre-start resets, gallery
 equivalence and cache invalidation, bounded caches, camera rename/filter sync,
 and the display frame-reuse path.
+
+
+## InsightFace backend review (2026-12-24)
+
+Scope: the optional InsightFace second recognition backend, its config and
+model selection, threshold mapping, storage model ids, evaluation tooling,
+real camera/video validation, and multi-stream performance on an RTX 3050 8 GB.
+
+### Model and configuration decisions
+
+- Researched the InsightFace model zoo and selected `buffalo_s` as the default:
+  SCRFD-500MF detection + MobileFaceNet (WebFace600K) 512-d recognition, ~16 MB
+  of active weights, LFW 99.70 / CFP-FP 98.00. `buffalo_l` remains selectable
+  for maximum accuracy; `buffalo_sc` has the same active weights in a 15 MB
+  archive. Only detector and recognizer ONNX files are loaded.
+- Added `face.detector = "insightface"`, pack selection, detector size and
+  threshold, and calibrated `insightface_*` known/unknown/margin/merge
+  thresholds. Effective thresholds are selected by active model id so dlib's
+  0.28/0.38 thresholds and storage vectors are untouched.
+- Embeddings are keyed by `insightface_<pack>` model id. Live backend changes
+  close the old session, reload the active gallery, clear live clusters, reset
+  tracklets, and never mix 128-d and 512-d vectors. `StrangerGrouper` ignores
+  mismatched centroid dimensions.
+
+### Optimization findings and changes
+
+- **Direct two-model loading** through `insightface.model_zoo` instead of
+  `FaceAnalysis` avoids loading unused landmark/genderage models, avoids
+  `ensure_available` network checks (model resolution is local only), and
+  cuts startup. InsightFace's loader stdout is redirected so JSON CLI output
+  is valid.
+- **cuDNN algorithm search:** the default `EXHAUSTIVE` search caused a 2.8 s
+  warmup first run (3.8 s backend init, ~0.7 s first small-crop inference).
+  Setting `cudnn_conv_algo_search = HEURISTIC` plus one startup warmup reduced
+  init to ~0.6-0.9 s and the first-crop stall to ~15 ms while steady-state
+  640px detection stayed ~9 ms (7.7 ms exhaustive vs 9.0 ms heuristic on raw
+  frames; the startup trade is strongly favorable for live reloads).
+- **Adaptive SCRFD input size** caps tiny image upscaling to ~2x (e.g. 96 px
+  ChokePoint crop -> 192 px input). At the fixed 640 side SCRFD found 0 faces
+  on 96 px crops; adaptive detection found 119/120 crops and is required for
+  enrollment and calibration.
+- **Detection cache and alignment reuse:** `detect()` caches 5-point landmarks
+  for up to four live frames with weak references, so embedding a track does
+  not rerun detection. A tight-region landmark recovery handles fallback
+  enrollment rects when full-frame detection found no face. Alignment is a
+  closed-form 5-point similarity warp in NumPy/OpenCV (verified identical to
+  InsightFace `norm_crop`).
+- **Provider fallback and honest status:** `auto` prefers
+  `CUDAExecutionProvider`; `cpu`, `cuda`, and `cuda:N` are supported. The
+  backend instantiates sessions, then inspects the providers each session
+  actually received; if CUDA requested but failed, it runs on CPU and reports
+  CPU plus the fallback note in Diagnostics.
+- **The display path is untouched:** the inference worker still owns all
+  model calls on its own thread; cameras only sample into the bounded queue
+  and the display only reads `LatestFrame`.
+- **Robustness:** missing package/pack/recognizer degrades cleanly without
+  network calls; stdout is quiet; `insightface_det_size` is rounded to a
+  multiple of 32; ONNX Runtime default logger severity is raised to suppress
+  dynamic-shape warning floods in stderr.
+
+### Measured validation
+
+Commands are recorded in [InsightFace](insightface.md) and reproduced locally on
+2026-12-24 with `dlib-env` (Python 3.9.23, RTX 3050 8 GB, InsightFace 1.0.1,
+ONNX Runtime GPU 1.19.2).
+
+- ChokePoint P1E (25 people x 12): InsightFace 298/300 embeddings, 100% top-1,
+  EER 1.2% @ 1.06, default known 1.00 accepts 96.6% genuine at 0% impostors;
+  dlib CNN 272/300 embeddings, 98.2% top-1, EER 8.3% @ 0.30.
+- ChokePoint P1L holdout: InsightFace 300/300, 100% top-1, EER 0% @ 0.99;
+  dlib CNN 292/300, 100% top-1, EER 9.2% @ 0.28.
+- Local datasets: InsightFace 24/24 embeddings on both `data/dataset` and
+  `data/captured_faces` (dlib: 21/24 and 6/24 respectively) with 100% top-1.
+- Real videos (`data/live-videos`, 80 sampled frames): InsightFace detected
+  faces in 18/80 frames, with 9.1-9.8 ms detection p50 / 11.1-13.0 ms p95,
+  3.6-3.8 ms embedding p50 / 3.8-5.2 ms p95, 13.0-15.8 ms per-frame p95, and
+  12-15 estimated 5-FPS streams at p95 across repeat runs. dlib CNN detected no
+  faces on the same frames and took 12.5-13.6 ms detect p50 / 18.3-23.6 ms p95.
+- Held-out validation (`tools/recognition_validation.py`, 2026-12-24):
+  synthetic non-face 0/60 false detections; real-frame background crops 0/96;
+  P1L video with P1E-only enrollment (disjoint session/photos) 155/155 known
+  frames correct with 0 as Unknown, 0/145 unenrolled frames as Known (9
+  uncertain), tracklet level 7/7 known correct and 0/8 unknown as Known; live
+  video unknown identities 0/63 as Known. Continuous-face measured service
+  (detect + embed + decision) averaged 12.9-13.5 ms, p95 14.1-15.4 ms;
+  bounded-queue simulation gives 12-14 streams at 5 FPS with zero drops and 14
+  streams with <=1% drops; 16 streams begins dropping (3.4-6.2%), 20 streams
+  23-25%. Use 12 streams as the conservative planning number.
+- Four-camera 1080p probe (4 x 5 FPS, 10 s): 197-200 inference frames across
+  runs, 0 drops, 0 errors, display p50/p95/p99 31/47/63 ms, within the display
+  budget.
+- CPU fallback on 40 1080p frames: detect p50/p95 14.9/21.3 ms, init 0.66 s,
+  ~9 estimated streams at 5 FPS; GPU RSS ~1.2-1.35 GB process with CUDA
+  runtime, GPU memory delta roughly 0.1-0.3 GB.
+
+### Residual limits
+
+- One inference worker serializes all cameras and faces per frame; there is no
+  batched multi-face embedding path yet. Single-face frames have large
+  headroom on the RTX 3050, while many faces per frame or CPU-only systems
+  will lower the stream estimate.
+- Threshold defaults are calibrated on ChokePoint and the local captured sets;
+  every real gallery should be recalibrated. `captured_faces` suggests some
+  cameras benefit from a known threshold near 1.10-1.15.
+- `buffalo_s` runs through ONNX Runtime CPU/CUDA; TensorRT and model
+  quantization were not enabled. Model weights carry InsightFace's
+  non-commercial research terms.
+- Packaging can collect InsightFace/ONNX Runtime when present, but frozen
+  Windows builds still need matching CUDA/cuDNN runtime DLLs for GPU use.
+
+### Verification
+
+```powershell
+$models = "$env:LOCALAPPDATA\Vigil\models"
+.\dlib-env\Scripts\python.exe -m pytest -q
+.\dlib-env\Scripts\python.exe tools\recognition_benchmark.py --backend all --video-dir data\live-videos --frames 80 --stride 10 --models $models --json
+.\dlib-env\Scripts\python.exe tools\four_camera_probe.py --video-dir data\latency-1080p --detector insightface --insightface-model buffalo_s --seconds 10 --json
+.\dlib-env\Scripts\python.exe scripts\eval_recognition.py --detector insightface --insightface-model buffalo_s --dataset data\chokepoint\faces --models $models --limit-per-person 12 --gallery-score min --require-cnn --json
+.\dlib-env\Scripts\python.exe tools\recognition_validation.py --backend insightface --insightface-model buffalo_s --models $models --json
+```

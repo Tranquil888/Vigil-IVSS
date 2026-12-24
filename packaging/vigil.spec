@@ -49,13 +49,24 @@ RESOURCES = SRC / "vigil" / "gui" / "resources"
 if RESOURCES.is_dir():
     datas.append((str(RESOURCES), "vigil/gui/resources"))
 
-# dlib is optional. A CPU build without dlib still runs in motion-only mode.
+# dlib is optional. A build without dlib still runs in motion-only mode.
 try:
     import dlib  # noqa: F401
 except ImportError:
     pass
 else:
     collect("dlib")
+
+# InsightFace and its ONNX Runtime are optional. Collect them only when the
+# build interpreter has them installed; runtime still falls back to dlib/CPU or
+# motion-only mode when absent.
+for name in ("insightface", "onnxruntime"):
+    try:
+        __import__(name)
+    except ImportError:
+        pass
+    else:
+        collect(name)
 
 CUDA_DLLS = ("cudnn64_9.dll", "cudart64_12.dll", "cublasLt64_12.dll")
 
