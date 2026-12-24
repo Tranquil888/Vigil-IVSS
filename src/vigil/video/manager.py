@@ -238,6 +238,22 @@ def _default_factory(config: VigilConfig):
         source = lines[0] if lines else apply_analysis_stream(
             camera.source, camera.analysis_stream
         )
+        if source.lower().startswith("onvif://"):
+            try:
+                from ..onvif import resolve_onvif_source
+
+                source = resolve_onvif_source(
+                    source,
+                    stream=config.stream_name(camera, "analysis"),
+                    timeout=min(
+                        10.0, max(1.0, config.capture.open_timeout_ms / 1000.0)
+                    ),
+                )
+            except Exception:
+                log.exception(
+                    "camera ONVIF profile resolution failed",
+                    extra={"event": "camera.onvif_resolve_failed"},
+                )
         return OpenCVSource(
             source,
             open_timeout_ms=config.capture.open_timeout_ms,

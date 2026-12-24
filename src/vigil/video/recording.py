@@ -160,7 +160,9 @@ def _target_from_camera(config: VigilConfig, camera: CameraConfig) -> str:
         from ..onvif import resolve_onvif_source
 
         return resolve_onvif_source(
-            url, stream=config.record_for(camera).rtsp_transport
+            url,
+            stream=config.stream_name(camera, "record"),
+            timeout=min(10.0, max(1.0, config.capture.open_timeout_ms / 1000.0)),
         )
     return url
 

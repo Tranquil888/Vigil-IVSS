@@ -1798,10 +1798,19 @@ class WebApp:
         source = camera.source if camera.source.lower().startswith("onvif://") else ""
         if not source:
             raise HTTPError(400, "camera source is not ONVIF")
+        from urllib.parse import unquote
+
+        parsed = urlsplit(source)
+        host = str(data.get("host") or parsed.hostname or "")
+        username = str(data.get("username") or unquote(parsed.username or ""))
+        password = str(data.get("password") or unquote(parsed.password or ""))
+        if not host:
+            raise HTTPError(400, "camera source has no ONVIF host")
         client = OnvifClient(
-            str(data.get("host") or ""),
-            str(data.get("username") or ""),
-            str(data.get("password") or ""),
+            host,
+            username,
+            password,
+            port=parsed.port,
         )
         profile = str(data.get("profile_token") or "")
         action = str(data.get("action") or "stop")
