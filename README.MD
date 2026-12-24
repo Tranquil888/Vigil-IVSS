@@ -5,8 +5,8 @@
 <p><strong>Local camera surveillance with face recognition that keeps the live view responsive.</strong></p>
 
 <p>
-  <img alt="Version 2.3.0" src="https://img.shields.io/badge/version-2.3.0-34D058?style=flat-square&labelColor=15181B">
-  <img alt="Python 3.9 and 3.12" src="https://img.shields.io/badge/python-3.9%20%7C%203.12-2E3337?style=flat-square&labelColor=15181B">
+  <img alt="Version 3.0.0" src="https://img.shields.io/badge/version-3.0.0-34D058?style=flat-square&labelColor=15181B">
+  <img alt="Python 3.12 to 3.14" src="https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-2E3337?style=flat-square&labelColor=15181B">
   <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2E3337?style=flat-square&labelColor=15181B">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-34D058?style=flat-square&labelColor=15181B"></a>
 </p>
@@ -24,7 +24,7 @@
 
 Vigil watches a few cameras on one machine, recognizes people you have enrolled, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no account, no cloud service, and no network call after the model files are downloaded.
 
-Version 2.3.0 adds the optional InsightFace second recognition backend (SCRFD + ArcFace `buffalo_s`, 512-d), model-aware thresholds and storage, verified model pack fetching with license notices, live backend switching, multi-stream capacity tooling, and held-out false-positive/known-unknown validation. The competitive-plan workstreams add independent recording/retention/clip export, a local web UI/REST API with auth/RBAC/audit, ONVIF discovery/PTZ, notification channels, optional object detection/rules, batch embeddings, DSR/privacy tooling and compliance templates. See [CHANGELOG.md](CHANGELOG.md), [docs/compliance](docs/compliance/README.md) and [docs/benchmarks.md](docs/benchmarks.md).
+Version 3.0.0 is the NVR/API milestone: it keeps the InsightFace backend and adds independent recording/retention/clip export, a local web UI/REST API with auth/RBAC/audit, ONVIF discovery/PTZ, notification channels, optional object detection/rules, batch embeddings, DSR/privacy tooling and compliance templates. Version 2.3.0 was the last release advertising Python 3.9. See [CHANGELOG.md](CHANGELOG.md), [docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md) and the honest **remaining gaps / non-claims** in [docs/competitive-plan.md](docs/competitive-plan.md) section 13.
 
 ## Highlights
 
@@ -75,7 +75,10 @@ python -m venv .venv
 (loopback by default) and keeps biometric face recognition **off** unless you
 pass `--accept-face-biometrics` or answer yes explicitly. Open
 `http://127.0.0.1:8080` to add a camera, record, play back, review events and
-people, edit settings and export clips. `vigil serve` is Qt-free.
+people, edit settings and export clips. `vigil serve` is Qt-free. The Qt
+desktop Settings page keeps the original eight sections; schema-v2 sections
+(API/auth/recording/hardware/notifications/rules/profiles) are edited in the
+web UI or TOML/`vigil config` (see [docs/platforms.md](docs/platforms.md)).
 
 ### Desktop on Windows
 
@@ -182,8 +185,8 @@ Build a local bundle:
 
 ```powershell
 .\scripts\build_cpu.ps1
-.\scripts\build_portable.ps1 -Version 2.3
-.\scripts\build_installer.ps1 -Version 2.3
+.\scripts\build_portable.ps1 -Version 3.0
+.\scripts\build_installer.ps1 -Version 3.0
 ```
 
 The installer script requires Inno Setup 6. Release checks and packaging notes are in [docs/packaging.md](docs/packaging.md).

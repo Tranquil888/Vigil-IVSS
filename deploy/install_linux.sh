@@ -60,6 +60,17 @@ fi
 
 ROOT=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 VENV=/opt/vigil/.venv
+PYTHON_BIN=python3
+for candidate in python3.14 python3.13 python3.12 python3; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+        PYTHON_BIN=$candidate
+        break
+    fi
+done
+if ! "$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1; then
+    echo "Vigil requires Python 3.12-3.14. Install python3.12+ or use the Docker image." >&2
+    exit 1
+fi
 STAGE=$(mktemp -d "${TMPDIR:-/tmp}/vigil-install.XXXXXX")
 chmod 0700 "$STAGE"
 trap 'rm -rf "$STAGE"' EXIT INT TERM
@@ -68,7 +79,7 @@ if [ ! -d "$ROOT" ] || [ -L "$ROOT" ] || find "$ROOT" -maxdepth 0 -xdev \( ! -us
     echo "Refusing install: $ROOT must be a root-owned checkout without group/world-writable entries." >&2
     exit 1
 fi
-source_paths="pyproject.toml README.MD config.example.toml src scripts deploy"
+source_paths="pyproject.toml README.MD LICENSE THIRD_PARTY_LICENSES.md config.example.toml src scripts deploy"
 for item in $source_paths; do
     target="$ROOT/$item"
     if [ ! -e "$target" ]; then
@@ -96,14 +107,18 @@ fi
 
 install -d -m 0750 /opt/vigil /etc/vigil /var/lib/vigil /var/lib/vigil/models
 
-cp -a "$ROOT/pyproject.toml" "$ROOT/README.MD" "$ROOT/config.example.toml" \
-    "$ROOT/src" "$ROOT/scripts" "$ROOT/deploy" "$STAGE/"
+cp -a "$ROOT/pyproject.toml" "$ROOT/README.MD" "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_LICENSES.md" \
+    "$ROOT/config.example.toml" "$ROOT/src" "$ROOT/scripts" "$ROOT/deploy" "$STAGE/"
 chown -R root:root "$STAGE"
 chmod 0750 "$STAGE"
 chmod -R o-rwx "$STAGE"
 
 if [ ! -x "$VENV/bin/python" ]; then
-    python3 -m venv "$VENV"
+    "$PYTHON_BIN" -m venv "$VENV"
+fi
+if ! "$VENV/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1; then
+    echo "Existing $VENV is older than Python 3.12; remove it or use the Docker image." >&2
+    exit 1
 fi
 "$VENV/bin/python" -m pip install --upgrade pip
 if [ "$INSIGHTFACE" -eq 1 ]; then

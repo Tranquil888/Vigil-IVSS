@@ -8,6 +8,10 @@ PYTHON=${PYTHON:-python3}
 DATA_DIR=${VIGIL_DATA_DIR:-"$HOME/Library/Application Support/Vigil"}
 CONFIG_DIR=${VIGIL_CONFIG_DIR:-"$HOME/Library/Application Support/Vigil"}
 
+if ! "$PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1; then
+    echo "Vigil requires Python 3.12-3.14. Install a supported Python and set PYTHON=<path>." >&2
+    exit 1
+fi
 cd "$ROOT"
 "$PYTHON" -m venv .venv
 ./.venv/bin/python -m pip install --upgrade pip

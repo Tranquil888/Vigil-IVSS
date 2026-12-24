@@ -4,7 +4,7 @@ Measurements are engineering data for the exact hardware, OS, dependency
 versions and commands recorded with each run. Do not treat these numbers as
 T1-T4 certification unless a 24-hour soak run is included.
 
-## Current baseline (Vigil 2.3 + competitive-plan work)
+## Current baseline (Vigil 3.0 implementation milestone)
 
 The existing performance review records the following local measurements on
 2026-12-23/24 (see [performance-review.md](performance-review.md) for full

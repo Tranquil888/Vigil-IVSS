@@ -6,26 +6,34 @@ used as in the desktop application; only the host changes. The CLI manages
 configuration validation, encrypted camera secrets, people, events, and the
 service lifecycle.
 
-## Verified compatibility (22 December 2026)
+## Compatibility (25 December 2026, Vigil 3.0)
 
-| Target | Python | glibc | Headless dependencies | Optional GUI extra |
-|---|---:|---:|---|---|
-| Ubuntu 22.04 jammy | 3.10 | 2.35 | resolved, all wheels | PySide6 6.12.1 amd64 / 6.8.0.2 arm64 |
-| Ubuntu 24.04 noble | 3.12 | 2.39 | resolved, all wheels | PySide6 6.12.1 both |
-| Ubuntu 26.04 resolute | 3.14 | 2.43 | resolved, all wheels | PySide6 6.12.1 both |
-| Debian 12 bookworm | 3.11 | 2.36 | resolved, all wheels | PySide6 6.12.1 amd64 / 6.8.0.2 arm64 |
-| Debian 13 trixie | 3.13 | 2.41 | resolved, all wheels | PySide6 6.12.1 both |
+Vigil 3.0 requires Python 3.12-3.14. The native systemd installer selects
+`python3.14`/`python3.13`/`python3.12` when available and refuses an older
+interpreter with a clear message; the Docker image always ships Python 3.12
+regardless of host distribution.
 
-Base/server dependencies are `opencv-python-headless>=4.9,<5`, `numpy>=1.26,<3`,
-`pydantic>=2.7`, `SQLAlchemy>=2.0`, `tomlkit>=0.12`, `tomli` on Python < 3.11,
-`psutil>=5.9`, and `cryptography>=42`. PySide6 is only in the `gui` extra.
+| Target | Native Python | glibc | Status |
+|---|---:|---:|---|
+| Ubuntu 22.04 jammy | 3.10 (too old) | 2.35 | Docker image supported; native installer requires user-installed Python 3.12+ |
+| Ubuntu 24.04 noble | 3.12 | 2.39 | Native installer / CI |
+| Ubuntu 26.04 resolute | 3.14 | 2.43 | Native installer / CI |
+| Debian 12 bookworm | 3.11 (too old) | 2.36 | Docker image supported; native installer requires user-installed Python 3.12+ |
+| Debian 13 trixie | 3.13 | 2.41 | Native installer / CI |
+
+Base/server dependencies are `opencv-python-headless>=4.9,<6`, `numpy>=1.26,<3`
+(NumPy 2.x on Python 3.13+), `pydantic>=2.7`, `SQLAlchemy>=2.0`,
+`tomlkit>=0.12`, `psutil>=5.9`, and `cryptography>=42`. PySide6 is only in the
+`gui` extra; the local web/API uses the Python standard library. The optional
+`record` extra adds PyAV on Python 3.12+, with system FFmpeg and an OpenCV
+fallback available at runtime.
 
 `dlib` is not on PyPI as a Linux wheel. The installer builds dlib 20.0.1 from
 source with `DLIB_NO_GUI_SUPPORT=ON`; it needs a C++17 compiler, CMake,
 OpenBLAS/LAPACK, and Python headers. The API checks in the CI workflow also
 run without dlib (motion-only mode). Debian/Ubuntu's packaged dlib is the C++
 library, not the Python module. Conda-forge provides dlib 20.0.1 CPU and CUDA
-builds for Python 3.10-3.14 on linux-64 and linux-aarch64 if you prefer a
+builds for Python 3.12-3.14 on linux-64 and linux-aarch64 if you prefer a
 conda environment, including for CUDA.
 
 The systemd unit uses only directives available in the target systemd
@@ -238,8 +246,8 @@ Debian 13 amd64/arm64; on Ubuntu 22.04 / Debian 12 arm64 it resolves PySide6
 The verified compatibility table above is the support boundary. CI
 (`.github/workflows/ci.yml`) runs:
 
-- Windows GUI and full suite on Python 3.9 and 3.12.
-- Headless distro containers (Ubuntu 22.04/24.04/26.04, Debian 12/13) on
+- Windows GUI and full suite on Python 3.12, 3.13 and 3.14.
+- Headless Python 3.12+ distro containers (Ubuntu 24.04/26.04, Debian 13) on
   amd64 and arm64 with non-GUI tests, Qt-absence assertions, and CLI/server
   SIGTERM/SIGHUP smoke checks.
 - A CPU-only dlib build and backend import check on Ubuntu 24.04.

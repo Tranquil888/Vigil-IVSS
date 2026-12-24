@@ -8,6 +8,22 @@
 | macOS 13+ Apple Silicon | Experimental / community | pip/venv, launchd | CoreML/VideoToolbox are optional provider targets; no parity claim without CI hardware. |
 | macOS Intel | Best effort | pip/venv | Not a release gate. |
 
+## UI and CLI parity notes (v3.0)
+
+- The Qt desktop console covers live/events/people/cameras/roles/diagnostics and
+  the original eight Settings sections. Config schema v2 sections (`api`,
+  `auth`, `record`, `hardware`, `detection`, `notifications`, profiles,
+  schedules, rules, licensing/compliance pages) are edited in the local web UI
+  or `config.toml`/`vigil config`, not all in the Qt Settings form.
+- The headless web UI and CLI share `AppContext`, SQLite, vault and the same
+  validation/service layer as the desktop app. ONVIF endpoints, backup download,
+  clip export/redaction, DSR deletion and unknown-cluster review are available
+  in the web UI/API/CLI; some advanced operations (redaction toggle, full TOML
+  diff, API keys) are API/CLI-first by design.
+- Recording, notifications, ONVIF and object detection work without Qt; a
+  missing optional dependency/model reports its status in Diagnostics and
+  `vigil doctor --json` on every platform.
+
 ## Hardware support policy
 
 - **Inference:** CPU baseline; NVIDIA CUDA primary GPU path; Intel OpenVINO,

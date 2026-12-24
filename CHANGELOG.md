@@ -1,5 +1,66 @@
 # Changelog
 
+## 3.0.0 (2026-12-25)
+
+NVR/API milestone implementing the competitive plan's WS1-WS10 code and tests.
+Full market parity is not claimed; see `docs/competitive-plan.md` section 13.
+
+### Added
+
+- Independent per-camera recording workers (system FFmpeg/PyAV stream copy,
+  OpenCV fallback), 10 s segments, retention days, size/free-space cleanup,
+  orphan sync, range streaming, clip export and redaction.
+- Local stdlib web UI and REST API: first-run setup, scrypt auth, sessions,
+  CSRF, rate limiting, admin/operator/viewer RBAC, API keys/scopes, audit log,
+  MJPEG live/snapshot endpoints, playback, events/people/clusters/cameras,
+  settings, notifications, diagnostics, metrics, users, audit, backups.
+- ONVIF WS-Discovery, Digest SOAP client, profiles/stream URI resolution,
+  basic PTZ, and main/sub/third stream configuration.
+- Notification channels: SMTP (verified TLS), webhook HMAC, ntfy, Telegram,
+  optional MQTT/HA discovery, retries, routing filters, quiet hours and
+  delivery log.
+- Optional license-gated ONNX object detection, person-gated faces, zone/
+  enter/leave/loiter/line/count rules and model manager CLI/registry.
+- Batched embeddings, optional liveness hook, unknown-cluster review/merge/
+  split/promote/delete CLI+web+API, DSR export/delete, embedding/cluster
+  encryption at rest and `vigil setup` face opt-in wizard.
+- Config schema v2 (backwards compatible TOML): includes, env overrides,
+  profiles, schedules, per-camera overrides, rules and new CLI commands
+  (`config get/set/unset/diff/migrate/export/import`, `models`, `clusters`,
+  `sizing`, `licenses`, `sbom`, `setup`).
+- License inventory, CycloneDX SBOM, compliance starter templates, comparison
+  table, sizing calculator, provider/scale/soak tools, extended `vigil doctor`,
+  Dockerfile/compose, macOS experimental script and CUDA opt-in bundling.
+
+### Changed
+
+- Python support is now 3.12-3.14 (3.9/3.10 dropped; 2.3.0 was the last 3.9
+  release). Packaging defaults and docs updated for 3.0.
+- dlib prefers the CC0 5-point landmark model with legacy 68-point fallback.
+- New schema v6 tables (recording segments, users, sessions, API keys, audit);
+  existing databases upgrade in place.
+- NVIDIA runtime DLLs are no longer bundled by default until redistribution
+  terms are verified.
+- Configuration save validates before mutation, masks/vaults secrets, and
+  preserves includes for CLI edits.
+
+### Security
+
+- Session/API-key hot-path writes throttled; web body limits, CSRF, security
+  headers, path-safe media ranges and proxy handling hardened.
+- Outbound URL validation blocks metadata/link-local targets and caps
+  responses; SMTP verifies certificates; ONVIF refuses foreign service origins
+  and redirects; cluster endpoints never expose embedding vectors.
+
+### Known gaps (not fixed in 3.0.0)
+
+- No verified T1-T4 64-128 camera soak or hardware provider matrix; no real
+  ONVIF camera/PTZ hardware verification; no Docker/installer build in this
+  environment; no WebRTC/HLS/MSE restream; no audited object/liveness model
+  weights; hardware decode acceleration is status/config only; backup restore
+  and full timeline UI polish are pending. See `docs/competitive-plan.md`
+  section 13.
+
 ## 2.3.0 (2026-12-24)
 
 ### Added

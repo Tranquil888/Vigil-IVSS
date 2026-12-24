@@ -21,6 +21,19 @@ try {
             throw "InsightFace model license was not accepted. Re-run with -AcceptInsightFaceLicense after reviewing the terms."
         }
     }
+    $PythonVersionOk = $false
+    try {
+        $PythonVersion = & $Python -c "import sys; print('%d.%d' % sys.version_info[:2])"
+        if ($LASTEXITCODE -eq 0) {
+            $parts = $PythonVersion.Trim().Split(".")
+            $PythonVersionOk = ([int]$parts[0] -gt 3) -or ([int]$parts[0] -eq 3 -and [int]$parts[1] -ge 12)
+        }
+    } catch {
+        $PythonVersionOk = $false
+    }
+    if (-not $PythonVersionOk) {
+        throw "Vigil requires Python 3.12, 3.13, or 3.14. Install a supported Python and pass -Python <path>."
+    }
     if (-not (Test-Path $Venv)) {
         & $Python -m venv $Venv
     }

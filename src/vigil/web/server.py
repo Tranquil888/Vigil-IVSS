@@ -956,6 +956,15 @@ class WebApp:
         rows = self.context.reader.people()
         people_rows = []
         for row in rows:
+            pid = int(row["id"])
+            actions = (
+                '<form data-api-form="/api/people/%d/photos" data-method="POST" class="row">'
+                '<input type="file" name="photo" accept="image/*" required>'
+                '<button type="submit">Add photo</button></form>'
+                '<button type="button" data-api-action="/api/people/%d" data-method="DELETE" '
+                'data-confirm="Delete this person, photos and embeddings?">Delete</button>'
+                % (pid, pid)
+            )
             people_rows.append(
                 [
                     escape(row.get("name")),
@@ -963,6 +972,7 @@ class WebApp:
                     escape("yes" if row.get("enabled", 1) else "no"),
                     escape("yes" if row.get("watchlist") else "no"),
                     escape(row.get("threshold_override") if row.get("threshold_override") is not None else ""),
+                    actions,
                 ]
             )
         clusters = self.cluster_store.list(50)
@@ -979,7 +989,14 @@ class WebApp:
                         (
                             '<form data-api-form="/api/clusters/%d/promote" data-method="POST" class="row">'
                             '<input name="name" placeholder="New person name" required>'
-                            '<button type="submit">Promote</button></form>' % cid
+                            '<button type="submit">Promote</button></form>'
+                            '<form data-api-form="/api/clusters/%d/merge" data-method="POST" class="row">'
+                            '<input name="target_id" type="number" min="1" placeholder="Merge into ID" required>'
+                            '<button type="submit">Merge</button></form>'
+                            '<button type="button" data-api-action="/api/clusters/%d/delete" data-method="POST" '
+                            'data-body=\'{"delete_events":true,"delete_snapshots":true}\' '
+                            'data-confirm="Delete this cluster and its events/snapshots?">Delete</button>'
+                            % (cid, cid, cid)
                         ),
                     ]
                 )
@@ -991,7 +1008,7 @@ class WebApp:
             '<label>Name <input name="name" required></label>'
             '<label>Role <input name="role" value="resident"></label>'
             '<button type="submit">Add person</button></form>'
-            + table(["Name", "Role", "Enabled", "Watchlist", "Threshold"], people_rows)
+            + table(["Name", "Role", "Enabled", "Watchlist", "Threshold", "Actions"], people_rows)
             + cluster_html
         )
         return Response(
