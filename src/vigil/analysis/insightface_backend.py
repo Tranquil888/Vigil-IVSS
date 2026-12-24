@@ -822,6 +822,84 @@ class InsightFaceBackend:
                 )
                 return None
 
+    def embed_batch(
+        self, image: np.ndarray, rects: List[Rect]
+    ) -> List[Optional[np.ndarray]]:
+        """Align all faces and run one recognizer batch call."""
+        results: List[Optional[np.ndarray]] = [None] * len(rects)
+        if (
+            not self.can_embed
+            or image is None
+            or getattr(image, "size", 0) == 0
+            or not rects
+        ):
+            return results
+        with self._lock:
+            if self._recognizer is None:
+                return results
+            cached_entry = self._cached_entry(image)
+            if cached_entry is None:
+                self.detect(image)
+                cached_entry = self._cached_entry(image)
+            cached = cached_entry or []
+            bgr = _ensure_bgr(image)
+            rec_size = int(getattr(self._recognizer, "input_size", (112, 112))[0])
+            crops = []
+            crop_indices = []
+            for index, rect in enumerate(rects):
+                kps = None
+                if cached:
+                    best = max(cached, key=lambda item: _iou(item.rect, rect))
+                    if best.kps is not None and _iou(best.rect, rect) > 0.0:
+                        kps = best.kps
+                if kps is None:
+                    try:
+                        kps = self._landmarks_in_region(image, rect)
+                    except Exception:
+                        log.exception(
+                            "InsightFace landmark recovery failed",
+                            extra={"event": "face.detect_failed"},
+                        )
+                        kps = None
+                if kps is None:
+                    continue
+                try:
+                    crops.append(align_face(bgr, kps, rec_size))
+                    crop_indices.append(index)
+                except Exception:
+                    log.exception(
+                        "InsightFace alignment failed",
+                        extra={"event": "face.embed_failed"},
+                    )
+            if not crops:
+                return results
+            try:
+                features = np.asarray(
+                    self._recognizer.get_feat(crops), dtype=np.float32
+                )
+                if features.ndim == 1 and len(crops) == 1:
+                    features = features.reshape(1, -1)
+                for row, index in enumerate(crop_indices):
+                    if row >= len(features):
+                        break
+                    vector = np.asarray(features[row], dtype=np.float32).reshape(-1)
+                    norm = float(np.linalg.norm(vector))
+                    if not np.isfinite(norm) or norm <= 1e-12:
+                        continue
+                    results[index] = (vector / norm).astype(np.float32)
+            except Exception:
+                log.exception(
+                    "InsightFace batch embedding failed",
+                    extra={"event": "face.embed_failed"},
+                )
+                # Fall back per face so one bad crop does not lose all faces.
+                for index, rect in enumerate(rects):
+                    try:
+                        results[index] = self.embed(image, rect)
+                    except Exception:
+                        results[index] = None
+            return results
+
     def _remember(self, image: np.ndarray, detections: List[_CachedDetection]) -> None:
         key = id(image)
         try:

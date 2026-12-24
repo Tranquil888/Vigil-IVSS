@@ -122,6 +122,10 @@ def build_report(context) -> Dict[str, Any]:
             "can_embed": bool(getattr(getattr(context, "backend", None), "can_embed", False)),
         },
         "objects": _object_report(context),
+        "liveness": (
+            getattr(getattr(context, "liveness_checker", None), "status", None)
+            or {"enabled": False, "available": False, "reason": "not configured"}
+        ),
         "database": {
             "events": _count(reader, "count_events"),
             "notifications": _count(reader, "count_notifications"),

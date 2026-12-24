@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 from ..paths import db_path
@@ -71,7 +72,24 @@ def register_people_parser(subparsers, common_parent=None) -> None:
     delete = psub.add_parser("delete", parents=[common], help="delete a person")
     delete.add_argument("person_id", type=int)
     delete.add_argument("--yes", action="store_true", help="confirm deletion")
+    delete.add_argument(
+        "--delete-events",
+        action="store_true",
+        help="also delete events linked to this person",
+    )
+    delete.add_argument(
+        "--delete-snapshots",
+        action="store_true",
+        help="with --delete-events, also delete snapshots no longer referenced",
+    )
     delete.add_argument("--json", action="store_true", help="print JSON")
+
+    export = psub.add_parser(
+        "export", parents=[common], help="export a person's data (DSR)"
+    )
+    export.add_argument("person_id", type=int)
+    export.add_argument("--json", action="store_true", help="print JSON")
+    export.add_argument("--output", default=None, help="write JSON to a file")
 
     rebuild = psub.add_parser(
         "rebuild", parents=[common], help="rebuild embeddings and avatars"
@@ -303,14 +321,40 @@ def cmd_people_delete(config, data_path, args, context_factory=None) -> int:
         if context.reader.person(args.person_id) is None:
             print("Vigil: person %d does not exist." % args.person_id, file=sys.stderr)
             return 1
-        delete = getattr(context, "delete_person", None)
-        if callable(delete):
-            delete(args.person_id)
+        delete_events = bool(getattr(args, "delete_events", False))
+        delete_snapshots = bool(getattr(args, "delete_snapshots", False))
+        if (delete_events or delete_snapshots) and callable(
+            getattr(context, "delete_person_data", None)
+        ):
+            result = context.delete_person_data(
+                args.person_id,
+                delete_events=delete_events,
+                delete_snapshots=delete_snapshots,
+            )
         else:
-            context.people_store.delete(args.person_id)
-        context.rebuild_gallery()
-        payload = {"id": int(args.person_id), "deleted": True}
-        _emit(args, payload, "Deleted person %d." % args.person_id)
+            delete = getattr(context, "delete_person", None)
+            if callable(delete):
+                delete(args.person_id)
+            else:
+                context.people_store.delete(args.person_id)
+            context.rebuild_gallery()
+            result = {"id": int(args.person_id), "deleted": True}
+        try:
+            from ..storage.audit import AuditStore
+
+            AuditStore(context.database.engine).record(
+                "people.delete",
+                target=str(args.person_id),
+                detail={
+                    "delete_events": delete_events,
+                    "delete_snapshots": delete_snapshots,
+                    "source": "cli",
+                },
+                username="cli",
+            )
+        except Exception:
+            pass
+        _emit(args, result, "Deleted person %d." % args.person_id)
         return 0
     except Exception as err:
         print("Vigil: could not delete the person: %s" % err, file=sys.stderr)
@@ -318,6 +362,96 @@ def cmd_people_delete(config, data_path, args, context_factory=None) -> int:
     finally:
         if context is not None:
             context.shutdown(timeout=2.0)
+
+
+def cmd_people_export(config, data_path, args) -> int:
+    database = None
+    reader = None
+    try:
+        database = Database(db_path(config, data_path)).create()
+        reader = Reader(database.path)
+        person = reader.person(args.person_id)
+        if person is None:
+            print(
+                "Vigil: person %d does not exist." % args.person_id,
+                file=sys.stderr,
+            )
+            return 1
+        images = reader.person_images(args.person_id)
+        embeddings = []
+        for row in reader.embeddings(args.person_id):
+            try:
+                vector = [float(value) for value in __import__("numpy").frombuffer(row["vector"], dtype="<f4")]
+            except Exception:
+                vector = []
+            embeddings.append(
+                {
+                    "model_id": row.get("model_id"),
+                    "model_version": row.get("model_version"),
+                    "dim": row.get("dim"),
+                    "vector": vector,
+                }
+            )
+        events = [
+            row
+            for row in reader.events(limit=1000)
+            if row.get("person_id") == int(args.person_id)
+        ]
+        payload = {
+            "exported_at": time.time(),
+            "person": _public_person(person),
+            "images": [
+                {
+                    "id": row.get("id"),
+                    "path": row.get("path"),
+                    "sha256": row.get("sha256"),
+                    "quality": row.get("quality"),
+                    "added_at": row.get("added_at"),
+                }
+                for row in images
+            ],
+            "embeddings": embeddings,
+            "events": events,
+            "event_count": len(events),
+        }
+        try:
+            from ..storage.audit import AuditStore
+
+            AuditStore(reader.engine).record(
+                "people.export",
+                target=str(args.person_id),
+                detail={"source": "cli", "events": len(events)},
+                username="cli",
+            )
+        except Exception:
+            pass
+        text = json.dumps(payload, indent=2, default=str)
+        output = getattr(args, "output", None)
+        if output:
+            Path(output).write_text(text + "\n", encoding="utf-8")
+            print("Exported person %d to %s." % (args.person_id, output))
+        elif getattr(args, "json", False):
+            print(text)
+        else:
+            print(
+                "Person %d: %s (%d image(s), %d embedding(s), %d event(s))"
+                % (
+                    args.person_id,
+                    payload["person"]["name"],
+                    len(images),
+                    len(embeddings),
+                    len(events),
+                )
+            )
+        return 0
+    except Exception as err:
+        print("Vigil: could not export the person: %s" % err, file=sys.stderr)
+        return 1
+    finally:
+        if reader is not None:
+            reader.close()
+        if database is not None:
+            database.close()
 
 
 def cmd_people_rebuild(config, data_path, args, context_factory=None) -> int:
@@ -360,6 +494,8 @@ def dispatch_people(config, data_path, args, context_factory=None) -> int:
         return cmd_people_update(config, data_path, args, context_factory=context_factory)
     if action == "delete":
         return cmd_people_delete(config, data_path, args, context_factory=context_factory)
+    if action == "export":
+        return cmd_people_export(config, data_path, args)
     if action == "rebuild":
         return cmd_people_rebuild(config, data_path, args, context_factory=context_factory)
     return 2

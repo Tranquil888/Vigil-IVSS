@@ -275,6 +275,14 @@ class PrivacyConfig(Section):
     blur_export_default: bool = False
 
 
+class LivenessConfig(Section):
+    enabled: bool = False
+    model: str = ""
+    model_path: str = ""
+    threshold: float = Field(default=0.5, ge=0, le=1)
+    provider: str = Field(default="auto", pattern=PROVIDER.pattern)
+
+
 class BackupConfig(Section):
     enabled: bool = False
     dir: str = ""
@@ -509,6 +517,7 @@ class ProfileConfig(Section):
     detection: Optional[Dict[str, Any]] = None
     notifications: Optional[Dict[str, Any]] = None
     privacy: Optional[Dict[str, Any]] = None
+    liveness: Optional[Dict[str, Any]] = None
     backup: Optional[Dict[str, Any]] = None
 
     @model_validator(mode="after")
@@ -553,6 +562,7 @@ class VigilConfig(Section):
     detection: DetectionConfig = Field(default_factory=DetectionConfig)
     notifications: NotificationsConfig = Field(default_factory=NotificationsConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
+    liveness: LivenessConfig = Field(default_factory=LivenessConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
     cameras: List[CameraConfig] = Field(default_factory=list)
     profiles: Dict[str, ProfileConfig] = Field(default_factory=dict)
@@ -793,6 +803,7 @@ _PROFILE_SECTION_MODELS = {
     "detection": DetectionConfig,
     "notifications": NotificationsConfig,
     "privacy": PrivacyConfig,
+    "liveness": LivenessConfig,
     "backup": BackupConfig,
 }
 

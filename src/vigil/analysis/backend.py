@@ -317,3 +317,9 @@ class DlibBackend:
         if norm > 0:
             vector = vector / norm
         return vector
+
+    def embed_batch(
+        self, image: np.ndarray, rects: List[Rect]
+    ) -> List[Optional[np.ndarray]]:
+        """Embed several faces from one frame; dlib uses a safe loop."""
+        return [self.embed(image, rect) for rect in rects]

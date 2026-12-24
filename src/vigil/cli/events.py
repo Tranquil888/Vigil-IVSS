@@ -84,6 +84,14 @@ def register_events_parser(subparsers, common_parent=None) -> None:
     export.add_argument(
         "--format", dest="format", choices=("csv", "json"), default="csv"
     )
+    delete = esub.add_parser(
+        "delete", parents=[common], help="delete events by filter (privacy/DSR)"
+    )
+    delete.add_argument("--camera", default=None)
+    delete.add_argument("--person", type=int, default=None)
+    delete.add_argument("--before", default=None, help="epoch or ISO timestamp")
+    delete.add_argument("--yes", action="store_true", help="confirm deletion")
+    delete.add_argument("--json", action="store_true", help="print JSON")
 
 
 def _format_time(value) -> str:
@@ -214,10 +222,95 @@ def cmd_events_export(config, data_path, args) -> int:
     return 0
 
 
+def _parse_before(value):
+    if value is None:
+        return None
+    text = str(value).strip()
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    import datetime
+
+    try:
+        parsed = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as err:
+        raise ValueError("--before must be epoch seconds or an ISO timestamp") from err
+    if parsed.tzinfo is None:
+        return time.mktime(parsed.timetuple()) + parsed.microsecond / 1e6
+    return parsed.timestamp()
+
+
+def cmd_events_delete(config, data_path, args) -> int:
+    if not getattr(args, "yes", False):
+        print("Vigil: refusing to delete events without --yes.", file=sys.stderr)
+        return 2
+    if args.camera is None and args.person is None and args.before is None:
+        print(
+            "Vigil: pass --camera, --person or --before to select events.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        before = _parse_before(args.before)
+    except ValueError as err:
+        print("Vigil: %s" % err, file=sys.stderr)
+        return 2
+    from sqlalchemy import and_, delete
+
+    from ..storage.schema import event as event_table, make_engine, create_schema
+    from ..storage.audit import AuditStore
+
+    database = None
+    try:
+        database = Database(db_path(config, data_path)).create()
+        engine = database.engine
+        clauses = []
+        if args.camera:
+            clauses.append(event_table.c.camera_id == str(args.camera))
+        if args.person is not None:
+            clauses.append(event_table.c.person_id == int(args.person))
+        if before is not None:
+            clauses.append(event_table.c.ts_start < float(before))
+        with engine.begin() as conn:
+            result = conn.execute(
+                delete(event_table).where(and_(*clauses))
+            )
+            deleted = int(result.rowcount or 0)
+        try:
+            AuditStore(engine).record(
+                "events.delete",
+                target=str(args.camera or args.person or "filter"),
+                detail={
+                    "camera": args.camera,
+                    "person": args.person,
+                    "before": before,
+                    "deleted": deleted,
+                    "source": "cli",
+                },
+                username="cli",
+            )
+        except Exception:
+            pass
+        if getattr(args, "json", False):
+            print(json.dumps({"deleted": deleted}, indent=2))
+        else:
+            print("Deleted %d event(s)." % deleted)
+        return 0
+    except Exception as err:
+        print("Vigil: could not delete events: %s" % err, file=sys.stderr)
+        return 1
+    finally:
+        if database is not None:
+            database.close()
+
+
 def dispatch_events(config, data_path, args) -> int:
     action = getattr(args, "events_command", None)
     if action == "list":
         return cmd_events_list(config, data_path, args)
     if action == "export":
         return cmd_events_export(config, data_path, args)
+    if action == "delete":
+        return cmd_events_delete(config, data_path, args)
     return 2

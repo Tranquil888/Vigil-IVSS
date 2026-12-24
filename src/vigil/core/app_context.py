@@ -21,6 +21,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from ..analysis.backend import MODEL_ID, create_backend
 from ..analysis.detection import crop_face, detect_faces
 from ..analysis.gallery import Gallery
+from ..analysis.liveness import LivenessChecker
 from ..analysis.objects import ObjectDetector
 from ..analysis.pipeline import InferenceWorker, OverlayStore
 from ..analysis.rules import RuleEngine
@@ -44,6 +45,7 @@ from ..permissions import private_dir, private_file
 from ..storage.audit import AuditStore
 from ..storage.auth import AuthStore
 from ..storage.clusters import ClusterStore
+from ..storage.crypto import EmbeddingCipher
 from ..storage.db import Database
 from ..storage.embeddings import EmbeddingStore
 from ..storage.people import PeopleStore
@@ -93,6 +95,24 @@ def _make_object_detector(config: VigilConfig, data_path: Path):
         model_path,
         provider=config.hardware.objects.provider,
     )
+
+
+def _liveness_signature(config: VigilConfig, data_path: Path):
+    return (
+        config.liveness.model_dump(mode="json"),
+        str(models_for(config, data_path)),
+    )
+
+
+def _make_liveness_checker(config: VigilConfig, data_path: Path):
+    model_path = None
+    if config.liveness.model_path:
+        model_path = Path(config.liveness.model_path).expanduser()
+    elif config.liveness.model:
+        model_path = models_for(config, data_path) / (
+            "%s.onnx" % config.liveness.model
+        )
+    return LivenessChecker(config.liveness, model_path)
 
 
 class AppContext:
@@ -151,7 +171,16 @@ class AppContext:
         self.names: Dict[int, str] = {}
         self.people_meta: Dict[int, dict] = {}
         self._sync_people_state(people)
-        self.embeddings = EmbeddingStore(self.database.engine)
+        cipher = None
+        if config.privacy.encrypt_embeddings:
+            try:
+                cipher = EmbeddingCipher(self.secrets)
+            except Exception:
+                log.exception(
+                    "embedding encryption could not be initialized",
+                    extra={"event": "privacy.embedding_cipher_failed"},
+                )
+        self.embeddings = EmbeddingStore(self.database.engine, cipher=cipher)
         self.people_store = PeopleStore(self.database.engine)
 
         self._injected_backend = backend is not None
@@ -205,6 +234,8 @@ class AppContext:
             log.exception("could not seed unknown cluster ids")
         self.object_detector = _make_object_detector(config, self.data_path)
         self._detection_signature = _detection_signature(config, self.data_path)
+        self.liveness_checker = _make_liveness_checker(config, self.data_path)
+        self._liveness_signature = _liveness_signature(config, self.data_path)
         self.inference = InferenceWorker(
             queue=self.manager.inference_queue,
             config=config,
@@ -219,6 +250,7 @@ class AppContext:
             clock=clock,
             object_detector=self.object_detector,
             rule_engine=RuleEngine(config),
+            liveness_checker=self.liveness_checker,
         )
         link_base = (
             "http://%s" % config.api.listen if config.api.enabled else ""
@@ -302,6 +334,7 @@ class AppContext:
             "detection",
             "notifications",
             "privacy",
+            "liveness",
             "backup",
         ):
             setattr(self.config, name, getattr(fresh, name))
@@ -386,6 +419,11 @@ class AppContext:
             self.object_detector = _make_object_detector(self.config, self.data_path)
             self.inference.set_object_detector(self.object_detector)
             self._detection_signature = detection_signature
+        liveness_signature = _liveness_signature(self.config, self.data_path)
+        if liveness_signature != self._liveness_signature:
+            self.liveness_checker = _make_liveness_checker(self.config, self.data_path)
+            self.inference.set_liveness_checker(self.liveness_checker)
+            self._liveness_signature = liveness_signature
         self.inference.reconfigure(self.config)
         self.notifier.set_config(self.config.notify)
         self.notifier.set_channels(
@@ -793,6 +831,87 @@ class AppContext:
         self.names.pop(pid, None)
         self.people_meta.pop(pid, None)
         self.gallery.remove_person(pid)
+
+    def delete_person_data(
+        self,
+        person_id: int,
+        *,
+        delete_events: bool = False,
+        delete_snapshots: bool = False,
+    ) -> dict:
+        """Delete a person and optionally their events/snapshots (DSR)."""
+        pid = int(person_id)
+        snapshot_paths = []
+        deleted_events = 0
+        if delete_events:
+            from sqlalchemy import delete, select, update
+
+            from ..storage.schema import event as event_table
+            from ..storage.schema import snapshot as snapshot_table
+
+            engine = self.database.engine
+            with engine.begin() as conn:
+                snapshot_ids = [
+                    int(row[0])
+                    for row in conn.execute(
+                        select(event_table.c.snapshot_id).where(
+                            event_table.c.person_id == pid,
+                            event_table.c.snapshot_id.is_not(None),
+                        )
+                    ).all()
+                ]
+                result = conn.execute(
+                    delete(event_table).where(event_table.c.person_id == pid)
+                )
+                deleted_events = int(result.rowcount or 0)
+                conn.execute(
+                    update(event_table)
+                    .where(event_table.c.person_id == pid)
+                    .values(person_id=None)
+                )
+                if delete_snapshots and snapshot_ids:
+                    remaining = {
+                        int(row[0])
+                        for row in conn.execute(
+                            select(event_table.c.snapshot_id).where(
+                                event_table.c.snapshot_id.in_(snapshot_ids)
+                            )
+                        ).all()
+                    }
+                    removable = [sid for sid in snapshot_ids if sid not in remaining]
+                    if removable:
+                        snapshot_paths = [
+                            str(row[0])
+                            for row in conn.execute(
+                                select(snapshot_table.c.path).where(
+                                    snapshot_table.c.id.in_(removable)
+                                )
+                            ).all()
+                        ]
+                        conn.execute(
+                            delete(snapshot_table).where(
+                                snapshot_table.c.id.in_(removable)
+                            )
+                        )
+        self.delete_person(pid)
+        self.rebuild_gallery()
+        snap_root = snapshots_dir(self.config, self.data_path)
+        for raw in snapshot_paths:
+            try:
+                path = Path(str(raw))
+                root = snap_root.resolve()
+                resolved = path.resolve()
+                resolved.relative_to(root)
+                if resolved.is_file():
+                    resolved.unlink()
+            except (OSError, ValueError):
+                continue
+        return {
+            "id": pid,
+            "deleted": True,
+            "deleted_events": deleted_events,
+            "snapshot_paths": snapshot_paths,
+        }
 
     def add_person_photo(self, person_id: int, path: Path) -> Tuple[bool, str]:
         """Store a face photo even when the models are not installed yet.

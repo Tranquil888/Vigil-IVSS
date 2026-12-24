@@ -486,6 +486,89 @@ def test_people_photo_upload_camera_api_and_diagnostics(tmp_path):
         close_env(context, server)
 
 
+def test_cluster_review_promote_merge_and_privacy_delete(tmp_path):
+    client, context, server, cfg, config_path = make_env(tmp_path)
+    try:
+        setup_admin(client)
+        csrf = client.cookies["vigil_csrf"]
+        from vigil.storage.embeddings import to_blob
+        from vigil.storage.schema import (
+            event as event_table,
+            snapshot as snapshot_table,
+            unknown_cluster as cluster_table,
+        )
+
+        now = time.time()
+        with context.database.engine.begin() as conn:
+            conn.execute(
+                cluster_table.insert(),
+                [
+                    {
+                        "id": 1,
+                        "first_seen": now - 100,
+                        "last_seen": now - 50,
+                        "n_visits": 2,
+                        "centroid": to_blob([1.0, 0.0]),
+                        "model_id": "m",
+                    },
+                    {
+                        "id": 2,
+                        "first_seen": now - 40,
+                        "last_seen": now - 30,
+                        "n_visits": 1,
+                        "centroid": to_blob([0.0, 1.0]),
+                        "model_id": "m",
+                    },
+                ],
+            )
+            conn.execute(
+                event_table.insert(),
+                [
+                    {
+                        "ts_start": now - 90,
+                        "camera_id": "front",
+                        "type": "stranger",
+                        "unknown_cluster_id": 1,
+                    },
+                    {
+                        "ts_start": now - 35,
+                        "camera_id": "front",
+                        "type": "stranger",
+                        "unknown_cluster_id": 2,
+                    },
+                ],
+            )
+        status, _, body = client.get("/api/clusters")
+        assert status == 200 and len(json.loads(body)) == 2
+        status, _, body = client.post(
+            "/api/clusters/1/promote",
+            json_body={"name": "Promoted Stranger"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 201, body
+        person_id = json.loads(body)["id"]
+        with context.database.engine.connect() as conn:
+            row = conn.execute(
+                event_table.select().where(event_table.c.unknown_cluster_id == 1)
+            ).first()
+            assert row is None
+            promoted = conn.execute(
+                event_table.select().where(event_table.c.person_id == person_id)
+            ).first()
+            assert promoted is not None and promoted.type == "known_face"
+        status, _, body = client.post(
+            "/api/clusters/2/delete",
+            json_body={"delete_events": True, "delete_snapshots": False},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200, body
+        assert json.loads(body)["deleted_events"] == 1
+        actions = {row["action"] for row in context.audit_store.list(limit=100)}
+        assert {"clusters.promote", "clusters.delete"} <= actions
+    finally:
+        close_env(context, server)
+
+
 def test_cli_setup_wizard_face_opt_in_and_opt_out(tmp_path):
     def run(argv):
         out, err = io.StringIO(), io.StringIO()

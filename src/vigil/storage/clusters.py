@@ -123,6 +123,100 @@ class ClusterStore:
             ).first()
             return self._row(row)
 
+    def promote(self, cluster_id: int, person_id: int) -> Dict[str, Any]:
+        cluster_id = int(cluster_id)
+        person_id = int(person_id)
+        with self.engine.begin() as conn:
+            exists = conn.execute(
+                select(unknown_cluster.c.id).where(
+                    unknown_cluster.c.id == cluster_id
+                )
+            ).first()
+            if exists is None:
+                raise ValueError("unknown cluster does not exist")
+            result = conn.execute(
+                update(event)
+                .where(event.c.unknown_cluster_id == cluster_id)
+                .values(
+                    unknown_cluster_id=None,
+                    person_id=person_id,
+                    type="known_face",
+                )
+            )
+            updated = int(result.rowcount or 0)
+            conn.execute(
+                delete(unknown_cluster).where(
+                    unknown_cluster.c.id == cluster_id
+                )
+            )
+        return {
+            "cluster_id": cluster_id,
+            "person_id": person_id,
+            "events": updated,
+        }
+
+    def split(self, cluster_id: int, event_ids: List[int]) -> Dict[str, Any]:
+        cluster_id = int(cluster_id)
+        chosen = [int(value) for value in event_ids]
+        if not chosen:
+            raise ValueError("event_ids must not be empty")
+        with self.engine.begin() as conn:
+            source = conn.execute(
+                select(unknown_cluster).where(
+                    unknown_cluster.c.id == cluster_id
+                )
+            ).first()
+            if source is None:
+                raise ValueError("unknown cluster does not exist")
+            rows = conn.execute(
+                select(event).where(
+                    event.c.unknown_cluster_id == cluster_id,
+                    event.c.id.in_(chosen),
+                )
+            ).all()
+            if len(rows) != len(set(chosen)):
+                raise ValueError("some events are not in that cluster")
+            first_seen = min(float(row.ts_start) for row in rows)
+            last_seen = max(
+                float(row.ts_end if row.ts_end is not None else row.ts_start)
+                for row in rows
+            )
+            result = conn.execute(
+                unknown_cluster.insert().values(
+                    first_seen=first_seen,
+                    last_seen=last_seen,
+                    n_visits=len(rows),
+                    centroid=source.centroid,
+                    model_id=source.model_id,
+                )
+            )
+            new_id = int(result.inserted_primary_key[0])
+            conn.execute(
+                update(event)
+                .where(event.c.id.in_(chosen))
+                .values(unknown_cluster_id=new_id)
+            )
+            remaining = conn.execute(
+                select(func.count())
+                .select_from(event)
+                .where(event.c.unknown_cluster_id == cluster_id)
+            ).scalar()
+            if not int(remaining or 0):
+                conn.execute(
+                    delete(unknown_cluster).where(
+                        unknown_cluster.c.id == cluster_id
+                    )
+                )
+            else:
+                conn.execute(
+                    update(unknown_cluster)
+                    .where(unknown_cluster.c.id == cluster_id)
+                    .values(
+                        n_visits=max(1, int(source.n_visits or 0) - len(rows))
+                    )
+                )
+        return {"new_cluster_id": new_id, "events": len(rows)}
+
     def delete(
         self,
         cluster_id: int,

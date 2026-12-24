@@ -112,6 +112,7 @@ class _TrackState:
     # tracklet has no gallery evidence, so it is a stranger, not an ambiguous
     # match.
     detection_only: bool = False
+    liveness_rejected: bool = False
 
 
 class InferenceWorker(threading.Thread):
@@ -130,12 +131,14 @@ class InferenceWorker(threading.Thread):
         clock=time.monotonic,
         object_detector=None,
         rule_engine: Optional[RuleEngine] = None,
+        liveness_checker=None,
     ) -> None:
         super().__init__(name="vigil-inference", daemon=True)
         self._queue = queue
         self._config = config or VigilConfig()
         self._backend = backend
         self._object_detector = object_detector
+        self._liveness_checker = liveness_checker
         self._rule_engine = (
             rule_engine if rule_engine is not None else RuleEngine(self._config)
         )
@@ -234,9 +237,11 @@ class InferenceWorker(threading.Thread):
                     expires_at=0.0,
                 )
             )
-        for track in tracks:
-            state = self._state_for(frame, track)
-            vote = self._observe(frame, state, track)
+        track_states = [
+            (track, self._state_for(frame, track)) for track in tracks
+        ]
+        votes = self._observe_many(frame, track_states)
+        for (track, state), vote in zip(track_states, votes):
             label, kind = self._label(vote, state)
             items.append(
                 OverlayItem(
@@ -500,6 +505,10 @@ class InferenceWorker(threading.Thread):
         with self._process_lock:
             self._object_detector = detector
 
+    def set_liveness_checker(self, checker) -> None:
+        with self._process_lock:
+            self._liveness_checker = checker
+
     def _detect(
         self, frame: Frame, objects: Optional[List[ObjectDetection]] = None, detection_config=None
     ) -> List[Rect]:
@@ -553,32 +562,90 @@ class InferenceWorker(threading.Thread):
     def _observe(
         self, frame: Frame, state: _TrackState, track: Track
     ) -> Optional[ObservationVote]:
-        quality = assess_quality(frame.image, track.rect, self._face)
-        if quality.face_px < self._face.min_face_px_embed:
-            return None
-        if self._backend is None or not getattr(self._backend, "can_embed", False):
-            state.detection_only = True
-            return None
-        try:
-            embedding = self._backend.embed(frame.image, track.rect)
-        except Exception:
-            self._counters["errors"] += 1
-            log.exception("face embedding failed", extra={"event": "face.embed_failed"})
-            return None
-        if embedding is None:
-            return None
+        return self._observe_many(frame, [(track, state)])[0]
 
+    def _observe_many(
+        self, frame: Frame, track_states: List[Tuple[Track, _TrackState]]
+    ) -> List[Optional[ObservationVote]]:
+        votes: List[Optional[ObservationVote]] = [None] * len(track_states)
+        candidates = []
+        for index, (track, state) in enumerate(track_states):
+            quality = assess_quality(frame.image, track.rect, self._face)
+            if quality.face_px < self._face.min_face_px_embed:
+                continue
+            if self._backend is None or not getattr(self._backend, "can_embed", False):
+                state.detection_only = True
+                continue
+            if (
+                self._liveness_checker is not None
+                and getattr(self._liveness_checker, "available", False)
+            ):
+                try:
+                    liveness = self._liveness_checker.check(frame.image, track.rect)
+                except Exception:
+                    liveness = None
+                if liveness is not None and getattr(liveness, "live", None) is False:
+                    state.liveness_rejected = True
+                    continue
+            candidates.append((index, track, state, quality))
+        if not candidates:
+            return votes
+
+        embeddings: List[Optional[np.ndarray]] = [None] * len(candidates)
+        batch = getattr(self._backend, "embed_batch", None)
+        if callable(batch):
+            try:
+                raw = batch(
+                    frame.image, [track.rect for _index, track, _state, _q in candidates]
+                )
+                if raw is not None:
+                    values = list(raw)
+                    for position in range(min(len(values), len(embeddings))):
+                        embeddings[position] = values[position]
+            except Exception:
+                self._counters["errors"] += 1
+                log.exception(
+                    "face batch embedding failed",
+                    extra={"event": "face.embed_failed"},
+                )
+                for position, (_index, track, _state, _quality) in enumerate(candidates):
+                    try:
+                        embeddings[position] = self._backend.embed(
+                            frame.image, track.rect
+                        )
+                    except Exception:
+                        embeddings[position] = None
+        else:
+            for position, (_index, track, _state, _quality) in enumerate(candidates):
+                try:
+                    embeddings[position] = self._backend.embed(frame.image, track.rect)
+                except Exception:
+                    self._counters["errors"] += 1
+                    log.exception(
+                        "face embedding failed",
+                        extra={"event": "face.embed_failed"},
+                    )
+                    embeddings[position] = None
+
+        for (index, _track, state, quality), embedding in zip(candidates, embeddings):
+            if embedding is None:
+                continue
+            vote = self._record_embedding(frame, state, quality, embedding)
+            votes[index] = vote
+        return votes
+
+    def _record_embedding(
+        self, frame: Frame, state: _TrackState, quality, embedding
+    ) -> ObservationVote:
         scores = self._gallery.score(embedding, self._face.gallery_score)
         vote = decide_observation(scores, self._face)
         weight = float(quality.face_px * quality.face_px) * max(
             0.0, float(quality.score)
         )
         vote.weight = max(weight, 1e-6)
-
         state.votes.append(vote)
         state.votes.sort(key=lambda item: item.weight, reverse=True)
         del state.votes[self._face.best_k :]
-
         if weight > state.best_weight:
             state.best_weight = weight
             state.best_image = frame.image
@@ -589,6 +656,8 @@ class InferenceWorker(threading.Thread):
         self, vote: Optional[ObservationVote], state: _TrackState
     ) -> Tuple[str, str]:
         if vote is None:
+            if state.liveness_rejected:
+                return "Check liveness", Decision.UNCERTAIN
             if state.detection_only:
                 return "Unknown", Decision.UNKNOWN
             return "Face", Decision.UNCERTAIN
