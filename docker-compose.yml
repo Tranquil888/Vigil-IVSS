@@ -1,0 +1,27 @@
+services:
+  vigil:
+    build:
+      context: .
+      args:
+        VIGIL_EXTRAS: ""
+    image: vigil:local
+    restart: unless-stopped
+    ports:
+      # Loopback-only by default. Use a TLS reverse proxy before LAN exposure.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./config:/config
+      - ./data:/data
+      - ./media:/media:ro
+    environment:
+      VIGIL_CONFIG: /config/config.toml
+      VIGIL_DATA_DIR: /data
+      # First run: either run `docker compose run --rm vigil vigil setup ...`
+      # or set a one-time setup token before opening the web UI from the host.
+      VIGIL__API__SETUP_TOKEN: ${VIGIL_SETUP_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

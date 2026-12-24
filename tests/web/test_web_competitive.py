@@ -433,6 +433,42 @@ def test_config_api_redacts_secrets_applies_and_rolls_back(tmp_path):
         close_env(context, server)
 
 
+def test_notification_channel_secrets_are_vaulted_and_masked(tmp_path):
+    cfg_kwargs = {
+        "notifications": {
+            "channels": [
+                {
+                    "id": "hook",
+                    "type": "webhook",
+                    "url": "https://example.test/hook",
+                    "secret": "s3cr3t-hook-value",
+                }
+            ]
+        }
+    }
+    client, context, server, cfg, config_path = make_env(tmp_path, **cfg_kwargs)
+    try:
+        setup_admin(client)
+        csrf = client.cookies["vigil_csrf"]
+        status, _, body = client.get("/api/config")
+        assert status == 200
+        assert b"s3cr3t-hook-value" not in body
+        data = json.loads(body)
+        assert data["notifications"]["channels"][0]["secret"] == "***"
+        assert "vault:channel:hook:secret" in data["toml"]
+        status, _, body = client.post(
+            "/api/config",
+            json_body={"toml": data["toml"]},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200, body
+        assert context.config.notifications.channels[0].secret == "s3cr3t-hook-value"
+        # The file itself must not hold the plaintext secret.
+        assert "s3cr3t-hook-value" not in config_path.read_text(encoding="utf-8")
+    finally:
+        close_env(context, server)
+
+
 def test_people_photo_upload_camera_api_and_diagnostics(tmp_path):
     client, context, server, cfg, config_path = make_env(tmp_path)
     try:

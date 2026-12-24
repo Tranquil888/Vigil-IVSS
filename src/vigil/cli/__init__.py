@@ -98,6 +98,15 @@ def build_parser() -> argparse.ArgumentParser:
     config_sub.add_parser(
         "migrate", parents=[common], help="back up and migrate config to schema 2"
     )
+    sizing = sub.add_parser(
+        "sizing", parents=[common], help="estimate recording storage needs"
+    )
+    sizing.add_argument("--cameras", type=int, required=True)
+    sizing.add_argument("--bitrate-mbps", type=float, required=True)
+    sizing.add_argument("--days", type=float, required=True)
+    sizing.add_argument("--audio-bitrate-mbps", type=float, default=0.0)
+    sizing.add_argument("--overhead-pct", type=float, default=0.0)
+    sizing.add_argument("--json", action="store_true")
     export_cmd = config_sub.add_parser(
         "export", parents=[common], help="export effective config"
     )
@@ -201,6 +210,10 @@ def main(
         from .setup import run_setup
 
         return run_setup(args)
+    if command == "sizing":
+        from .sizing import cmd_sizing
+
+        return cmd_sizing(args)
 
     if command == "serve":
         from ..server import run_server

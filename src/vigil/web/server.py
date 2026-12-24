@@ -95,6 +95,7 @@ class Response:
     file_range: Optional[Tuple[int, int]] = None
     file_size: int = 0
     attachment: Optional[str] = None
+    delete_after: bool = False
     stream: Optional[Callable[[Any, bool], None]] = None
 
 
@@ -202,12 +203,18 @@ def _mask_config_dict(data: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(channel, dict):
             continue
         for name in _SECRET_FIELDS:
-            if channel.get(name):
+            value = channel.get(name)
+            if value and not str(value).startswith("vault:"):
                 channel[name] = MASKED_SECRET
         headers = channel.get("headers")
         if isinstance(headers, dict):
             for key in list(headers):
-                if any(token in str(key).lower() for token in ("auth", "token", "key", "secret")):
+                value = headers[key]
+                if (
+                    any(token in str(key).lower() for token in ("auth", "token", "key", "secret"))
+                    and value
+                    and not str(value).startswith("vault:")
+                ):
                     headers[key] = MASKED_SECRET
     return masked
 
@@ -334,6 +341,7 @@ class WebApp:
             ("GET", r"/api/diagnostics", "diagnostics.view", self._api_diagnostics),
             ("GET", r"/api/metrics", "diagnostics.view", self._api_metrics),
             ("GET", r"/metrics", "diagnostics.view", self._api_metrics),
+            ("GET", r"/api/sizing", "live.view", self._api_sizing),
             ("GET", r"/api/config", "settings.view", self._api_config_get),
             ("POST", r"/api/config", "settings.edit", self._api_config_save),
             ("POST", r"/api/config/validate", "settings.edit", self._api_config_validate),
@@ -1220,6 +1228,11 @@ class WebApp:
         target = self.config_path or getattr(self.context, "config_path", None) or default_config_path()
         target = Path(target)
         previous_bytes = target.read_bytes() if target.exists() else None
+        live_config = getattr(self.context, "config", self.config)
+        try:
+            previous_model = live_config.model_copy(deep=True)
+        except Exception:
+            previous_model = None
         try:
             save_config(target, candidate, secrets=self.context.secrets)
             reload_fn = getattr(self.context, "reload_config", None)
@@ -1246,6 +1259,11 @@ class WebApp:
                 reload_fn = getattr(self.context, "reload_config", None)
                 if callable(reload_fn) and target.exists():
                     reload_fn(target)
+                elif previous_model is not None:
+                    for field_name in previous_model.model_fields:
+                        if field_name in ("schema", "include"):
+                            continue
+                        setattr(live_config, field_name, getattr(previous_model, field_name))
             except Exception:
                 log.exception("config rollback failed", extra={"event": "web.config_rollback_failed"})
             raise HTTPError(400, _safe_error("could not apply config: %s" % err))
@@ -1937,9 +1955,11 @@ class WebApp:
             detail={"start": start, "end": end, "redact": redact, "segments": result.get("segments")},
         )
         return Response(
-            body=target.read_bytes(),
+            file=target,
+            file_size=target.stat().st_size,
             content_type="video/mp4",
-            headers={"Content-Disposition": attachment_header("vigil-%s.mp4" % camera)},
+            attachment="vigil-%s.mp4" % camera,
+            delete_after=True,
         )
 
     def _api_snapshot(self, request, match, principal) -> Response:
@@ -2040,6 +2060,27 @@ class WebApp:
         ]
         return Response(body="\n".join(lines) + "\n", content_type="text/plain; version=0.0.4; charset=utf-8")
 
+    def _api_sizing(self, request, match, principal) -> Response:
+        from ..sizing import estimate
+
+        try:
+            cameras = int(request.query_one("cameras", "4") or 4)
+            bitrate = float(request.query_one("bitrate_mbps", "2") or 2)
+            days = float(request.query_one("days", "30") or 30)
+        except ValueError as err:
+            raise HTTPError(400, "cameras, bitrate_mbps and days must be numbers") from err
+        if cameras < 0 or bitrate < 0 or days < 0:
+            raise HTTPError(400, "sizing inputs must not be negative")
+        return _json_response(
+            estimate(
+                cameras,
+                bitrate,
+                days,
+                audio_bitrate_mbps=float(request.query_one("audio_bitrate_mbps", "0") or 0),
+                overhead_pct=float(request.query_one("overhead_pct", "0") or 0),
+            )
+        )
+
     def _api_config_get(self, request, match, principal) -> Response:
         data = _mask_config_dict(
             self.config.model_dump(mode="json", exclude_none=True)
@@ -2050,6 +2091,22 @@ class WebApp:
         data["toml"] = self._safe_config_toml()
         data["config_path"] = str(self.config_path or "")
         return _json_response(data)
+
+    @staticmethod
+    def _check_resolved_channel_secrets(candidate: VigilConfig) -> None:
+        missing = []
+        for channel in candidate.notifications.channels:
+            for field_name in _SECRET_FIELDS:
+                value = getattr(channel, field_name, "")
+                if isinstance(value, str) and value.startswith("vault:"):
+                    missing.append(
+                        "%s.%s" % (channel.id or channel.type, field_name)
+                    )
+        if missing:
+            raise HTTPError(
+                400,
+                "no stored notification secret for: %s" % ", ".join(missing),
+            )
 
     def _parse_config_text(self, text: str) -> VigilConfig:
         if not isinstance(text, str) or not text.strip():
@@ -2080,6 +2137,7 @@ class WebApp:
         missing = [camera.id for camera in check.cameras if camera.source == "vault"]
         if missing:
             raise HTTPError(400, "no stored secret for camera(s): %s" % ", ".join(missing))
+        self._check_resolved_channel_secrets(check)
         return candidate
 
     def _api_config_validate(self, request, match, principal) -> Response:
@@ -2121,6 +2179,7 @@ class WebApp:
             missing = [camera.id for camera in check.cameras if camera.source == "vault"]
             if missing:
                 raise HTTPError(400, "no stored secret for camera(s): %s" % ", ".join(missing))
+            self._check_resolved_channel_secrets(check)
         else:
             candidate = self._parse_config_text(str(text or ""))
         previous = self.config.model_copy(deep=True)
@@ -2353,6 +2412,11 @@ class _Handler(BaseHTTPRequestHandler):
                     for chunk in iter_file_range(path, start, end):
                         self.wfile.write(chunk)
                 except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+            if response.delete_after:
+                try:
+                    path.unlink()
+                except OSError:
                     pass
             return
         body = response.body

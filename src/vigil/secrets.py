@@ -333,8 +333,27 @@ class SecretStore:
         return sorted(self._entries)
 
 
+CHANNEL_SECRET_FIELDS = (
+    "secret",
+    "smtp_password",
+    "mqtt_password",
+    "ntfy_token",
+    "telegram_token",
+)
+CHANNEL_VAULT_PREFIX = "vault:"
+
+
+def _channel_key(index: int, channel, field_name: str) -> str:
+    identity = channel.id or ("channel-%d" % index)
+    return "channel:%s:%s" % (identity, field_name)
+
+
 def resolve_camera_sources(config: VigilConfig, store: SecretStore) -> int:
-    """Replace ``vault`` sources with their decrypted value, in place."""
+    """Replace ``vault`` sources with their decrypted value, in place.
+
+    Also resolves vault references in notification-channel secret fields. The
+    return value counts resolved camera sources for backwards compatibility.
+    """
     resolved = 0
     for camera in config.cameras:
         if camera.source != VAULT_SOURCE:
@@ -348,7 +367,38 @@ def resolve_camera_sources(config: VigilConfig, store: SecretStore) -> int:
             continue
         camera.source = secret
         resolved += 1
+    for index, channel in enumerate(config.notifications.channels):
+        for field_name in CHANNEL_SECRET_FIELDS:
+            value = getattr(channel, field_name, "")
+            if not isinstance(value, str) or not value.startswith(CHANNEL_VAULT_PREFIX):
+                continue
+            key = value[len(CHANNEL_VAULT_PREFIX) :]
+            secret = store.get(key)
+            if not secret:
+                log.warning(
+                    "no stored notification secret for channel %s",
+                    channel.id or index,
+                    extra={"event": "secrets.missing_channel"},
+                )
+                continue
+            setattr(channel, field_name, secret)
     return resolved
+
+
+def protect_channel_secrets(config: VigilConfig, store: SecretStore) -> int:
+    protected = 0
+    for index, channel in enumerate(config.notifications.channels):
+        for field_name in CHANNEL_SECRET_FIELDS:
+            value = getattr(channel, field_name, "")
+            if not value or not isinstance(value, str):
+                continue
+            if value.startswith(CHANNEL_VAULT_PREFIX) or value == "***":
+                continue
+            key = _channel_key(index, channel, field_name)
+            store.set(key, value)
+            setattr(channel, field_name, CHANNEL_VAULT_PREFIX + key)
+            protected += 1
+    return protected
 
 
 def protect_camera_sources(config: VigilConfig, store: SecretStore) -> int:
@@ -373,4 +423,5 @@ def protected_config(config: VigilConfig, store: SecretStore) -> VigilConfig:
     """A deep copy safe to serialize, with every secret moved to the store."""
     copy = config.model_copy(deep=True)
     protect_camera_sources(copy, store)
+    protect_channel_secrets(copy, store)
     return copy

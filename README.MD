@@ -24,18 +24,23 @@
 
 Vigil watches a few cameras on one machine, recognizes people you have enrolled, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no account, no cloud service, and no network call after the model files are downloaded.
 
-Version 2.3.0 adds the optional InsightFace second recognition backend (SCRFD + ArcFace `buffalo_s`, 512-d), model-aware thresholds and storage, verified model pack fetching with license notices, live backend switching, multi-stream capacity tooling, and held-out false-positive/known-unknown validation. See [CHANGELOG.md](CHANGELOG.md) for the full list.
+Version 2.3.0 adds the optional InsightFace second recognition backend (SCRFD + ArcFace `buffalo_s`, 512-d), model-aware thresholds and storage, verified model pack fetching with license notices, live backend switching, multi-stream capacity tooling, and held-out false-positive/known-unknown validation. The competitive-plan workstreams add independent recording/retention/clip export, a local web UI/REST API with auth/RBAC/audit, ONVIF discovery/PTZ, notification channels, optional object detection/rules, batch embeddings, DSR/privacy tooling and compliance templates. See [CHANGELOG.md](CHANGELOG.md), [docs/compliance](docs/compliance/README.md) and [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Highlights
 
-- Live grid and single-camera views with draggable dividers, a Columns selector, and a visible placeholder grid when no camera is enabled.
-- Motion-gated face detection with dlib CNN/HOG or optional InsightFace SCRFD, dlib ResNet or InsightFace ArcFace embeddings, tracklet voting, and unknown visitor grouping.
-- People gallery with square face avatars, photo import, per-person thresholds, notification and watchlist flags, and custom roles managed from the UI or CLI.
-- Events log with camera, type, person, zone, score, snapshot preview, alerts-only filter, and CSV export.
-- Headless Linux server mode with systemd install, CLI management, and no Qt requirement.
-- Local storage and private secrets: SQLite in WAL mode, DPAPI on Windows, Fernet on POSIX
-- Optional InsightFace backend with lightweight SCRFD + ArcFace (`buffalo_s`, 512-d) alongside dlib, model-aware thresholds, and measured multi-stream performance on mid-range GPUs.
-- Diagnostics page and `vigil doctor` report for backend, models, queues, threads, and database counts.
+- Live grid and single-camera views in Qt and a responsive local web UI with MJPEG snapshots/live view, playback timeline, events, people/unknown-cluster review, cameras, settings, notifications, diagnostics, users/audit, backups and licenses.
+- Independent per-camera recording workers (system FFmpeg stream copy, optional PyAV, honest OpenCV re-encode fallback), 10 s segments, continuous/motion/event retention days, disk quotas/free-space emergency deletion, clip export and face-blur redaction.
+- Motion-gated face detection with dlib CNN/HOG or optional InsightFace SCRFD, dlib ResNet or InsightFace ArcFace embeddings, tracklet voting, batch embedding, and unknown visitor grouping/review.
+- Optional license-gated ONNX object detection with person-gated faces and zone/enter/leave/loiter/line/count rules.
+- ONVIF WS-Discovery, Digest-authenticated profile selection/stream resolution and basic PTZ controls; RTSP/HTTP/file/webcam and `{stream}`/main/sub/third stream selection.
+- Notification channels: SMTP, webhook with HMAC, MQTT (optional paho/HA discovery), ntfy, Telegram; retries, cooldown, quiet hours, routing filters/rules and delivery log.
+- Local auth/RBAC: first-run admin setup, scrypt password hashes, HttpOnly SameSite sessions, CSRF, login lockout, API keys/scopes, admin/operator/viewer permissions, audit log; face recognition off by default for new installs via `vigil setup`.
+- People gallery with square face avatars, photo import, per-person thresholds, notification and watchlist flags, custom roles, DSR export/delete and unknown cluster management.
+- Events log with camera, type, person, zone, score, snapshot preview, alerts-only filter, CSV export and filtered deletion.
+- Headless Linux server mode with systemd install, Docker/compose, macOS experimental script, CLI management, and no Qt requirement.
+- Local storage and private secrets: SQLite in WAL mode, DPAPI on Windows, Fernet on POSIX, optional embedding encryption at rest.
+- Diagnostics page and `vigil doctor --json` for backend/providers, models/licenses, recording/storage/disk, ports, config warnings, queues, threads and database counts.
+- Python 3.12-3.14 supported; dlib prefers the CC0 5-point landmark model with legacy 68-point fallback; no model weights or NVIDIA runtime DLLs are bundled by default.
 
 ## Screenshots
 
@@ -55,9 +60,24 @@ Settings edits the TOML configuration in place. Most changes apply without a res
 
 ## Quick start
 
-Requirements: Windows 11 desktop, or a headless Ubuntu 22.04/24.04/26.04 or Debian 12/13 server. Python 3.9 or 3.12 on Windows. A webcam, RTSP stream, or video file. An NVIDIA GPU is optional.
+Requirements: Windows 10/11, or a headless Ubuntu 22.04/24.04/26.04 or Debian 12/13 server (x86_64 or arm64 Docker). Python **3.12, 3.13 or 3.14** (3.9/3.10 are no longer supported; 2.3.0 was the last release advertising 3.9). A webcam, RTSP/ONVIF stream, or video file. An NVIDIA GPU is optional.
 
-On Windows:
+### Easiest start: headless web UI
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[gui,dev]"
+.\.venv\Scripts\python.exe -m vigil.cli setup --config "$env:APPDATA\Vigil\config.toml"
+.\.venv\Scripts\vigil.exe serve --config "$env:APPDATA\Vigil\config.toml"
+```
+
+`vigil setup` creates the administrator account, enables the local web server
+(loopback by default) and keeps biometric face recognition **off** unless you
+pass `--accept-face-biometrics` or answer yes explicitly. Open
+`http://127.0.0.1:8080` to add a camera, record, play back, review events and
+people, edit settings and export clips. `vigil serve` is Qt-free.
+
+### Desktop on Windows
 
 ```powershell
 .\scripts\setup_env.ps1
@@ -65,7 +85,7 @@ On Windows:
 ```
 
 The setup script creates `.venv`, installs the project with `gui` and `dev`
-extras, and downloads the three dlib model files. Pass `-SkipModels` if you
+extras, and downloads the dlib model files (5-point landmark preferred). Pass `-SkipModels` if you
 manage models yourself. To include the optional InsightFace backend and its
 `buffalo_s` pack, accept the non-commercial InsightFace model terms explicitly:
 
@@ -102,16 +122,28 @@ python -m venv .venv
 .\.venv\Scripts\vigil-gui.exe
 ```
 
-The headless server install, systemd unit, CLI commands, and Linux compatibility table are in [docs/linux-server.md](docs/linux-server.md). On a server, run `vigil serve`, `vigil doctor`, `vigil config validate`, and management commands such as `vigil roles ...`, `vigil people ...`, and `vigil events ...`.
+The headless server install, systemd unit, CLI commands, Docker images and Linux compatibility table are in [docs/linux-server.md](docs/linux-server.md). On a server, run `vigil serve`, `vigil doctor --json`, `vigil config validate`, `vigil licenses --json`, and management commands such as `vigil roles ...`, `vigil people ...` (including `people export` and privacy `people delete --delete-events --delete-snapshots --yes`), `vigil events delete ...`, `vigil clusters ...`, and `vigil models list/verify/fetch`.
+
+Docker (non-root, loopback port by default):
+
+```powershell
+docker compose up --build -d
+# First run: create the admin interactively (or set VIGIL_SETUP_TOKEN and use /setup)
+docker compose run --rm vigil vigil setup --config /config/config.toml
+# open http://127.0.0.1:8080; volumes ./config ./data ./media
+```
 
 Data and configuration live outside the repository:
 
 | Path | Contents |
 |---|---|
-| `%APPDATA%\Vigil\config.toml` | Configuration written by Settings |
-| `%LOCALAPPDATA%\Vigil\vigil.db` | SQLite events, people, embeddings, clusters |
+| `%APPDATA%\Vigil\config.toml` | Configuration written by Settings (schema 2 TOML) |
+| `%LOCALAPPDATA%\Vigil\vigil.db` | SQLite events, people, embeddings, clusters, recordings index, users, sessions, API keys, audit |
 | `%LOCALAPPDATA%\Vigil\models\` | dlib model files and optional `insightface\<pack>\` models |
 | `%LOCALAPPDATA%\Vigil\snapshots\` | Event snapshots |
+| `%LOCALAPPDATA%\Vigil\recordings\` | Recording segments (configurable `record.dir`) |
+| `%LOCALAPPDATA%\Vigil\backups\` | SQLite backups |
+| `%LOCALAPPDATA%\Vigil\cache\segments\` | In-progress recording cache |
 
 Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move the data directory. On Linux the defaults follow XDG paths. See [docs/linux-server.md](docs/linux-server.md) and [docs/architecture.md](docs/architecture.md).
 
@@ -119,12 +151,17 @@ Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move th
 
 - [Architecture](docs/architecture.md): thread model, queues, database, and failure behavior.
 - [Calibration](docs/calibration.md): how to measure and choose recognition thresholds.
-- [Models](docs/models.md): dlib model files, optional InsightFace packs, and fallback behavior.
+- [Models](docs/models.md): dlib model files (5-point preferred), optional InsightFace packs, and fallback behavior.
 - [InsightFace](docs/insightface.md): second recognition backend, model choice, calibration, and benchmarks.
 - [Latency](docs/latency.md): the display path budget and how it is tested.
 - [Performance review](docs/performance-review.md): hot-path measurements, settings audit, and limits.
+- [Benchmarks](docs/benchmarks.md): reproducible harness commands and honest scale status.
+- [Hardware sizing](docs/hardware-sizing.md): storage calculator formula and starting points.
+- [Dependencies](docs/dependencies.md) and [Platforms](docs/platforms.md): Python 3.12-3.14, extras, providers, OS matrix.
+- [Compliance starter pack](docs/compliance/README.md): notices, DPIA/RoPA, retention, DSR, incident response (**not legal advice**).
+- [Comparisons](docs/comparisons/README.md): working feature comparison table.
 - [Linux server](docs/linux-server.md): Ubuntu/Debian install, systemd, and CLI.
-- [Packaging](docs/packaging.md): PyInstaller bundle, portable zip, installer, and release checks.
+- [Packaging](docs/packaging.md): PyInstaller bundle, portable zip, installer, Docker and release checks.
 - [Design](docs/DESIGN.md): interface rules for the desktop console.
 
 ## Development
@@ -132,9 +169,14 @@ Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move th
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe tools\core_benchmark.py
+.\.venv\Scripts\python.exe tools\scale_benchmark.py --cameras 2 --seconds 5 --json
+.\.venv\Scripts\python.exe scripts\license_check.py
+.\.venv\Scripts\python.exe scripts\generate_sbom.py --output dist\vigil.sbom.cdx.json
 ```
 
-The test suite covers configuration, queues, SQLite storage, capture backoff, motion zones, tracking, decisions, unknown grouping, the pipeline, notifier behavior, GUI pages, live config apply, and the display latency invariant. GUI tests use `QT_QPA_PLATFORM=offscreen` when no display is present. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and pull request guidelines.
+The test suite covers configuration v2, queues, SQLite v6 storage, capture backoff, motion zones, tracking, decisions, unknown grouping, recording/storage/clip export, ONVIF, web auth/RBAC/CSRF/media ranges, notifications, objects/rules, batch embeddings, privacy/DSR, the pipeline, GUI pages, live config apply, and the display latency invariant. GUI tests use `QT_QPA_PLATFORM=offscreen` when no display is present. Recordings use system FFmpeg/PyAV stream copy when available and fall back to OpenCV re-encode with explicit status; no FFmpeg/PyAV is required to run the core app. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and pull request guidelines.
+
+Security: the web server binds loopback by default; keep it behind a TLS reverse proxy before LAN exposure. Secrets are stored in the platform vault; API responses and UI exclude passwords/tokens/embeddings. See [SECURITY.md](SECURITY.md) for the threat model.
 
 Build a local bundle:
 

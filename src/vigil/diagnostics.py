@@ -7,6 +7,7 @@ it is safe to call from the GUI thread while the pipeline runs.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -19,7 +20,16 @@ from .analysis.backend import (
     SHAPE_MODEL,
     resolve_shape_model,
 )
-from .paths import db_path, models_for, people_dir, snapshots_dir
+from .licenses import model_notices
+from .paths import (
+    backups_dir,
+    cache_dir,
+    db_path,
+    models_for,
+    people_dir,
+    recordings_dir,
+    snapshots_dir,
+)
 
 
 def _model_state(directory: Path, config=None) -> Dict[str, bool]:
@@ -106,6 +116,11 @@ def build_report(context) -> Dict[str, Any]:
             "snapshots": str(snapshots_dir(config, data_path))
             if config is not None
             else "",
+            "recordings": str(recordings_dir(config, data_path))
+            if config is not None
+            else "",
+            "cache": str(cache_dir(config, data_path)) if config is not None else "",
+            "backups": str(backups_dir(config, data_path)) if config is not None else "",
         },
         "models": _model_state(models, config),
         "backend": {
@@ -135,7 +150,44 @@ def build_report(context) -> Dict[str, Any]:
         },
         "config": {},
         "runtime": {},
+        "providers": {},
+        "disk": {},
+        "ports": {},
+        "licenses": {
+            "bundle": "THIRD_PARTY_LICENSES.md",
+            "models": model_notices(),
+        },
+        "recording": {},
+        "storage": {},
+        "web": {},
+        "config_warnings": [],
     }
+
+    recordings = getattr(context, "recordings", None)
+    storage = getattr(context, "storage_manager", None)
+    if recordings is not None and hasattr(recordings, "status"):
+        try:
+            report["recording"] = recordings.status()
+        except Exception as err:
+            report["recording"] = {"error": str(err)}
+    if storage is not None and hasattr(storage, "stats"):
+        try:
+            report["storage"] = storage.stats()
+        except Exception as err:
+            report["storage"] = {"error": str(err)}
+    web = getattr(context, "web", None)
+    if web is not None:
+        report["web"] = {
+            "running": True,
+            "url": getattr(web, "url", ""),
+            "error": getattr(web, "error", None),
+        }
+    else:
+        report["web"] = {
+            "running": False,
+            "url": "",
+            "error": getattr(context, "web_error", None),
+        }
 
     if config is not None:
         report["config"] = {
@@ -151,7 +203,89 @@ def build_report(context) -> Dict[str, Any]:
             "record_enabled": config.record.enabled,
             "api_enabled": config.api.enabled,
             "detection_enabled": config.detection.enabled,
+            "liveness_enabled": config.liveness.enabled,
+            "face_encryption": config.privacy.encrypt_embeddings,
         }
+        report["providers"] = {
+            "face": {
+                "detector": getattr(status, "detector", None),
+                "provider": getattr(status, "provider", None),
+                "model": getattr(status, "model", None),
+                "cuda": getattr(status, "cuda", None),
+            },
+            "objects": report.get("objects") or {},
+            "liveness": (
+                getattr(getattr(context, "liveness_checker", None), "status", None)
+                or {"enabled": config.liveness.enabled, "available": False}
+            ),
+            "video_decode": {
+                "configured": config.hardware.decode,
+                "recording_backend": report["recording"].get("mode")
+                if isinstance(report.get("recording"), dict)
+                else None,
+            },
+        }
+        data_root = data_path if data_path.exists() else data_path.parent
+        try:
+            usage = shutil.disk_usage(str(data_root))
+            report["disk"] = {
+                "path": str(data_root),
+                "total_gb": round(usage.total / 1e9, 2),
+                "free_gb": round(usage.free / 1e9, 2),
+                "used_pct": round(100.0 * usage.used / usage.total, 1)
+                if usage.total
+                else 0.0,
+            }
+        except OSError as err:
+            report["disk"] = {"error": str(err)}
+        listen = str(config.api.listen or "")
+        host, _, port = listen.rpartition(":")
+        report["ports"] = {
+            "api_listen": listen,
+            "host": host.strip("[]"),
+            "port": int(port) if port.isdigit() else None,
+            "tls": bool(config.api.tls_cert),
+            "loopback_only": host.strip("[]") in ("127.0.0.1", "::1", "localhost"),
+        }
+        warnings = []
+        host_text = host.strip("[]")
+        if config.api.enabled and not config.api.tls_cert and host_text not in (
+            "127.0.0.1",
+            "::1",
+            "localhost",
+        ):
+            warnings.append(
+                "api.listen is not loopback and TLS is not configured; use a TLS reverse proxy"
+            )
+        if config.record.enabled:
+            mode = (
+                report["recording"].get("mode")
+                if isinstance(report.get("recording"), dict)
+                else ""
+            )
+            if mode == "opencv_reencode":
+                warnings.append(
+                    "recording is using OpenCV re-encode fallback (no FFmpeg/PyAV); install a stream-copy backend"
+                )
+            if mode == "unavailable":
+                warnings.append("recording is enabled but no recording backend is available")
+            if config.record.min_free_gb <= 0:
+                warnings.append("record.min_free_gb is 0; disk-full emergency deletion is disabled")
+        if config.detection.enabled and not report["objects"].get("available"):
+            warnings.append(
+                "object detection is enabled but unavailable: %s"
+                % report["objects"].get("reason", "missing model")
+            )
+        if config.liveness.enabled and not report["providers"]["liveness"].get("available"):
+            warnings.append(
+                "liveness is enabled but unavailable: %s"
+                % report["providers"]["liveness"].get("reason", "missing model")
+            )
+        if config.face.detector != "none":
+            warnings.append(
+                "face recognition is enabled; confirm explicit opt-in, signage, lawful basis and retention"
+            )
+        report["config_warnings"] = warnings
 
     stats = getattr(context, "stats", None)
     if callable(stats):
@@ -235,6 +369,46 @@ def format_report(report: Dict[str, Any]) -> str:
                 _fmt(config.get("motion_enabled")),
             )
         )
+
+    web = report.get("web") or {}
+    if web:
+        lines.append("")
+        lines.append("Web/API")
+        lines.append("  running    %s" % _fmt(web.get("running")))
+        lines.append("  url        %s" % _fmt(web.get("url") or "not running"))
+        if web.get("error"):
+            lines.append("  error      %s" % _fmt(web.get("error")))
+    disk = report.get("disk") or {}
+    if disk and not disk.get("error"):
+        lines.append("")
+        lines.append("Disk")
+        lines.append(
+            "  %s: %.1f GB free of %.1f GB (%.0f%% used)"
+            % (
+                disk.get("path"),
+                float(disk.get("free_gb") or 0),
+                float(disk.get("total_gb") or 0),
+                float(disk.get("used_pct") or 0),
+            )
+        )
+    recording = report.get("recording") or {}
+    if recording:
+        lines.append("")
+        lines.append("Recording")
+        lines.append(
+            "  backend %s, segments %s, bytes %s"
+            % (
+                _fmt(recording.get("mode")),
+                _fmt(recording.get("segments")),
+                _fmt(recording.get("bytes")),
+            )
+        )
+    warnings = report.get("config_warnings") or []
+    if warnings:
+        lines.append("")
+        lines.append("Config warnings")
+        for warning in warnings:
+            lines.append("  - %s" % warning)
 
     runtime = report.get("runtime") or {}
     if runtime:

@@ -1,0 +1,14 @@
+.git
+.venv
+dlib-env
+models
+data
+build
+dist
+test-dataset
+docs/images
+__pycache__
+*.pyc
+*.db
+*.log
+superpowers

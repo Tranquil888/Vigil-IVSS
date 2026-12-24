@@ -142,8 +142,15 @@ event_cooldown_s = 5
 channels = []
 
 [privacy]
-encrypt_embeddings = false
+encrypt_embeddings = false   # next-launch; key is stored in the secret vault
 blur_export_default = false
+
+[liveness]
+enabled = false              # optional; no liveness weights are bundled
+model = ""
+model_path = ""
+threshold = 0.5
+provider = "auto"
 
 [backup]
 enabled = false

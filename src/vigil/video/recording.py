@@ -141,19 +141,6 @@ def _safe_camera_id(camera_id: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]+", "_", str(camera_id))
 
 
-def _resolve_recording_source(camera: CameraConfig, record_config: RecordConfig) -> str:
-    source = camera.source
-    # Stream URL helper is on VigilConfig; callers pass the resolved source
-    # for normal RTSP/file sources. Camera streams are honoured by manager.
-    if source.lower().startswith("onvif://"):
-        from ..onvif import resolve_onvif_source
-
-        return resolve_onvif_source(
-            source, stream=record_config.rtsp_transport
-        )
-    return source
-
-
 def _target_from_camera(config: VigilConfig, camera: CameraConfig) -> str:
     url = config.stream_url(camera, "record")
     if url.lower().startswith("onvif://"):

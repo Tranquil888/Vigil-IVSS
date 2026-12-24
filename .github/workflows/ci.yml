@@ -31,6 +31,22 @@ jobs:
             dist/vigil.sbom.cdx.json
             THIRD_PARTY_LICENSES.md
 
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build headless image
+        run: docker build -t vigil:test .
+      - name: Smoke test container health endpoint
+        run: |
+          docker run -d --name vigil-smoke -p 127.0.0.1:8080:8080 -e VIGIL_CONFIG=/config/config.toml -e VIGIL_DATA_DIR=/data vigil:test
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8080/api/health; then break; fi
+            sleep 1
+          done
+          docker logs vigil-smoke
+          docker rm -f vigil-smoke
+
   cpu-tests:
     runs-on: windows-latest
     strategy:
