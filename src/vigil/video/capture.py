@@ -178,6 +178,11 @@ class CameraSupervisor(threading.Thread):
             self._preroll_s, inference_config.analysis_fps
         )
         self._gate_was_open = False
+        self._decode_status = {
+            "requested": "auto",
+            "actual": "unknown",
+            "reason": "camera not opened yet",
+        }
         self._preroll_sent = 0
         self._backoff = BackoffPolicy(
             capture_config.backoff_initial_s,
@@ -252,6 +257,15 @@ class CameraSupervisor(threading.Thread):
                 attempt += 1
                 continue
 
+            try:
+                hardware = getattr(source, "hardware_acceleration", None)
+                if callable(hardware):
+                    status = hardware()
+                    if isinstance(status, dict):
+                        with self._state_lock:
+                            self._decode_status = dict(status)
+            except Exception:
+                pass
             self._set_state(CameraState.STREAMING)
             attempt = 0
             if self._reconnects:
@@ -425,4 +439,5 @@ class CameraSupervisor(threading.Thread):
             "motion_sent": self._motion_sent,
             "preroll_sent": self._preroll_sent,
             "last_frame_at": self._last_frame_at,
+            "decode": dict(self._decode_status),
         }

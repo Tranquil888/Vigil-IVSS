@@ -5,7 +5,7 @@
 <p><strong>Local camera surveillance with face recognition that keeps the live view responsive.</strong></p>
 
 <p>
-  <img alt="Version 3.0.0" src="https://img.shields.io/badge/version-3.0.0-34D058?style=flat-square&labelColor=15181B">
+  <img alt="Version 3.1.0" src="https://img.shields.io/badge/version-3.1.0-34D058?style=flat-square&labelColor=15181B">
   <img alt="Python 3.12 to 3.14" src="https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-2E3337?style=flat-square&labelColor=15181B">
   <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2E3337?style=flat-square&labelColor=15181B">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-34D058?style=flat-square&labelColor=15181B"></a>
@@ -24,7 +24,7 @@
 
 Vigil watches a few cameras on one machine, recognizes people you have enrolled, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no account, no cloud service, and no network call after the model files are downloaded.
 
-Version 3.0.0 is the NVR/API milestone: it keeps the InsightFace backend and adds independent recording/retention/clip export, a local web UI/REST API with auth/RBAC/audit, ONVIF discovery/PTZ, notification channels, optional object detection/rules, batch embeddings, DSR/privacy tooling and compliance templates. Version 2.3.0 was the last release advertising Python 3.9. See [CHANGELOG.md](CHANGELOG.md), [docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md) and the honest **remaining gaps / non-claims** in [docs/competitive-plan.md](docs/competitive-plan.md) section 13.
+Version 3.1.0 is the P0 completion update on top of the 3.0.0 NVR/API milestone: it adds hardware-decode selection/reporting, optional loopback-only go2rtc WebRTC/MSE restream with MJPEG fallback, verified backup restore and pre-migration backups, event pre/post-roll clips, playback timeline zoom/event markers, PWA shell assets, calibration reports, and an audited hash-pinned NanoDet-Plus object detector (OpenCV Zoo Apache-2.0, user-fetched). See [CHANGELOG.md](CHANGELOG.md), [docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md) and the honest **remaining gaps / non-claims** in [docs/competitive-plan.md](docs/competitive-plan.md) section 13.
 
 ## Highlights
 
@@ -125,7 +125,7 @@ python -m venv .venv
 .\.venv\Scripts\vigil-gui.exe
 ```
 
-The headless server install, systemd unit, CLI commands, Docker images and Linux compatibility table are in [docs/linux-server.md](docs/linux-server.md). On a server, run `vigil serve`, `vigil doctor --json`, `vigil config validate`, `vigil licenses --json`, and management commands such as `vigil roles ...`, `vigil people ...` (including `people export` and privacy `people delete --delete-events --delete-snapshots --yes`), `vigil events delete ...`, `vigil clusters ...`, and `vigil models list/verify/fetch`.
+The headless server install, systemd unit, CLI commands, Docker images and Linux compatibility table are in [docs/linux-server.md](docs/linux-server.md). On a server, run `vigil serve`, `vigil doctor --json`, `vigil config validate`, `vigil licenses --json`, and management commands such as `vigil roles ...`, `vigil people ...` (including `people export`, `people calibration` and privacy `people delete --delete-events --delete-snapshots --yes`), `vigil events delete ...`, `vigil clusters ...`, `vigil backup list/create/verify/restore`, and `vigil models list/verify/fetch`.
 
 Docker (non-root, loopback port by default):
 

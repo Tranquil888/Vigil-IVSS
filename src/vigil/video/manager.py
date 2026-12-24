@@ -259,8 +259,9 @@ def _default_factory(config: VigilConfig):
                 )
         return OpenCVSource(
             source,
-            open_timeout_ms=config.capture.open_timeout_ms,
-            buffer_size=config.capture.buffer_size,
+            open_timeout_ms=config.capture_for(camera).open_timeout_ms,
+            buffer_size=config.capture_for(camera).buffer_size,
+            hw_accel=config.hardware_for(camera).decode,
         )
 
     return build

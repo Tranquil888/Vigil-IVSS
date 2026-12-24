@@ -40,10 +40,17 @@ class OpenCVSource(FrameSource):
         source: str,
         open_timeout_ms: int = 5000,
         buffer_size: int = 1,
+        hw_accel: str = "auto",
     ) -> None:
         self.source = source
         self.open_timeout_ms = int(open_timeout_ms)
         self.buffer_size = int(buffer_size)
+        self.hw_accel = str(hw_accel or "auto")
+        self.decode_status = {
+            "requested": self.hw_accel,
+            "actual": "software",
+            "reason": "not opened yet",
+        }
         self._capture = None
 
     def _target(self):
@@ -60,7 +67,30 @@ class OpenCVSource(FrameSource):
 
     def open(self) -> bool:
         self.close()
-        capture = cv2.VideoCapture(self._target(), self._backend())
+        params = []
+        try:
+            from .decode import acceleration_open_params, hardware_acceleration_status
+
+            params = acceleration_open_params(self.hw_accel)
+        except Exception:
+            hardware_acceleration_status = None
+        try:
+            if params:
+                try:
+                    capture = cv2.VideoCapture(
+                        self._target(), self._backend(), params
+                    )
+                except TypeError:
+                    capture = cv2.VideoCapture(self._target(), self._backend())
+            else:
+                capture = cv2.VideoCapture(self._target(), self._backend())
+        except Exception as err:
+            self.decode_status = {
+                "requested": self.hw_accel,
+                "actual": "software",
+                "reason": "capture open failed: %s" % err,
+            }
+            return False
         try:
             capture.set(cv2.CAP_PROP_BUFFERSIZE, self.buffer_size)
             capture.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, self.open_timeout_ms)
@@ -69,6 +99,18 @@ class OpenCVSource(FrameSource):
         if not capture.isOpened():
             capture.release()
             return False
+        try:
+            if hardware_acceleration_status is None:
+                raise RuntimeError("decode status helper unavailable")
+            self.decode_status = hardware_acceleration_status(
+                capture, self.hw_accel
+            )
+        except Exception as err:
+            self.decode_status = {
+                "requested": self.hw_accel,
+                "actual": "software",
+                "reason": "hardware acceleration probe failed: %s" % err,
+            }
         self._capture = capture
         return True
 
@@ -91,6 +133,9 @@ class OpenCVSource(FrameSource):
             scheme, rest = text.split("://", 1)
             return scheme + "://" + rest.split("@", 1)[1]
         return text
+
+    def hardware_acceleration(self) -> dict:
+        return dict(self.decode_status)
 
 
 class VideoFileSource(FrameSource):

@@ -1,13 +1,14 @@
 # Vigil competitive plan: open-source NVR and PC-based NVR scale
 
-Status: implementation checkpoint v3.0.0 (25 December 2026). Workstreams
-WS1-WS10 have working implementations with tests, but full market
-competitiveness is **not yet verified** against the exit criteria in section 3
-or the T1-T4 scale targets in section 3.2. See section 13 for the verified
-completion matrix and remaining gaps; do not market this release as complete
-64-128 camera parity. Constraint: Vigil stays free, open source (MIT),
-non-profit, local-first. No paid-tier features, no cloud business, no
-telemetry. "Commercial PC-based NVR scale" means matching the capability and
+Status: v3.1.0 P0 software feature completion update (25 December 2026).
+Section 13.5 records the completed P0 software items and the verification
+evidence available in this environment. Long-duration T1-T4
+reference-hardware/24h soak certification, real Docker/Windows-installer
+builds, physical ONVIF camera testing, and legal review remain external
+verification items; do not claim certified 64-128 camera parity until those
+are published. Constraint: Vigil stays free, open source (MIT), non-profit,
+local-first. No paid-tier features, no cloud business, no telemetry.
+"Commercial PC-based NVR scale" means matching the capability and
 single-server scale of products such as Blue Iris, Nx Witness and Synology
 Surveillance Station, not selling them.
 
@@ -856,3 +857,69 @@ First 30/60/90 days:
    config v2 sections.
 5. Execute T1/T2/T3/T4 hardware runs and 24-hour soaks; resolve gaps before
    making 64-128 camera claims.
+
+### 13.5 P0 completion update (25 December 2026, v3.1.0)
+
+Implemented and test-covered after the v3.0.0 checkpoint:
+
+- **Live restream:** optional loopback-only go2rtc sidecar (`[restream]`),
+  generated private YAML config, lifecycle/status API, `/api/cameras/<id>/
+  restream` and Live-page WebRTC/MSE link when active; MJPEG remains the
+  universal fallback. Verified by starting/stopping the actual Windows go2rtc
+  binary outside the repo and reaching its loopback `/api/streams`.
+- **Hardware decode:** per-camera OpenCV `CAP_PROP_HW_ACCELERATION` passed as
+  an open parameter (`auto/none/nvdec/qsv/vaapi/d3d11va/videotoolbox`) with
+  honest actual-mode and fallback reason in capture stats/diagnostics;
+  `ffmpeg -hwaccels` reported by `vigil doctor`/Diagnostics. Stream-copy
+  recording still bypasses decode.
+- **Object detection audit/integration:** added audited, hash-pinned
+  `nanodet_plus_m_1_5x_416` (OpenCV Zoo Apache-2.0, NanoDet Apache-2.0, COCO
+  dataset terms noted), NanoDet output decoder/input normalization, registry
+  fetch/verify, model notice; default detection model changed to the audited
+  NanoDet entry. Actual ONNX model loaded on `CUDAExecutionProvider` and
+  decoded its 6-output export correctly: on an 810x1080 street image it found
+  5 objects (person 0.775, bus 0.642, 3 persons 0.37–0.49) at 10.2 ms p50 /
+  10.8 ms p95 per frame after warmup; blank frame 0 detections. Person gate
+  and object events share the pipeline.
+- **Backup/restore and migrations:** staged restore with integrity/table
+  validation, automatic pre-restore safety backup created with the SQLite
+  backup API (includes uncheckpointed WAL pages), applied explicitly during
+  GUI/server startup before any database connection opens (CLI commands do not
+  swap the live DB), CLI `vigil backup list/create/verify/restore`, web restore
+  endpoint/UI; automatic private pre-migration backup when opening an older
+  schema, plus tests. Missing/empty DB backups fail cleanly.
+- **Timeline/clip UX:** playback timeline blocks with zoom, event markers,
+  click-to-play, export form with optional redaction, event clip endpoint with
+  configured pre/post-roll (`pre_capture_s`/`post_capture_s`), people photo
+  upload/delete and cluster merge/promote/delete web actions.
+- **Mobile/PWA and calibration UI:** manifest, service worker, icon, theme
+  metadata and static caching; calibration report API + CLI
+  (`vigil people calibration`) and People-page link; Qt Settings page now
+  explicitly points schema-v2 edits to web UI/TOML.
+- **ONVIF verification:** two virtual ONVIF devices over real localhost HTTP
+  with Basic auth, profiles, stream URI and PTZ commands (`tests/
+  test_competitive_completion.py`), in addition to SOAP fixtures.
+- **Provider/scale verification:** `tools/provider_smoke.py` with tiny ONNX
+  inference reports CPU and CUDA **ok**, dlib CUDA/cuDNN available; OpenVINO/
+  DirectML/CoreML/ROCm/XNNPACK **not_available** in this environment. Eight-
+  camera synthetic smoke (15 s, 640x360, 5 FPS record+analysis): 570 inference
+  frames, 14 queue drops during startup, 168 segments, 0.0 s max segment gap,
+  0 errors. Added manual/scheduled `Scale Soak` workflow; full 24h/T2-T4 runs
+  remain reference-hardware gates. Docker daemon was unavailable locally, so
+  image build/healthcheck remains a real-runner CI item.
+- **Full suite:** 697 passed, 3 skipped (POSIX-only permission tests on
+  Windows), including GUI/e2e; JS syntax checked with Node.
+
+Updated P0 verdict: the software feature surface for the P0 checklist is now
+implemented (recording/retention/playback/export with timeline/pre-post clips,
+ONVIF discovery/profiles/PTZ with virtual-device verification, web UI/API auth/
+RBAC/audit/PWA, notification channels/rules/log, per-camera decode selection
+with status, audited object detector/person gate/rules, batched face inference,
+WebRTC/MSE via optional go2rtc + MJPEG fallback, face calibration/unknown
+review/DSR/privacy tooling, backup/restore/migrations). Remaining items are
+verification/environment gates rather than missing software paths: certified
+T1/T2 long runs and T3/T4 24h soak on reference hardware, Docker/Windows
+installer build on real OS runners, physical ONVIF camera interop, macOS/
+CoreML/VideoToolbox, optional liveness model weights (P1), InsightFace 2.x
+compatibility, and legal-counsel review of compliance/model terms. Keep the
+market-parity claim qualified until those published results exist.

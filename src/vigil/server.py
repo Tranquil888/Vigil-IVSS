@@ -9,9 +9,10 @@ import threading
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
+from .backup import apply_pending_restore
 from .config.loader import ConfigError, default_config_path, load_config
 from .core.app_context import AppContext
-from .paths import data_dir, log_dir
+from .paths import data_dir, db_path, log_dir
 from .telemetry.logging_setup import prune_old_logs, setup_logging
 from .telemetry.redaction import redact_text
 
@@ -109,6 +110,18 @@ def run_server(
     except Exception as err:
         print("Vigil: could not set up logging: %s" % err, file=sys.stderr)
         return 1
+    try:
+        restored = apply_pending_restore(db_path(config, root))
+        if restored:
+            log.info(
+                "pending backup restore processed",
+                extra={"event": "backup.restore_processed", "detail": restored},
+            )
+    except Exception:
+        log.exception(
+            "pending backup restore failed",
+            extra={"event": "backup.restore_failed"},
+        )
 
     stop = stop_event if stop_event is not None else threading.Event()
     reload_requested = (

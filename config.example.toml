@@ -129,8 +129,11 @@ provider = "auto"
 
 [detection]
 enabled = false          # optional object detector; weights are never bundled
-model = "ssd_mobilenet_v2"
+# Audited permissive choice: nanodet_plus_m_1_5x_416 (Apache-2.0, OpenCV Zoo).
+# Fetch with: vigil models fetch nanodet_plus_m_1_5x_416 --accept-license
+model = "nanodet_plus_m_1_5x_416"
 model_path = ""
+input_size = 416
 objects = ["person", "car", "truck", "bicycle"]
 person_gate_faces = false
 min_score = 0.5
@@ -151,6 +154,15 @@ model = ""
 model_path = ""
 threshold = 0.5
 provider = "auto"
+
+[restream]
+# Optional loopback-only go2rtc sidecar for WebRTC/MSE; MJPEG is always the
+# built-in fallback. Never expose these ports directly to untrusted networks.
+enabled = false
+binary = ""                  # path or VIGIL_GO2RTC / go2rtc on PATH
+api_port = 1984
+rtsp_port = 8554
+webrtc_port = 8555
 
 [backup]
 enabled = false

@@ -156,9 +156,10 @@ def run_benchmark(
     def source_factory(camera):
         def frame_factory(index):
             frame = np.full((height, width, 3), 28, dtype=np.uint8)
-            left = int((index * 11) % max(1, width - 24))
-            top = int((index * 7) % max(1, height - 24))
-            frame[top : top + 24, left : left + 24] = 230
+            block = max(24, min(width, height) // 6)
+            left = int((index * 11) % max(1, width - block))
+            top = int((index * 7) % max(1, height - block))
+            frame[top : top + block, left : left + block] = 230
             return frame
 
         return FakeSource(

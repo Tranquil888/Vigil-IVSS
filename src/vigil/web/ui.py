@@ -80,6 +80,10 @@ def render_page(
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="csrf-token" content="%s">'
+        '<meta name="theme-color" content="#15181b">'
+        '<link rel="manifest" href="/static/manifest.webmanifest">'
+        '<link rel="icon" href="/static/icon.svg" type="image/svg+xml">'
+        '<link rel="apple-touch-icon" href="/static/icon.svg">'
         "<title>%s · Vigil</title>"
         '<link rel="stylesheet" href="/static/app.css">'
         "</head><body>%s<main class=\"page\">"

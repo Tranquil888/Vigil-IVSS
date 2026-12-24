@@ -84,6 +84,15 @@ def _count(reader, method: str):
         return None
 
 
+def _ffmpeg_hwaccels():
+    try:
+        from .video.decode import ffmpeg_hwaccels
+
+        return ffmpeg_hwaccels()
+    except Exception:
+        return []
+
+
 def _object_report(context) -> Dict[str, Any]:
     detector = getattr(context, "object_detector", None)
     status = getattr(detector, "status", None)
@@ -159,6 +168,11 @@ def build_report(context) -> Dict[str, Any]:
         },
         "recording": {},
         "storage": {},
+        "restream": (
+            context.restream.status(include_paths=True)
+            if getattr(context, "restream", None) is not None
+            else {}
+        ),
         "web": {},
         "config_warnings": [],
     }
@@ -223,6 +237,7 @@ def build_report(context) -> Dict[str, Any]:
                 "recording_backend": report["recording"].get("mode")
                 if isinstance(report.get("recording"), dict)
                 else None,
+                "ffmpeg_hwaccels": _ffmpeg_hwaccels(),
             },
         }
         data_root = data_path if data_path.exists() else data_path.parent
@@ -428,14 +443,16 @@ def format_report(report: Dict[str, Any]) -> str:
                     % (key, ", ".join("%s=%s" % (k, v) for k, v in block.items()))
                 )
         for camera in runtime.get("cameras") or []:
+            decode = camera.get("decode") or {}
             lines.append(
-                "  camera %-10s state=%s frames=%s reconnects=%s inference_sent=%s"
+                "  camera %-10s state=%s frames=%s reconnects=%s inference_sent=%s decode=%s"
                 % (
                     camera.get("camera_id"),
                     camera.get("state"),
                     camera.get("frames"),
                     camera.get("reconnects"),
                     camera.get("inference_sent"),
+                    decode.get("actual", "unknown"),
                 )
             )
     return "\n".join(lines)

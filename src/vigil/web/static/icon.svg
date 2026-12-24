@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Vigil">
+  <rect width="128" height="128" rx="24" fill="#15181b"/>
+  <circle cx="64" cy="64" r="34" fill="none" stroke="#34d058" stroke-width="8"/>
+  <circle cx="64" cy="64" r="12" fill="#34d058"/>
+  <path d="M22 42c14-18 70-18 84 0M22 86c14 18 70 18 84 0" fill="none" stroke="#e6edf3" stroke-width="5" stroke-linecap="round"/>
+</svg>

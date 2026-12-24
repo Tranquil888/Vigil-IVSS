@@ -52,6 +52,7 @@ def make_detector(tmp_path, outputs=None, **config_kwargs):
     model.write_bytes(b"fake-onnx")
     settings = {
         "enabled": True,
+        "model": "ssd_mobilenet_v2",
         "input_size": 100,
         "min_score": 0.5,
         "nms_iou": 0.45,

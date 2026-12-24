@@ -1,0 +1,45 @@
+name: Scale Soak
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      cameras:
+        description: Synthetic camera count
+        default: "8"
+      seconds:
+        description: Soak seconds (use a self-hosted runner and >=86400 for 24h)
+        default: "3600"
+      runner:
+        description: Runner label (ubuntu-latest for the 1h hosted smoke)
+        default: "ubuntu-latest"
+  schedule:
+    - cron: "17 3 * * 0"
+
+jobs:
+  synthetic-soak:
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 1500
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install headless dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" -c constraints/recommended.txt || python -m pip install -e ".[dev]"
+      - name: Run synthetic soak report
+        env:
+          CAMERAS: ${{ inputs.cameras || '8' }}
+          SECONDS: ${{ inputs.seconds || '3600' }}
+        run: |
+          python tools/soak_test.py --cameras "$CAMERAS" --seconds "$SECONDS" --max-growth-pct 25 --output soak-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vigil-soak-report
+          path: soak-report.json

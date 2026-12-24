@@ -64,6 +64,7 @@ from ..storage.writer import DBWriterThread
 from ..video.clips import ClipService
 from ..video.manager import CameraManager
 from ..video.recording import RecordingManager
+from ..video.restream import Go2RtcManager
 from ..video.source import FrameSource
 
 log = logging.getLogger(__name__)
@@ -115,6 +116,17 @@ def _recording_signature(config: VigilConfig, data_path: Path):
                 camera.source,
                 repr(config.record_for(camera).model_dump(mode="json")),
             )
+            for camera in config.cameras
+        ),
+    )
+
+
+def _restream_signature(config: VigilConfig, data_path: Path):
+    return (
+        repr(config.restream.model_dump(mode="json")),
+        str(recordings_dir(config, data_path)),
+        tuple(
+            (camera.id, camera.enabled, camera.source, camera.live_stream)
             for camera in config.cameras
         ),
     )
@@ -317,6 +329,8 @@ class AppContext:
             recordings_dir(config, self.data_path),
             blur_backend=self.backend,
         )
+        self.restream = Go2RtcManager(config, self.data_path)
+        self._restream_signature = _restream_signature(config, self.data_path)
         self._manager_signature = self.manager.runtime_signature()
 
     # -- lifecycle -----------------------------------------------------
@@ -376,6 +390,7 @@ class AppContext:
             "notifications",
             "privacy",
             "liveness",
+            "restream",
             "backup",
         ):
             setattr(self.config, name, getattr(fresh, name))
@@ -487,6 +502,10 @@ class AppContext:
             self.recordings.config = self.config
         self.storage_manager.reconfigure(self.config, root=root)
         self.clips.root = root
+        restream_signature = _restream_signature(self.config, self.data_path)
+        if restream_signature != self._restream_signature:
+            self.restream.reconfigure(self.config)
+            self._restream_signature = restream_signature
         # A live config edit can enable recording after startup. StorageManager
         # threads cannot restart, so only start it when it has never run.
         if (
@@ -525,6 +544,8 @@ class AppContext:
             self.recordings.start()
             if self.config.record.enabled:
                 self.storage_manager.start()
+            if self.config.restream.enabled:
+                self.restream.start()
             self._start_web()
         except Exception:
             log.exception("startup failed", extra={"event": "app.start_failed"})
@@ -543,6 +564,7 @@ class AppContext:
 
         steps = [
             ("web", self._stop_web),
+            ("restream", self.restream.stop),
             ("camera", self.manager.stop_all),
             ("inference", self.inference.stop),
             ("notifier", self.notifier.stop),
@@ -1130,6 +1152,7 @@ class AppContext:
             "cameras": self.manager.stats(),
             "recordings": self.recordings.stats(),
             "storage": self.storage_manager.stats(),
+            "restream": self.restream.status(),
             "web": {
                 "enabled": bool(self.config.api.enabled),
                 "url": self.web_url(),
