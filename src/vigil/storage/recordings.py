@@ -2,13 +2,35 @@
 
 from __future__ import annotations
 
+import logging
+import os
+import shutil
+import threading
 import time
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, func, select
 from sqlalchemy.engine import Engine
 
 from .schema import recording_segment
+
+log = logging.getLogger(__name__)
+GB = 1024**3
+
+
+def resolve_under(root: Path, stored: str) -> Optional[Path]:
+    """Resolve an indexed path inside root; return None for traversal/escapes."""
+    try:
+        base = Path(root).resolve()
+        candidate = Path(str(stored))
+        if not candidate.is_absolute():
+            candidate = base / candidate
+        resolved = candidate.resolve()
+        resolved.relative_to(base)
+        return resolved
+    except (OSError, ValueError):
+        return None
 
 
 class RecordingStore:
@@ -260,3 +282,297 @@ class RecordingStore:
                 )
             ).first()
         return row is not None
+
+
+class StorageManager(threading.Thread):
+    """Retention, quota, free-space and orphan reconciliation thread."""
+
+    def __init__(
+        self,
+        store: RecordingStore,
+        root: Path,
+        config,
+        *,
+        bus=None,
+        clock: Callable[[], float] = time.time,
+        free_space_fn: Optional[Callable[[Path], Tuple[int, int, int]]] = None,
+        interval_s: Optional[float] = None,
+    ) -> None:
+        super().__init__(name="vigil-storage", daemon=True)
+        self.store = store
+        self.root = Path(root)
+        self.config = config.record if hasattr(config, "record") else config
+        self._clock = clock
+        self._free_space_fn = free_space_fn or shutil.disk_usage
+        self.interval_s = max(
+            0.05,
+            float(
+                interval_s
+                if interval_s is not None
+                else getattr(self.config, "cleanup_interval_s", 3600.0)
+            ),
+        )
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self._bus = bus
+        self._queue = bus.subscribe(4096) if bus is not None else None
+        self._totals = {
+            "runs": 0,
+            "deleted_retention": 0,
+            "deleted_quota": 0,
+            "deleted_free_space": 0,
+            "deleted_bytes": 0,
+            "missing_files": 0,
+            "orphans_registered": 0,
+            "errors": 0,
+            "last_run": 0.0,
+        }
+
+    def reconfigure(self, config, root: Optional[Path] = None) -> None:
+        value = config.record if hasattr(config, "record") else config
+        with self._lock:
+            self.config = value
+            if root is not None:
+                self.root = Path(root)
+            self.interval_s = max(
+                0.05, float(getattr(value, "cleanup_interval_s", 3600.0))
+            )
+
+    def drain_events(self) -> int:
+        if self._queue is None:
+            return 0
+        marked = 0
+        while True:
+            record = self._queue.get(timeout=0)
+            if record is None:
+                break
+            camera_id = getattr(record, "camera_id", None)
+            event_type = str(getattr(record, "type", "") or "")
+            ts_start = getattr(record, "ts_start", None)
+            if not camera_id or ts_start is None:
+                continue
+            ts_end = getattr(record, "ts_end", None)
+            end = float(ts_end if ts_end is not None else ts_start)
+            try:
+                if event_type == "motion":
+                    marked += self.store.mark_overlapping(
+                        camera_id,
+                        float(ts_start),
+                        end,
+                        has_motion=True,
+                    )
+                else:
+                    marked += self.store.mark_overlapping(
+                        camera_id,
+                        float(ts_start),
+                        end,
+                        has_event=True,
+                    )
+            except Exception:
+                log.exception(
+                    "storage event flag update failed",
+                    extra={"event": "storage.flag_failed"},
+                )
+        return marked
+
+    def _resolve(self, stored: str) -> Optional[Path]:
+        return resolve_under(self.root, stored)
+
+    def _delete_row(self, row: Dict[str, Any]) -> Optional[int]:
+        """Delete the index row and its file inside root. None means keep row."""
+        path = self._resolve(str(row.get("path") or ""))
+        if path is not None and path.exists():
+            try:
+                if path.is_symlink() or path.is_file():
+                    path.unlink()
+            except OSError:
+                log.exception(
+                    "could not delete recording segment",
+                    extra={"event": "storage.delete_failed"},
+                )
+                return None
+        try:
+            self.store.delete(int(row["id"]))
+        except Exception:
+            log.exception("could not delete recording index row")
+            return None
+        return int(row.get("size_bytes") or 0)
+
+    def _sync_orphans(self) -> Tuple[int, int]:
+        missing = 0
+        registered = 0
+        rows = self.store.segments()
+        known = set()
+        for row in rows:
+            relative = str(row.get("path") or "")
+            path = self._resolve(relative)
+            if path is None or not path.is_file():
+                if self.store.delete(int(row["id"])) is not None:
+                    missing += 1
+                continue
+            known.add(path)
+        if self.root.is_dir():
+            try:
+                candidates = sorted(self.root.rglob("*.mp4"))
+            except OSError:
+                candidates = []
+            for path in candidates:
+                try:
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    resolved = path.resolve()
+                    resolved.relative_to(self.root.resolve())
+                except (OSError, ValueError):
+                    continue
+                if resolved in known:
+                    continue
+                try:
+                    relative = resolved.relative_to(self.root.resolve()).as_posix()
+                    stat = resolved.stat()
+                except (OSError, ValueError):
+                    continue
+                parts = relative.split("/")
+                camera_id = parts[0] if len(parts) > 1 else "unknown"
+                end = float(stat.st_mtime)
+                start = max(0.0, end - max(1.0, float(self.config.segment_s)))
+                self.store.add(
+                    camera_id,
+                    relative,
+                    start,
+                    end,
+                    size_bytes=int(stat.st_size),
+                    state="ready",
+                )
+                known.add(resolved)
+                registered += 1
+        return missing, registered
+
+    def _retention_days(self, row: Dict[str, Any]) -> float:
+        if int(row.get("has_event") or 0):
+            return max(
+                float(getattr(self.config, "event_days", 0.0)),
+                float(getattr(self.config, "detection_days", 0.0)),
+                float(getattr(self.config, "alert_days", 0.0)),
+            )
+        if int(row.get("has_motion") or 0):
+            return float(getattr(self.config, "motion_days", 0.0))
+        return float(getattr(self.config, "continuous_days", 0.0))
+
+    def cleanup_once(self, now: Optional[float] = None) -> Dict[str, int]:
+        with self._lock:
+            stamp = float(self._clock() if now is None else now)
+            result = {
+                "deleted_retention": 0,
+                "deleted_quota": 0,
+                "deleted_free_space": 0,
+                "deleted_bytes": 0,
+                "missing_files": 0,
+                "orphans_registered": 0,
+                "errors": 0,
+            }
+            try:
+                missing, registered = self._sync_orphans()
+                result["missing_files"] += missing
+                result["orphans_registered"] += registered
+            except Exception:
+                result["errors"] += 1
+                log.exception("storage orphan sync failed")
+
+            # Retention by per-segment flags and configured days.
+            for row in self.store.segments():
+                if int(row.get("locked") or 0):
+                    continue
+                days = self._retention_days(row)
+                if days > 0 and float(row.get("end_ts") or 0.0) >= stamp - days * 86400.0:
+                    continue
+                freed = self._delete_row(row)
+                if freed is None:
+                    result["errors"] += 1
+                else:
+                    result["deleted_retention"] += 1
+                    result["deleted_bytes"] += freed
+
+            max_gb = float(getattr(self.config, "max_size_gb", 0.0) or 0.0)
+            if max_gb > 0:
+                limit = int(max_gb * GB)
+                guard = 0
+                while self.store.total_bytes() > limit and guard < 100000:
+                    guard += 1
+                    oldest = self.store.oldest(limit=1, unlocked_only=True)
+                    if not oldest:
+                        break
+                    freed = self._delete_row(oldest[0])
+                    if freed is None:
+                        result["errors"] += 1
+                        break
+                    result["deleted_quota"] += 1
+                    result["deleted_bytes"] += freed
+
+            min_free_gb = float(getattr(self.config, "min_free_gb", 0.0) or 0.0)
+            if min_free_gb > 0:
+                self.root.mkdir(parents=True, exist_ok=True)
+                try:
+                    _total, _used, free = self._free_space_fn(self.root)
+                except OSError:
+                    free = 0
+                needed = int(min_free_gb * GB)
+                freed_total = 0
+                guard = 0
+                while int(free) + freed_total < needed and guard < 100000:
+                    guard += 1
+                    oldest = self.store.oldest(limit=1, unlocked_only=True)
+                    if not oldest:
+                        break
+                    freed = self._delete_row(oldest[0])
+                    if freed is None:
+                        result["errors"] += 1
+                        break
+                    freed_total += freed
+                    result["deleted_free_space"] += 1
+                    result["deleted_bytes"] += freed
+
+            self._totals["runs"] += 1
+            self._totals["last_run"] = stamp
+            for key in result:
+                self._totals[key] += result[key]
+            return result
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            data = dict(self._totals)
+            data["interval_s"] = self.interval_s
+            data["queued"] = self._queue.qsize() if self._queue is not None else 0
+            data["segments"] = self.store.count()
+            data["bytes"] = self.store.total_bytes()
+            return data
+
+    def run(self) -> None:
+        next_cleanup = 0.0
+        while not self._stop_event.is_set():
+            try:
+                self.drain_events()
+                now = float(self._clock())
+                if now >= next_cleanup:
+                    self.cleanup_once(now=now)
+                    next_cleanup = now + self.interval_s
+                wait = min(0.5, max(0.05, self.interval_s))
+            except Exception:
+                log.exception("storage manager loop failed")
+                wait = min(1.0, max(0.05, self.interval_s))
+            if self._stop_event.wait(wait):
+                break
+        if self._queue is not None and self._bus is not None:
+            try:
+                self._bus.unsubscribe(self._queue)
+            except Exception:
+                pass
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop_event.set()
+        if self.is_alive() and threading.current_thread() is not self:
+            self.join(timeout)
+        elif self._queue is not None and self._bus is not None and not self.is_alive():
+            try:
+                self._bus.unsubscribe(self._queue)
+            except Exception:
+                pass

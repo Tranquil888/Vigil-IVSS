@@ -44,3 +44,36 @@ def people_dir(config: VigilConfig, override: Optional[Path] = None) -> Path:
 
 def snapshots_dir(config: VigilConfig, override: Optional[Path] = None) -> Path:
     return data_dir(config, override) / "snapshots"
+
+
+def _relative_to_root(root: Path, value: str) -> Path:
+    candidate = Path(str(value)).expanduser()
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    return candidate
+
+
+def recordings_dir(config: VigilConfig, data_path: Optional[Path] = None) -> Path:
+    root = Path(data_path) if data_path is not None else data_dir(config)
+    if config.record.dir:
+        return _relative_to_root(root, config.record.dir)
+    return root / "recordings"
+
+
+def cache_dir(config: VigilConfig, data_path: Optional[Path] = None) -> Path:
+    root = Path(data_path) if data_path is not None else data_dir(config)
+    if config.record.cache_dir:
+        return _relative_to_root(root, config.record.cache_dir)
+    return root / "cache" / "segments"
+
+
+def exports_dir(config: VigilConfig, data_path: Optional[Path] = None) -> Path:
+    root = Path(data_path) if data_path is not None else data_dir(config)
+    return root / "exports"
+
+
+def backups_dir(config: VigilConfig, data_path: Optional[Path] = None) -> Path:
+    root = Path(data_path) if data_path is not None else data_dir(config)
+    if config.backup.dir:
+        return _relative_to_root(root, config.backup.dir)
+    return root / "backups"

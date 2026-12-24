@@ -33,6 +33,7 @@ from ..paths import (
     log_dir,
     models_for,
     people_dir,
+    recordings_dir,
     snapshots_dir,
 )
 from ..telemetry.logging_setup import prune_old_logs
@@ -41,11 +42,14 @@ from ..storage.db import Database
 from ..storage.embeddings import EmbeddingStore
 from ..storage.people import PeopleStore
 from ..storage.reader import Reader
+from ..storage.recordings import RecordingStore, StorageManager
 from ..storage.roles import RoleStore
 from ..storage.schema import camera as camera_table
 from ..storage.snapshots import SnapshotStore
 from ..storage.writer import DBWriterThread
+from ..video.clips import ClipService
 from ..video.manager import CameraManager
+from ..video.recording import RecordingManager
 from ..video.source import FrameSource
 
 log = logging.getLogger(__name__)
@@ -188,6 +192,23 @@ class AppContext:
             names=self.names,
             people_meta=self.people_meta,
         )
+        self.recording_store = RecordingStore(self.database.engine)
+        self.recordings = RecordingManager(
+            config,
+            self.data_path,
+            store=self.recording_store,
+        )
+        self.storage_manager = StorageManager(
+            self.recording_store,
+            recordings_dir(config, self.data_path),
+            config,
+            bus=self.bus,
+        )
+        self.clips = ClipService(
+            self.recording_store,
+            recordings_dir(config, self.data_path),
+            blur_backend=self.backend,
+        )
         self._manager_signature = self.manager.runtime_signature()
 
     # -- lifecycle -----------------------------------------------------
@@ -226,6 +247,8 @@ class AppContext:
             )
         for name in (
             "app",
+            "api",
+            "auth",
             "inference",
             "face",
             "motion",
@@ -233,9 +256,20 @@ class AppContext:
             "notify",
             "capture",
             "storage",
+            "record",
+            "hardware",
+            "detection",
+            "notifications",
+            "privacy",
+            "backup",
         ):
             setattr(self.config, name, getattr(fresh, name))
+        self.config.include = fresh.include
         self.config.cameras = fresh.cameras
+        self.config.profiles = fresh.profiles
+        self.config.schedules = fresh.schedules
+        self.config.schedule = fresh.schedule
+        self.config.rules = fresh.rules
         # Section objects were replaced, so existing supervisors and motion
         # workers hold stale references. Force one rebuild.
         self._manager_signature = None
@@ -295,6 +329,8 @@ class AppContext:
                 )
                 self.backend = new_backend
                 self.status = new_backend.status
+                if hasattr(self, "clips"):
+                    self.clips.blur_backend = new_backend
                 self._sync_people_state(rows)
                 close = getattr(old_backend, "close", None)
                 if callable(close):
@@ -308,6 +344,18 @@ class AppContext:
         self.notifier.set_config(self.config.notify)
         self.snapshots.jpeg_quality = int(self.config.storage.snapshot_jpeg_quality)
         self.db_writer.set_retention_days(self.config.storage.event_retention_days)
+        root = recordings_dir(self.config, self.data_path)
+        self.recordings.reconfigure(self.config)
+        self.storage_manager.reconfigure(self.config, root=root)
+        self.clips.root = root
+        # A live config edit can enable recording after startup. StorageManager
+        # threads cannot restart, so only start it when it has never run.
+        if (
+            self._started
+            and self.config.record.enabled
+            and self.storage_manager.ident is None
+        ):
+            self.storage_manager.start()
         logging.getLogger("vigil").setLevel(
             getattr(logging, str(self.config.app.log_level).upper(), logging.INFO)
         )
@@ -329,6 +377,9 @@ class AppContext:
             self.notifier.start()
             self.inference.start()
             self.manager.start_all()
+            self.recordings.start()
+            if self.config.record.enabled:
+                self.storage_manager.start()
         except Exception:
             log.exception("startup failed", extra={"event": "app.start_failed"})
             self.shutdown()
@@ -348,6 +399,8 @@ class AppContext:
             ("camera", self.manager.stop_all),
             ("inference", self.inference.stop),
             ("notifier", self.notifier.stop),
+            ("recordings", self.recordings.stop),
+            ("storage", self.storage_manager.stop),
             ("database", self.db_writer.stop),
         ]
         for name, stop in steps:
@@ -783,6 +836,8 @@ class AppContext:
             "notifier": self.notifier.stats(),
             "database": self.db_writer.stats(),
             "cameras": self.manager.stats(),
+            "recordings": self.recordings.stats(),
+            "storage": self.storage_manager.stats(),
             "threads": [
                 {"name": thread.name, "alive": thread.is_alive()}
                 for thread in self._threads()
@@ -793,6 +848,9 @@ class AppContext:
         threads = [self.db_writer, self.notifier, self.inference]
         threads.extend(getattr(self.manager, "_supervisors", []))
         threads.extend(getattr(self.manager, "_motion_workers", []))
+        threads.extend(getattr(self.recordings, "_recorders", []))
+        if getattr(self.storage_manager, "ident", None) is not None:
+            threads.append(self.storage_manager)
         return threads
 
     def _seed_cameras(self) -> None:
