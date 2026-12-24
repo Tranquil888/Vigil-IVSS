@@ -214,13 +214,17 @@ class DBWriterThread(threading.Thread):
         simple_notifications = []
         for record in records:
             if isinstance(record, NotificationRecord):
+                now = time.time()
                 simple_notifications.append(
                     {
                         "event_id": record.event_id,
                         "channel": record.channel,
                         "status": record.status,
                         "reason": record.reason,
-                        "created_at": time.time(),
+                        "attempts": int(getattr(record, "attempts", 0) or 0),
+                        "error": getattr(record, "error", None),
+                        "created_at": now,
+                        "updated_at": now,
                     }
                 )
                 continue
