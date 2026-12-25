@@ -178,6 +178,12 @@ def _is_same(current: Any, wanted: Any) -> bool:
 def _apply(table: Any, data: Dict[str, Any]) -> None:
     """Write data into a tomlkit table, keeping untouched items and comments."""
     for key, value in data.items():
+        if value is None:
+            # None means "unset" for optional config sections/fields; remove
+            # any stale key so cleared API fields don't survive a save.
+            if key in table:
+                del table[key]
+            continue
         if isinstance(value, dict):
             if key not in table or not isinstance(table[key], (dict, tomlkit.items.Table)):
                 table[key] = tomlkit.table()
@@ -185,12 +191,20 @@ def _apply(table: Any, data: Dict[str, Any]) -> None:
         elif isinstance(value, list) and value and isinstance(value[0], dict):
             # Arrays of tables are rebuilt. Comments inside [[cameras]] do not
             # survive an edit, which is the documented cost of structured edits.
+            if key in table:
+                del table[key]
             array = tomlkit.aot()
             for item in value:
                 entry = tomlkit.table()
                 _apply(entry, item)
                 array.append(entry)
             table[key] = array
+        elif isinstance(value, list) and not value:
+            # Deleting the last rule/camera leaves an empty list. Assigning a
+            # plain empty list over an existing array of tables raises in
+            # tomlkit 0.12; remove the key instead (the model default is []).
+            if key in table:
+                del table[key]
         else:
             if key in table and _is_same(table[key], value):
                 continue
@@ -205,7 +219,7 @@ def save_config(
     if secrets is None:
         secrets = SecretStore(resolve_data_dir(config))
     safe = protected_config(config, secrets)
-    data = safe.model_dump(mode="json", exclude_none=True)
+    data = safe.model_dump(mode="json", exclude_none=False)
     document = tomlkit.document()
     if path.exists():
         try:

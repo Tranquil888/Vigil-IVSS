@@ -18,6 +18,10 @@ from vigil.video.recording import (
 )
 
 
+def _binary_name(stem: str) -> str:
+    return stem + ".exe" if os.name == "nt" else stem
+
+
 def _fake_binary(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"fake ffmpeg executable")
@@ -71,11 +75,11 @@ def test_env_before_path_and_configured_before_env(tmp_path, monkeypatch):
 
 
 def test_bundled_ffmpeg_is_detected_on_frozen_bundle(tmp_path, monkeypatch):
-    exe = tmp_path / "Vigil" / "Vigil.exe"
+    exe = tmp_path / "Vigil" / _binary_name("Vigil")
     exe.parent.mkdir()
     exe.write_bytes(b"exe")
-    bundled_ffmpeg = _fake_binary(exe.parent / "ffmpeg.exe")
-    path_binary = _fake_binary(tmp_path / "path" / "ffmpeg.exe")
+    bundled_ffmpeg = _fake_binary(exe.parent / _binary_name("ffmpeg"))
+    path_binary = _fake_binary(tmp_path / "path" / _binary_name("ffmpeg"))
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(exe))
@@ -89,10 +93,12 @@ def test_bundled_ffmpeg_is_detected_on_frozen_bundle(tmp_path, monkeypatch):
 
 
 def test_frozen_bundle_internal_ffmpeg_layout(tmp_path, monkeypatch):
-    exe = tmp_path / "Vigil" / "Vigil.exe"
+    exe = tmp_path / "Vigil" / _binary_name("Vigil")
     exe.parent.mkdir()
     exe.write_bytes(b"exe")
-    bundled_ffmpeg = _fake_binary(exe.parent / "_internal" / "ffmpeg.exe")
+    bundled_ffmpeg = _fake_binary(
+        exe.parent / "_internal" / _binary_name("ffmpeg")
+    )
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(exe))
     monkeypatch.delenv("VIGIL_FFMPEG", raising=False)

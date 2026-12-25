@@ -218,6 +218,15 @@ def test_rules_crud_validation_reload_and_rbac(tmp_path):
         assert cleared["camera"] is None
         assert cleared["line"] == []
         assert cleared["profile"] is None
+        # The cleared optional fields must also be gone from the persisted
+        # config and live reloaded config, not left stale in the TOML file.
+        reloaded = load_config(config_path)
+        assert reloaded.rules[0].camera is None
+        assert reloaded.rules[0].line == []
+        assert reloaded.rules[0].profile is None
+        assert context.config.rules[0].camera is None
+        assert context.config.rules[0].line == []
+        assert context.config.rules[0].profile is None
 
         # Invalid rules fail before touching the file.
         before = config_path.read_text(encoding="utf-8")
