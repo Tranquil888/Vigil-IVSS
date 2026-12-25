@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -209,10 +210,37 @@ class CameraManager:
 
     def stop_all(self, timeout: float = 5.0) -> None:
         self._running = False
+        # Signal every worker first so a large camera farm shuts down in
+        # parallel instead of spending the shared timeout once per camera.
         for supervisor in self._supervisors:
-            supervisor.stop(timeout=timeout / max(1, len(self._supervisors)))
+            supervisor.request_stop()
         for worker in self._motion_workers:
-            worker.stop(timeout=timeout / max(1, len(self._motion_workers)))
+            worker.request_stop()
+        deadline = time.monotonic() + max(0.05, float(timeout))
+        for supervisor in self._supervisors:
+            if not supervisor.is_alive():
+                continue
+            supervisor.join(max(0.0, deadline - time.monotonic()))
+            if supervisor.is_alive():
+                log.warning(
+                    "capture thread did not stop in time",
+                    extra={
+                        "event": "camera.stop_timeout",
+                        "camera_id": supervisor.camera.id,
+                    },
+                )
+        for worker in self._motion_workers:
+            if not worker.is_alive():
+                continue
+            worker.join(max(0.0, deadline - time.monotonic()))
+            if worker.is_alive():
+                log.warning(
+                    "motion worker did not stop in time",
+                    extra={
+                        "event": "motion.stop_timeout",
+                        "camera_id": worker.camera_id,
+                    },
+                )
 
     def stats(self) -> List[dict]:
         return [supervisor.stats() for supervisor in self._supervisors]

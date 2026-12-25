@@ -16,6 +16,7 @@ from tests.onvif import fixtures as onvif_fixtures
 from tests.support import FakeBackend
 from tests.web.test_web_competitive import Client, close_env, make_env, setup_admin
 from vigil.backup import (
+    BackupScheduler,
     _backup_database,
     apply_pending_restore,
     create_backup,
@@ -266,6 +267,36 @@ def test_backup_restore_staging_applies_on_next_database_open(tmp_path):
         create_backup(missing_cfg, tmp_path / "no-database")
 
 
+def test_backup_scheduler_runs_prunes_and_stops(tmp_path):
+    cfg = VigilConfig(backup={"enabled": True, "interval_hours": 1.0, "keep": 2})
+    data = tmp_path / "data"
+    database = Database(db_path(cfg, data)).create()
+    try:
+        from vigil.storage.people import PeopleStore
+
+        PeopleStore(database.engine).add("Scheduled")
+    finally:
+        database.close()
+    scheduler = BackupScheduler(cfg, data)
+    for _ in range(3):
+        result = scheduler.run_once()
+        assert result["ok"] is True
+    assert len(list_backups(cfg, data)) == 2
+    status = scheduler.status()
+    assert status["runs"] == 3
+    assert status["removed"] >= 1
+    assert status["last_error"] == ""
+    assert status["last_backup"].startswith("vigil-")
+    assert status["running"] is False
+    scheduler.start()
+    try:
+        assert scheduler.is_alive()
+        assert scheduler.status()["running"] is True
+    finally:
+        scheduler.stop(timeout=2.0)
+    assert scheduler.status()["running"] is False
+
+
 def test_pre_restore_backup_includes_uncheckpointed_wal(tmp_path):
     path = tmp_path / "live.db"
     connection = sqlite3.connect(str(path))
@@ -343,10 +374,15 @@ def test_web_completion_endpoints_pwa_timeline_calibration_clip_and_backup(tmp_p
         assert "theme-color" in live
         playback = client.get("/playback")[2].decode("utf-8")
         assert "data-playback-zoom" in playback
+        assert "data-playback-scrub" in playback
+        assert "data-playback-time" in playback
         assert "data-playback-timeline" in playback
         assert "data-playback-export" in playback
         restream = client.get("/api/restream")
         assert restream[0] == 200 and json.loads(restream[2])["mode"] == "mjpeg"
+        cameras_page = client.get("/cameras")[2].decode("utf-8")
+        assert "data-onvif-discover" in cameras_page
+        assert "data-onvif-profiles" in cameras_page
         status, _, report_body = client.get("/api/calibration/report")
         assert status == 200
         report = json.loads(report_body)

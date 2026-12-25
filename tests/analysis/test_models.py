@@ -16,9 +16,18 @@ from vigil.analysis.backend import CNN_MODEL, DlibBackend
 
 MODELS = Path(os.environ.get("VIGIL_MODELS_DIR", "models")).resolve()
 HAS_MODELS = (MODELS / CNN_MODEL).is_file()
+try:
+    import dlib  # noqa: F401
+except ImportError:
+    HAS_DLIB = False
+else:
+    HAS_DLIB = True
 
 pytestmark = [
     pytest.mark.models,
+    pytest.mark.skipif(
+        not HAS_DLIB, reason="dlib package is not installed in this environment"
+    ),
     pytest.mark.skipif(
         not HAS_MODELS, reason="dlib models are not downloaded in %s" % MODELS
     ),

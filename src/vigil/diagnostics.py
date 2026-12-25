@@ -173,6 +173,11 @@ def build_report(context) -> Dict[str, Any]:
             if getattr(context, "restream", None) is not None
             else {}
         ),
+        "backup": (
+            context.backup_scheduler.status()
+            if getattr(context, "backup_scheduler", None) is not None
+            else {}
+        ),
         "web": {},
         "config_warnings": [],
     }

@@ -66,6 +66,7 @@ from ..video.manager import CameraManager
 from ..video.recording import RecordingManager
 from ..video.restream import Go2RtcManager
 from ..video.source import FrameSource
+from ..backup import BackupScheduler
 
 log = logging.getLogger(__name__)
 
@@ -331,6 +332,7 @@ class AppContext:
         )
         self.restream = Go2RtcManager(config, self.data_path)
         self._restream_signature = _restream_signature(config, self.data_path)
+        self.backup_scheduler = BackupScheduler(config, self.data_path)
         self._manager_signature = self.manager.runtime_signature()
 
     # -- lifecycle -----------------------------------------------------
@@ -506,6 +508,13 @@ class AppContext:
         if restream_signature != self._restream_signature:
             self.restream.reconfigure(self.config)
             self._restream_signature = restream_signature
+        self.backup_scheduler.reconfigure(self.config)
+        if (
+            self._started
+            and self.config.backup.enabled
+            and not self.backup_scheduler.is_alive()
+        ):
+            self.backup_scheduler.start()
         # A live config edit can enable recording after startup. StorageManager
         # threads cannot restart, so only start it when it has never run.
         if (
@@ -546,6 +555,8 @@ class AppContext:
                 self.storage_manager.start()
             if self.config.restream.enabled:
                 self.restream.start()
+            if self.config.backup.enabled:
+                self.backup_scheduler.start()
             self._start_web()
         except Exception:
             log.exception("startup failed", extra={"event": "app.start_failed"})
@@ -565,6 +576,7 @@ class AppContext:
         steps = [
             ("web", self._stop_web),
             ("restream", self.restream.stop),
+            ("backup", self.backup_scheduler.stop),
             ("camera", self.manager.stop_all),
             ("inference", self.inference.stop),
             ("notifier", self.notifier.stop),
@@ -1153,6 +1165,7 @@ class AppContext:
             "recordings": self.recordings.stats(),
             "storage": self.storage_manager.stats(),
             "restream": self.restream.status(),
+            "backup": self.backup_scheduler.status(),
             "web": {
                 "enabled": bool(self.config.api.enabled),
                 "url": self.web_url(),

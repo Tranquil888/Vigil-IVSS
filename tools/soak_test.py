@@ -31,14 +31,23 @@ def evaluate(report: Dict[str, Any], *, max_growth_pct: float = 5.0, max_gap_s: 
         failures.append("inference errors > 0")
     if float(metrics.get("segment_max_gap_s") or 0.0) > max_gap_s:
         failures.append("recording segment gap > %.2fs" % max_gap_s)
-    if abs(float(metrics.get("rss_growth_pct") or 0.0)) > max_growth_pct:
-        failures.append("RSS growth > %.1f%%" % max_growth_pct)
+    growth = metrics.get("rss_growth_steady_pct")
+    if growth is None:
+        growth = metrics.get("rss_growth_pct") or 0.0
+    if abs(float(growth)) > max_growth_pct:
+        failures.append(
+            "steady-state RSS growth > %.1f%% (after %.1fs warmup)"
+            % (max_growth_pct, float(metrics.get("rss_warmup_s") or 0.0))
+        )
     report["soak"] = {
         "pass": not failures,
         "failures": failures,
         "criteria": {
             "max_growth_pct": max_growth_pct,
             "max_gap_s": max_gap_s,
+            "rss_metric": "rss_growth_steady_pct"
+            if "rss_growth_steady_pct" in metrics
+            else "rss_growth_pct",
         },
         "duration_s": report["config"]["seconds"],
     }
@@ -50,6 +59,11 @@ def main(argv=None) -> int:
     parser.add_argument("--cameras", type=int, default=2)
     parser.add_argument("--seconds", type=float, default=10.0)
     parser.add_argument("--fps", type=float, default=5.0)
+    parser.add_argument("--width", type=int, default=320)
+    parser.add_argument("--height", type=int, default=180)
+    parser.add_argument(
+        "--mode", choices=("record", "record+analysis", "full"), default="record+analysis"
+    )
     parser.add_argument("--data-dir", default=None)
     parser.add_argument("--output", default=None)
     parser.add_argument("--max-growth-pct", type=float, default=5.0)
@@ -59,7 +73,9 @@ def main(argv=None) -> int:
         cameras=args.cameras,
         seconds=args.seconds,
         fps=args.fps,
-        mode="record+analysis",
+        width=args.width,
+        height=args.height,
+        mode=args.mode,
         data_dir=Path(args.data_dir) if args.data_dir else None,
         keep_data=bool(args.data_dir),
     )

@@ -182,6 +182,33 @@ def test_select_providers_falls_back_when_cuda_is_requested_but_missing():
     assert "CUDA" in choice.note
 
 
+def test_select_providers_supports_openvino_directml_and_coreml():
+    openvino = ifb.select_providers(
+        "openvino", ("OpenVINOExecutionProvider", "CPUExecutionProvider")
+    )
+    assert openvino.providers == [
+        "OpenVINOExecutionProvider",
+        "CPUExecutionProvider",
+    ]
+    assert openvino.used_cuda is False and openvino.note == ""
+    directml = ifb.select_providers(
+        "directml", ("DmlExecutionProvider", "CPUExecutionProvider")
+    )
+    assert directml.providers[0] == "DmlExecutionProvider"
+    missing = ifb.select_providers("coreml", ("CPUExecutionProvider",))
+    assert missing.providers == ["CPUExecutionProvider"]
+    assert "CoreMLExecutionProvider" in missing.note
+    auto = ifb.select_providers(
+        "auto", ("OpenVINOExecutionProvider", "CPUExecutionProvider")
+    )
+    assert auto.providers[0] == "OpenVINOExecutionProvider"
+    assert "CUDA" in auto.note
+    from vigil.config.models import InferenceConfig
+
+    assert InferenceConfig(device="openvino").device == "openvino"
+    assert InferenceConfig(device="directml").device == "directml"
+
+
 def test_provider_options_use_heuristic_cudnn_search():
     choice = ifb.select_providers(
         "cuda:1", ("CUDAExecutionProvider", "CPUExecutionProvider")
@@ -293,6 +320,11 @@ def make_backend(tmp_path, monkeypatch, loader=None, **kwargs):
             provider="CPUExecutionProvider",
             model="buffalo_s",
         ),
+    )
+    monkeypatch.setattr(
+        ifb,
+        "_runtime_modules",
+        lambda: (object(), FakeOrt(("CPUExecutionProvider",))),
     )
     monkeypatch.setattr(ifb, "_load_models", loader or (lambda *a, **k: fake_loaded()))
     monkeypatch.setattr(ifb, "_warmup", lambda *a, **k: None)
@@ -438,6 +470,9 @@ def test_backend_reports_actual_cuda_provider_after_load(tmp_path, monkeypatch):
     pack_dir.mkdir(parents=True)
     monkeypatch.setattr(ifb, "resolve_model_dir", lambda *a, **k: pack_dir)
     monkeypatch.setattr(ifb, "probe_insightface", lambda face, models_dir, device="auto": status)
+    monkeypatch.setattr(
+        ifb, "_runtime_modules", lambda: (object(), FakeOrt(("CUDAExecutionProvider",)))
+    )
     monkeypatch.setattr(ifb, "_load_models", lambda *a, **k: loaded)
     monkeypatch.setattr(ifb, "_warmup", lambda *a, **k: None)
     backend = ifb.InsightFaceBackend(tmp_path, warmup=False)
@@ -668,6 +703,11 @@ def test_backend_reports_mixed_provider_without_claiming_cpu_only(tmp_path, monk
     monkeypatch.setattr(ifb, "resolve_model_dir", lambda *a, **k: pack_dir)
     monkeypatch.setattr(
         ifb, "probe_insightface", lambda face, models_dir, device="auto": status
+    )
+    monkeypatch.setattr(
+        ifb,
+        "_runtime_modules",
+        lambda: (object(), FakeOrt(("CUDAExecutionProvider", "CPUExecutionProvider"))),
     )
     monkeypatch.setattr(ifb, "_load_models", lambda *a, **k: loaded)
     monkeypatch.setattr(ifb, "_warmup", lambda *a, **k: None)

@@ -507,6 +507,12 @@ class CameraRecorder(threading.Thread):
         ]
         if target.lower().startswith(("rtsp://", "rtsps://")):
             command.extend(["-rtsp_transport", self.record_config.rtsp_transport])
+        if not target.lower().startswith(
+            ("rtsp://", "rtsps://", "http://", "https://", "udp://", "tcp://")
+        ):
+            # Pace local files to real time so a recorded video-file camera
+            # produces wall-clock segments instead of racing to EOF.
+            command.append("-re")
         command.extend(["-i", target, "-map", "0:v:0"])
         if self.record_config.audio:
             command.extend(["-map", "0:a:0?"])
@@ -544,7 +550,14 @@ class CameraRecorder(threading.Thread):
                 try:
                     process.wait(timeout=min(1.0, max(0.2, self._stop_timeout)))
                 except Exception:
-                    process.kill()
+                    try:
+                        process.kill()
+                    except Exception:
+                        pass
+                    try:
+                        process.wait(timeout=2.0)
+                    except Exception:
+                        pass
             self._finalize_ffmpeg_cache(pattern, force=True)
         if process.returncode not in (0, None) and not self._stop_event.is_set():
             self._set_state("error", "ffmpeg exited with code %s" % process.returncode)
@@ -581,10 +594,15 @@ class CameraRecorder(threading.Thread):
                 except OSError:
                     continue
             try:
-                size = path.stat().st_size
+                stat = path.stat()
+                size = stat.st_size
+                mtime = stat.st_mtime
             except OSError:
                 continue
-            end = start + max(1.0, float(self.record_config.segment_s))
+            end = max(
+                start + max(1.0, float(self.record_config.segment_s)),
+                float(mtime),
+            )
             relative = relative_segment_path(
                 self.camera.id, start, existing=set()
             )
@@ -598,6 +616,15 @@ class CameraRecorder(threading.Thread):
                     final_path = self.recordings_root / Path(relative)
                 os.replace(str(path), str(final_path))
                 private_file(final_path, 0o600)
+            except PermissionError:
+                # The ffmpeg segment muxer still holds the active file open.
+                # Retry on the next poll (or after process termination).
+                if force:
+                    log.warning(
+                        "could not finalize active ffmpeg segment",
+                        extra={"event": "recording.finalize_busy"},
+                    )
+                continue
             except OSError:
                 log.exception("could not finalize ffmpeg segment")
                 continue

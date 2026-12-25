@@ -52,8 +52,9 @@ class LivenessChecker:
             if session_factory is not None:
                 self._session = session_factory(str(self.model_path))
             else:
-                import onnxruntime as ort
+                from .ort_runtime import import_onnxruntime
 
+                ort = import_onnxruntime()
                 self._session = ort.InferenceSession(
                     str(self.model_path),
                     providers=ort.get_available_providers(),

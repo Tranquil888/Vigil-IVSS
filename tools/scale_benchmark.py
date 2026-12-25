@@ -30,6 +30,7 @@ if str(ROOT / "src") not in sys.path:
 from vigil.config.models import CameraConfig, VigilConfig  # noqa: E402
 from vigil.core.app_context import AppContext  # noqa: E402
 from vigil.storage.recordings import RecordingStore  # noqa: E402
+from vigil.storage.schema import make_engine  # noqa: E402
 from vigil.video.source import FakeSource  # noqa: E402
 
 
@@ -175,17 +176,41 @@ def run_benchmark(
         data_path=root / "data",
         source_factory=source_factory,
     )
+    rss_samples = []
     try:
         context.start()
-        time.sleep(seconds)
+        sample_interval = max(0.2, min(10.0, float(seconds) / 12.0))
+        deadline = started + float(seconds)
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            time.sleep(min(sample_interval, remaining))
+            if process is not None:
+                rss_samples.append(
+                    (
+                        round(time.time() - started, 3),
+                        process.memory_info().rss,
+                    )
+                )
         cpu_percent = process.cpu_percent(interval=None) if process is not None else 0.0
         rss_after = process.memory_info().rss if process is not None else 0
+        if process is not None:
+            rss_samples.append(
+                (round(time.time() - started, 3), process.memory_info().rss)
+            )
         stats = context.stats() or {}
-        rows = RecordingStore(context.database.engine).segments()
         record_stats = context.recordings.status()
     finally:
         context.shutdown(timeout=10.0)
         elapsed = time.time() - started
+    # Read the segment index after shutdown so the final force-finalized
+    # segments are included in the report.
+    report_engine = make_engine(root / "data" / "vigil.db")
+    try:
+        rows = RecordingStore(report_engine).segments()
+    finally:
+        report_engine.dispose()
     record_reset = root / "recordings"
     if record_reset.exists() and recording_enabled:
         rows_after = rows
@@ -193,6 +218,16 @@ def run_benchmark(
         rows_after = rows
     inference = stats.get("inference") or {}
     database = stats.get("database") or {}
+    warmup_s = min(10.0, max(0.0, float(seconds) * 0.1))
+    steady_rss = rss_after
+    for stamp, value in rss_samples:
+        if stamp >= warmup_s:
+            steady_rss = value
+            break
+    steady_growth = (
+        100.0 * (rss_after - steady_rss) / steady_rss if steady_rss else 0.0
+    )
+    peak_rss = max((value for _stamp, value in rss_samples), default=rss_after)
     report = {
         "generated_at": time.time(),
         "mode": mode,
@@ -221,6 +256,11 @@ def run_benchmark(
                 (100.0 * (rss_after - rss_before) / rss_before) if rss_before else 0.0,
                 2,
             ),
+            "rss_warmup_s": round(warmup_s, 2),
+            "rss_steady_mb": round(steady_rss / (1024 * 1024), 2),
+            "rss_growth_steady_pct": round(steady_growth, 2),
+            "rss_peak_mb": round(peak_rss / (1024 * 1024), 2),
+            "rss_samples": len(rss_samples),
             "inference_frames": int(inference.get("frames", 0)),
             "inference_faces": int(inference.get("faces", 0)),
             "inference_dropped": int(inference.get("dropped", 0)),

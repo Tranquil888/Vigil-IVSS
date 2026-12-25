@@ -30,6 +30,12 @@
   DirectML/Windows ML, CoreML and ROCm are opt-in provider targets verified by
   `tools/provider_smoke.py` once available in the installed ONNX Runtime.
   Provider selection must report the provider actually used and any fallback.
+  Verified locally: CPU and CUDA ONNX Runtime, OpenVINO (with `openvino`
+  package native libs auto-discovered), and DirectML on Windows. Face backend
+  `inference.device` accepts `auto`, `cpu`, `cuda`, `cuda:N`, `openvino`,
+  `directml`/`dml`, `coreml`, `rocm` and `xnnpack`; unavailable providers fall
+  back to CPU with an explicit note. CoreML is macOS-only and ROCm is
+  Linux/AMD-only so they remain unverified on this Windows/NVIDIA host.
 - **Video decode:** auto-detect NVDEC, Intel QSV/VAAPI, AMD VAAPI, D3D11VA and
   VideoToolbox where available; per-camera override; software fallback. The
   actual decoder/backend is exposed in Diagnostics and `/api/diagnostics`.

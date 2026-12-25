@@ -160,14 +160,11 @@ def resolve_model_dir(
 
 def _runtime_modules():
     import insightface  # noqa: F401
-    import onnxruntime
+    from .ort_runtime import import_onnxruntime
 
-    try:
-        # InsightFace's FaceAnalysis does this too; it keeps dynamic-shape
-        # warnings out of stderr and the JSON CLI output.
-        onnxruntime.set_default_logger_severity(3)
-    except Exception:
-        pass
+    # Provider runtime libraries (for example OpenVINO) are prepared before
+    # ONNX Runtime is imported; the helper also silences dynamic-shape warnings.
+    onnxruntime = import_onnxruntime()
     return insightface, onnxruntime
 
 
@@ -189,14 +186,20 @@ def choose_det_size(width: int, height: int, configured: int) -> int:
     return side
 
 
+_DEVICE_PROVIDERS = {
+    "openvino": "OpenVINOExecutionProvider",
+    "directml": "DmlExecutionProvider",
+    "dml": "DmlExecutionProvider",
+    "coreml": "CoreMLExecutionProvider",
+    "rocm": "ROCMExecutionProvider",
+    "xnnpack": "XNNPACKExecutionProvider",
+}
+
+
 def select_providers(device: str, available: Sequence[str]) -> ProviderChoice:
     value = str(device or "auto").strip().lower()
     available_set = set(str(item) for item in (available or ()))
-    cuda_available = "CUDAExecutionProvider" in available_set
     if value == "cpu":
-        return ProviderChoice(["CPUExecutionProvider"], -1, False, "")
-    cuda_requested = value in ("auto", "cuda") or value.startswith("cuda:")
-    if not cuda_requested:
         return ProviderChoice(["CPUExecutionProvider"], -1, False, "")
     ctx_id = 0
     if value.startswith("cuda:"):
@@ -204,14 +207,54 @@ def select_providers(device: str, available: Sequence[str]) -> ProviderChoice:
             ctx_id = max(0, int(value.split(":", 1)[1]))
         except (TypeError, ValueError):
             ctx_id = 0
-    if not cuda_available:
-        if value == "auto":
-            note = "CUDA is not available; using CPU"
-        else:
-            note = "CUDA was requested but CUDAExecutionProvider is not available; using CPU"
-        return ProviderChoice(["CPUExecutionProvider"], -1, False, note)
+
+    if value in ("auto", "cuda") or value.startswith("cuda:"):
+        if "CUDAExecutionProvider" in available_set:
+            return ProviderChoice(
+                ["CUDAExecutionProvider", "CPUExecutionProvider"],
+                ctx_id,
+                True,
+                "",
+            )
+        if value != "auto":
+            return ProviderChoice(
+                ["CPUExecutionProvider"],
+                -1,
+                False,
+                "CUDA was requested but CUDAExecutionProvider is not available; using CPU",
+            )
+        for candidate in (
+            "OpenVINOExecutionProvider",
+            "DmlExecutionProvider",
+            "CoreMLExecutionProvider",
+        ):
+            if candidate in available_set:
+                return ProviderChoice(
+                    [candidate, "CPUExecutionProvider"],
+                    -1,
+                    False,
+                    "CUDA is not available; using %s" % candidate,
+                )
+        return ProviderChoice(
+            ["CPUExecutionProvider"],
+            -1,
+            False,
+            "CUDA is not available; using CPU",
+        )
+
+    provider_name = _DEVICE_PROVIDERS.get(value)
+    if provider_name is None:
+        return ProviderChoice(["CPUExecutionProvider"], -1, False, "")
+    if provider_name in available_set:
+        return ProviderChoice(
+            [provider_name, "CPUExecutionProvider"], -1, False, ""
+        )
     return ProviderChoice(
-        ["CUDAExecutionProvider", "CPUExecutionProvider"], ctx_id, True, ""
+        ["CPUExecutionProvider"],
+        -1,
+        False,
+        "%s was requested but %s is not available; using CPU"
+        % (value, provider_name),
     )
 
 
@@ -302,9 +345,15 @@ def probe_insightface(
     choice = select_providers(device, available)
     if choice.note:
         notes.append(choice.note)
+    primary_provider = choice.providers[0]
     if recognition_ok:
-        notes.append("ready on %s via %s" % ("GPU" if choice.used_cuda else "CPU", choice.providers[0]))
-    provider = "CUDAExecutionProvider" if choice.used_cuda else "CPUExecutionProvider"
+        if choice.used_cuda:
+            notes.append("ready on GPU via %s" % primary_provider)
+        elif primary_provider != "CPUExecutionProvider":
+            notes.append("ready via %s" % primary_provider)
+        else:
+            notes.append("ready on CPU via %s" % primary_provider)
+    provider = primary_provider
     return BackendStatus(
         True,
         choice.used_cuda,
@@ -342,11 +391,16 @@ def _load_one_model(
             prepare(model, int(ctx_id))
         return model, None
     except Exception as primary:
-        if "CUDAExecutionProvider" not in provider_list:
+        if (
+            "CPUExecutionProvider" not in provider_list
+            or provider_list[0] == "CPUExecutionProvider"
+        ):
             raise
+        failed_provider = provider_list[0]
         log.warning(
-            "InsightFace %s CUDA load failed; retrying on CPU: %s",
+            "InsightFace %s %s load failed; retrying on CPU: %s",
             kind,
+            failed_provider,
             primary,
         )
         with contextlib.redirect_stdout(io.StringIO()):
@@ -358,7 +412,11 @@ def _load_one_model(
                     "model file was not recognized as a %s model" % kind
                 )
             prepare(model, -1)
-        return model, "CUDA %s load failed; retried on CPU: %s" % (kind, primary)
+        return model, "%s %s load failed; retried on CPU: %s" % (
+            failed_provider,
+            kind,
+            primary,
+        )
 
 
 def _load_models(
@@ -432,14 +490,18 @@ def _load_models(
                 },
             )
 
-    det_providers = list(detector.session.get_providers())
-    rec_providers = list(recognizer.session.get_providers()) if recognizer else []
-    det_cuda = "CUDAExecutionProvider" in det_providers
-    rec_cuda = ("CUDAExecutionProvider" in rec_providers) if recognizer else None
-    if det_cuda and (rec_cuda is None or rec_cuda):
-        provider = "CUDAExecutionProvider"
-        cuda = True
-    elif recognizer is not None and det_cuda != rec_cuda:
+    def primary(providers: Sequence[str]) -> str:
+        for item in providers:
+            if item != "CPUExecutionProvider":
+                return str(item)
+        return "CPUExecutionProvider"
+
+    det_provider = primary(detector.session.get_providers())
+    rec_provider = primary(recognizer.session.get_providers()) if recognizer else None
+    if rec_provider is None or det_provider == rec_provider:
+        provider = det_provider
+        cuda = det_provider == "CUDAExecutionProvider"
+    elif recognizer is not None and det_provider != rec_provider:
         provider = "mixed"
         cuda = False
     else:

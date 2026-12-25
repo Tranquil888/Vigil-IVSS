@@ -923,6 +923,9 @@ class WebApp:
             '<label>End <input name="end" type="datetime-local"></label>'
             '<button type="submit">Load</button></form>'
             '<p><video data-playback-video controls playsinline></video></p>'
+            '<div class="row"><label>Scrub '
+            '<input data-playback-scrub type="range" min="0" max="1000" value="0"></label>'
+            '<span data-playback-time class="muted"></span></div>'
             '<div class="row"><label>Timeline zoom '
             '<input data-playback-zoom type="range" min="1" max="8" value="1"></label>'
             '<span data-playback-range class="muted"></span></div>'
@@ -1081,6 +1084,31 @@ class WebApp:
                     escape("yes" if camera.enabled else "no"),
                 ]
             )
+        ptz_sections = []
+        for camera in self.config.cameras:
+            if not str(camera.source).lower().startswith("onvif://"):
+                continue
+            ptz_sections.append(
+                '<div class="panel" data-ptz-camera="%s">'
+                '<h3>%s</h3>'
+                '<label>Profile token <input data-ptz-profile required></label>'
+                '<div class="row">'
+                '<button type="button" data-ptz-move data-pan="-0.4" title="Pan left" aria-label="Pan left">◀</button>'
+                '<button type="button" data-ptz-move data-tilt="0.4" title="Tilt up" aria-label="Tilt up">▲</button>'
+                '<button type="button" data-ptz-move data-tilt="-0.4" title="Tilt down" aria-label="Tilt down">▼</button>'
+                '<button type="button" data-ptz-move data-pan="0.4" title="Pan right" aria-label="Pan right">▶</button>'
+                '<button type="button" data-ptz-move data-zoom="0.4" title="Zoom in" aria-label="Zoom in">+</button>'
+                '<button type="button" data-ptz-move data-zoom="-0.4" title="Zoom out" aria-label="Zoom out">−</button>'
+                '<button type="button" data-ptz-stop>Stop</button>'
+                '<span class="muted" data-ptz-status></span>'
+                '</div></div>'
+                % (escape(camera.id), escape(camera.name))
+            )
+        ptz_html = (
+            "<h2>ONVIF PTZ</h2>" + "".join(ptz_sections)
+            if ptz_sections
+            else ""
+        )
         body = (
             '<form data-api-form="/api/cameras" data-method="POST" class="stack">'
             '<label>ID <input name="id" required pattern="[a-z0-9][a-z0-9_-]*"></label>'
@@ -1089,6 +1117,16 @@ class WebApp:
             '<button type="submit">Add camera</button></form>'
             "<h2>Configured cameras</h2>"
             + table(["ID", "Name", "Source", "Enabled"], rows)
+            + "<h2>ONVIF discovery</h2>"
+            '<div class="row"><button type="button" data-onvif-discover>Discover ONVIF devices</button>'
+            '<span data-onvif-status class="muted"></span></div>'
+            '<pre data-onvif-results hidden></pre>'
+            '<form data-onvif-profiles class="row">'
+            '<label>Host <input name="host" required></label>'
+            '<label>Username <input name="username" autocomplete="off"></label>'
+            '<label>Password <input name="password" type="password" autocomplete="off"></label>'
+            '<button type="submit">Get profiles</button></form>'
+            + ptz_html
         )
         return Response(
             body=render_page(

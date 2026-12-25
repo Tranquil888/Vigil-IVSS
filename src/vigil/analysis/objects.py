@@ -258,12 +258,9 @@ class ObjectDetector:
             self._actual_provider = self.provider
             self._session = session
         else:
-            import onnxruntime as ort
+            from .ort_runtime import import_onnxruntime
 
-            try:
-                ort.set_default_logger_severity(3)
-            except Exception:
-                pass
+            ort = import_onnxruntime()
             available = list(ort.get_available_providers())
             requested = self.provider if self.provider != "auto" else "cuda"
             chosen = "CPUExecutionProvider"

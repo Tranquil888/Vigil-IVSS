@@ -72,6 +72,74 @@
       window.alert(err.message || String(err));
     }
   });
+  const onvifResults = document.querySelector("[data-onvif-results]");
+  const onvifStatus = document.querySelector("[data-onvif-status]");
+  const showOnvif = (label, data) => {
+    if (onvifStatus) onvifStatus.textContent = label;
+    if (onvifResults) {
+      onvifResults.hidden = false;
+      onvifResults.textContent = JSON.stringify(data, null, 2);
+    }
+  };
+  const discoverButton = document.querySelector("[data-onvif-discover]");
+  if (discoverButton) {
+    discoverButton.addEventListener("click", async () => {
+      if (onvifStatus) onvifStatus.textContent = "Discovering…";
+      try {
+        showOnvif("Discovered devices", await api("POST", "/api/onvif/discover", {}));
+      } catch (err) {
+        if (onvifStatus) onvifStatus.textContent = "Error: " + (err.message || err);
+      }
+    });
+  }
+  const profilesForm = document.querySelector("[data-onvif-profiles]");
+  if (profilesForm) {
+    profilesForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        showOnvif("Device profiles", await api("POST", "/api/onvif/profiles", formPayload(profilesForm)));
+      } catch (err) {
+        if (onvifStatus) onvifStatus.textContent = "Error: " + (err.message || err);
+      }
+    });
+  }
+  const ptzBody = (container, action, button) => ({
+    action,
+    profile_token: container.querySelector("[data-ptz-profile]").value,
+    pan: Number((button && button.dataset.pan) || 0),
+    tilt: Number((button && button.dataset.tilt) || 0),
+    zoom: Number((button && button.dataset.zoom) || 0),
+  });
+  const ptzRequest = async (container, action, button) => {
+    const camera = container.dataset.ptzCamera;
+    const status = container.querySelector("[data-ptz-status]");
+    try {
+      await api("POST", "/api/cameras/" + encodeURIComponent(camera) + "/ptz", ptzBody(container, action, button));
+      if (status) status.textContent = action === "stop" ? "Stopped" : "Moving…";
+    } catch (err) {
+      if (status) status.textContent = "Error: " + (err.message || err);
+    }
+  };
+  document.addEventListener("pointerdown", (event) => {
+    const button = event.target.closest("[data-ptz-move]");
+    if (!button) return;
+    const container = button.closest("[data-ptz-camera]");
+    if (container) ptzRequest(container, "move", button);
+  });
+  const ptzStop = (event) => {
+    const button = event.target.closest("[data-ptz-move]");
+    if (!button) return;
+    const container = button.closest("[data-ptz-camera]");
+    if (container) ptzRequest(container, "stop", button);
+  };
+  document.addEventListener("pointerup", ptzStop);
+  document.addEventListener("pointercancel", ptzStop);
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-ptz-stop]");
+    if (!button) return;
+    const container = button.closest("[data-ptz-camera]");
+    if (container) ptzRequest(container, "stop", button);
+  });
   const settingsForm = document.querySelector("[data-settings-form]");
   if (settingsForm) {
     settingsForm.addEventListener("submit", async (event) => {
@@ -92,12 +160,39 @@
     const video = document.querySelector("[data-playback-video]");
     const track = document.querySelector("[data-playback-timeline]");
     const zoom = document.querySelector("[data-playback-zoom]");
+    const scrub = document.querySelector("[data-playback-scrub]");
+    const timeLabel = document.querySelector("[data-playback-time]");
     const rangeLabel = document.querySelector("[data-playback-range]");
     let state = { rows: [], events: [], start: 0, end: 0, camera: "" };
     const parseTime = (value) => {
       if (!value) return null;
       const ms = Date.parse(value);
       return Number.isFinite(ms) ? ms / 1000 : Number(value);
+    };
+    const setTimeLabel = (stamp) => {
+      if (timeLabel) timeLabel.textContent = new Date(stamp * 1000).toLocaleString();
+    };
+    const seekUrl = (row) => "/api/recordings/" + row.id + "/stream";
+    const playAt = (stamp) => {
+      if (!video || !state.rows.length) return;
+      const row = state.rows.find((item) => stamp >= item.start_ts && stamp <= (item.end_ts || item.start_ts + (item.duration || 1))) ||
+        state.rows.reduce((best, item) => Math.abs(item.start_ts - stamp) < Math.abs(best.start_ts - stamp) ? item : best, state.rows[0]);
+      const offset = Math.max(0, stamp - row.start_ts);
+      setTimeLabel(stamp);
+      const applySeek = () => {
+        try {
+          const duration = Number(video.duration);
+          video.currentTime = Number.isFinite(duration) && duration > 0 ? Math.min(offset, Math.max(0, duration - 0.1)) : offset;
+        } catch (err) {}
+        video.play().catch(() => {});
+      };
+      if (video.dataset.segmentId === String(row.id)) {
+        applySeek();
+        return;
+      }
+      video.dataset.segmentId = String(row.id);
+      video.src = seekUrl(row);
+      video.addEventListener("loadedmetadata", applySeek, { once: true });
     };
     const renderTimeline = () => {
       if (!track) return;
@@ -118,7 +213,7 @@
         block.style.left = (100 * (segStart - state.start) / span) + "%";
         block.style.width = Math.max(0.5, 100 * (segEnd - segStart) / span) + "%";
         block.title = new Date(row.start_ts * 1000).toLocaleString() + " · " + (row.duration || 0).toFixed(1) + "s";
-        block.addEventListener("click", () => { if (video) { video.src = "/api/recordings/" + row.id + "/stream"; video.play().catch(() => {}); } });
+        block.addEventListener("click", () => playAt(row.start_ts));
         track.append(block);
       }
       for (const item of state.events) {
@@ -127,6 +222,7 @@
         marker.className = "timeline-event" + (isAlert ? " stranger" : "");
         marker.style.left = (100 * Math.max(0, Math.min(1, (item.ts_start - state.start) / span))) + "%";
         marker.title = item.type + " " + new Date(item.ts_start * 1000).toLocaleString();
+        marker.addEventListener("click", () => playAt(item.ts_start));
         track.append(marker);
       }
       if (rangeLabel) rangeLabel.textContent = state.rows.length + " segment(s), " + state.events.length + " event(s)";
@@ -161,7 +257,7 @@
           const play = document.createElement("button");
           play.type = "button";
           play.textContent = "Play";
-          play.addEventListener("click", () => { if (video) video.src = "/api/recordings/" + row.id + "/stream"; });
+          play.addEventListener("click", () => playAt(row.start_ts));
           const link = document.createElement("a");
           link.href = "/api/recordings/" + row.id + "/stream";
           link.textContent = "Download";
@@ -169,6 +265,8 @@
           list.append(item);
         }
         if (!state.rows.length) list.textContent = "No recordings in that range.";
+        if (scrub) scrub.value = "0";
+        setTimeLabel(state.start);
         renderTimeline();
       } catch (err) {
         list.textContent = "Error: " + (err.message || err);
@@ -176,6 +274,23 @@
     };
     playback.addEventListener("submit", (event) => { event.preventDefault(); load(); });
     if (zoom) zoom.addEventListener("input", renderTimeline);
+    if (scrub) {
+      scrub.addEventListener("input", () => {
+        const span = Math.max(1, state.end - state.start);
+        playAt(state.start + (Number(scrub.value) / 1000) * span);
+      });
+    }
+    if (video) {
+      video.addEventListener("timeupdate", () => {
+        if (!scrub || !state.rows.length || !video.dataset.segmentId) return;
+        const row = state.rows.find((item) => String(item.id) === video.dataset.segmentId);
+        if (!row) return;
+        const span = Math.max(1, state.end - state.start);
+        const stamp = row.start_ts + (Number(video.currentTime) || 0);
+        scrub.value = String(Math.round(1000 * Math.max(0, Math.min(1, (stamp - state.start) / span))));
+        setTimeLabel(stamp);
+      });
+    }
     const exportForm = document.querySelector("[data-playback-export]");
     if (exportForm) {
       exportForm.addEventListener("submit", async (event) => {

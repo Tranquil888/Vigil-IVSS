@@ -75,6 +75,14 @@ class/box maps by anchor count so both the ONNX Runtime order (three class maps
 then three box maps) and interleaved exports work. Missing runtime/model
 cleanly disables object detection only; motion and face recognition continue.
 
+## Optional MQTT dependency
+
+`pip install paho-mqtt>=2.0` enables the MQTT/Home Assistant notification
+channel. The channel was verified locally against a real localhost MQTT 3.1.1
+socket broker (CONNECT/PUBLISH/QoS1 PUBACK, retained HA discovery once, then
+event topic publishes). SMTP delivery was likewise verified against a local
+SMTP socket server in addition to TLS/auth mocks.
+
 ## Liveness (optional hook)
 
 `liveness.enabled` defaults to false and no liveness weights are bundled.

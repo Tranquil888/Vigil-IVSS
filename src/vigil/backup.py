@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -13,6 +15,8 @@ from urllib.parse import quote
 
 from .paths import backups_dir, db_path
 from .permissions import private_dir, private_file
+
+log = logging.getLogger(__name__)
 
 BACKUP_NAME_RE = re.compile(r"^vigil-[A-Za-z0-9_.-]+\.db$")
 PENDING_NAME = "vigil.db.restore-pending"
@@ -84,6 +88,30 @@ def create_backup(config, data_path: Optional[Path] = None) -> Dict[str, Any]:
         raise
     private_file(target, 0o600)
     return {"name": target.name, "size": target.stat().st_size}
+
+
+def prune_backups(
+    config, data_path: Optional[Path] = None, keep: int = 7
+) -> List[str]:
+    """Delete oldest scheduled backups, keeping the newest ``keep`` files."""
+    keep = max(1, int(keep))
+    root = backup_root(config, data_path)
+    entries = []
+    for path in root.glob("vigil-*.db"):
+        if path.is_file() and BACKUP_NAME_RE.match(path.name):
+            try:
+                entries.append((path.stat().st_mtime, path.name, path))
+            except OSError:
+                continue
+    entries.sort(key=lambda item: (item[0], item[1]))
+    removed: List[str] = []
+    for _mtime, name, path in entries[: max(0, len(entries) - keep)]:
+        try:
+            path.unlink()
+            removed.append(name)
+        except OSError:
+            continue
+    return removed
 
 
 def resolve_backup(config, data_path: Optional[Path], name: str) -> Path:
@@ -233,3 +261,89 @@ def apply_pending_restore(database_path: Path) -> Optional[Dict[str, Any]]:
         "schema_version": check.get("schema_version"),
         "pre_restore_backup": str(backup_path) if backup_path else "",
     }
+
+
+class BackupScheduler(threading.Thread):
+    """Periodic SQLite backup worker that prunes old copies by ``keep``."""
+
+    def __init__(self, config, data_path: Optional[Path] = None) -> None:
+        super().__init__(name="vigil-backup", daemon=True)
+        self._config = config
+        self._data_path = Path(data_path) if data_path is not None else None
+        self._stop_event = threading.Event()
+        self._wake = threading.Event()
+        self._lock = threading.Lock()
+        self._last_run = 0.0
+        self._last_backup = ""
+        self._last_error = ""
+        self._runs = 0
+        self._removed = 0
+
+    def reconfigure(self, config) -> None:
+        self._config = config
+        self._wake.set()
+
+    def status(self) -> Dict[str, Any]:
+        backup_cfg = self._config.backup
+        return {
+            "enabled": bool(backup_cfg.enabled),
+            "running": bool(self.is_alive() and not self._stop_event.is_set()),
+            "interval_hours": float(backup_cfg.interval_hours),
+            "keep": int(backup_cfg.keep),
+            "runs": int(self._runs),
+            "last_run": self._last_run,
+            "last_backup": self._last_backup,
+            "removed": int(self._removed),
+            "last_error": self._last_error,
+        }
+
+    def run_once(self) -> Dict[str, Any]:
+        with self._lock:
+            backup_cfg = self._config.backup
+            self._last_run = time.time()
+            try:
+                result = create_backup(self._config, self._data_path)
+                removed = prune_backups(
+                    self._config, self._data_path, keep=int(backup_cfg.keep)
+                )
+            except Exception as err:
+                self._last_error = str(err)
+                log.exception(
+                    "scheduled backup failed",
+                    extra={"event": "backup.scheduled_failed"},
+                )
+                return {"ok": False, "error": str(err)}
+            self._last_backup = result["name"]
+            self._last_error = ""
+            self._runs += 1
+            self._removed += len(removed)
+            log.info(
+                "scheduled backup created",
+                extra={
+                    "event": "backup.scheduled",
+                    "detail": {"name": result["name"], "removed": removed},
+                },
+            )
+            return {"ok": True, "name": result["name"], "removed": removed}
+
+    def run(self) -> None:
+        while not self._stop_event.is_set():
+            backup_cfg = self._config.backup
+            if not bool(backup_cfg.enabled):
+                self._wake.wait(60.0)
+                self._wake.clear()
+                continue
+            interval_s = max(60.0, float(backup_cfg.interval_hours) * 3600.0)
+            now = time.time()
+            remaining = (self._last_run + interval_s) - now if self._last_run else interval_s
+            if remaining <= 0:
+                self.run_once()
+                continue
+            self._wake.wait(min(remaining, 60.0))
+            self._wake.clear()
+
+    def stop(self, timeout: float = 3.0) -> None:
+        self._stop_event.set()
+        self._wake.set()
+        if self.is_alive() and threading.current_thread() is not self:
+            self.join(timeout=max(0.1, float(timeout)))

@@ -113,10 +113,11 @@ the detector and recognizer under `<models dir>/insightface/<pack>/`. It never
 runs from the application: missing packs degrade to motion-only events.
 
 At the end of 2026, InsightFace 2.x introduced `raccoon_s`/`raccoon_l` and
-requires Python 3.10+, while Vigil also supports Python 3.9 and the widely
-mirrored `buffalo_*` v0.7 release packs. `buffalo_s` is the default here; it
-uses the same SCRFD-500M detector and MobileFaceNet recognizer family as the
-legacy compact packs and is directly supported by InsightFace 0.7.3+ and 1.x.
+requires Python 3.10+. Vigil requires Python 3.12+, supports the widely
+mirrored `buffalo_*` v0.7 release packs and was verified locally with
+InsightFace 1.0.1. `buffalo_s` is the default here; it uses the same
+SCRFD-500M detector and MobileFaceNet recognizer family as the legacy compact
+packs and is directly supported by InsightFace 0.7.3+ and 1.x.
 `buffalo_l` remains selectable for users who want the higher-capacity
 SCRFD-10G/ResNet50 pair; `buffalo_sc` is the smallest download with identical
 active weights to `buffalo_s`. Nothing in Vigil downloads a model at run time.

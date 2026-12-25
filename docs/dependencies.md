@@ -24,7 +24,8 @@ is missing; they never crash the process and never silently claim a provider.
 | `gui` | `PySide6-Essentials>=6.7,<6.13` | Dynamic Qt LGPLv3; kept out of base/dev installs. |
 | `dlib` | `dlib>=19.24` | Often installed separately because wheel availability varies. |
 | `insightface` | `insightface>=0.7.3,<3`, `onnxruntime>=1.16` | Optional SCRFD/ArcFace backend. Model weights are user-fetched and non-commercial research only. |
-| `onnx` | `onnxruntime>=1.16` | Optional object/liveness model inference. |
+| `onnx` | `onnxruntime>=1.16` | Optional object/liveness model inference. Provider-specific wheels: `onnxruntime-gpu` (CUDA), `onnxruntime-openvino` + `openvino` (OpenVINO; native libs auto-discovered on Windows), `onnxruntime-directml` (DirectML). |
+| `mqtt` | `paho-mqtt>=2.0` | Optional MQTT/Home Assistant notification channel; missing package reports unavailable with a clear reason. |
 | `dev` | pytest, pytest-cov, pyinstaller, alembic, pip-audit, cyclonedx-bom | Development/packaging only, never bundled. |
 
 ## Pinning and the version matrix

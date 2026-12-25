@@ -36,6 +36,22 @@ def _version(dist: str) -> str:
         return ""
 
 
+def _import_onnxruntime():
+    try:
+        from vigil.analysis.ort_runtime import import_onnxruntime
+
+        return import_onnxruntime()
+    except Exception:
+        import importlib.util
+
+        path = ROOT / "src" / "vigil" / "analysis" / "ort_runtime.py"
+        spec = importlib.util.spec_from_file_location("vigil_ort_runtime", str(path))
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+        return module.import_onnxruntime()
+
+
 def collect(models_dir: Optional[Path] = None, onnx_model: Optional[Path] = None) -> Dict[str, Any]:
     report: Dict[str, Any] = {
         "python": sys.version.split()[0],
@@ -46,6 +62,9 @@ def collect(models_dir: Optional[Path] = None, onnx_model: Optional[Path] = None
             "vigil": _version("vigil"),
             "onnxruntime": _version("onnxruntime"),
             "onnxruntime-gpu": _version("onnxruntime-gpu"),
+            "onnxruntime-openvino": _version("onnxruntime-openvino"),
+            "onnxruntime-directml": _version("onnxruntime-directml"),
+            "openvino": _version("openvino"),
             "insightface": _version("insightface"),
             "dlib": _version("dlib"),
         },
@@ -59,12 +78,7 @@ def collect(models_dir: Optional[Path] = None, onnx_model: Optional[Path] = None
         "notes": [],
     }
     try:
-        import onnxruntime as ort
-
-        try:
-            ort.set_default_logger_severity(3)
-        except Exception:
-            pass
+        ort = _import_onnxruntime()
         available = list(ort.get_available_providers())
         report["providers"]["available"] = available
         for name in PROVIDER_REQUESTS:
@@ -115,7 +129,8 @@ def _smoke_onnx(model: Path, report: Dict[str, Any]) -> Dict[str, Any]:
         return result
     try:
         import numpy as np
-        import onnxruntime as ort
+
+        ort = _import_onnxruntime()
     except Exception as err:
         result["error"] = str(err)
         return result

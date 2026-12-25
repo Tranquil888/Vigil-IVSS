@@ -114,7 +114,10 @@ class AuthConfig(Section):
 
 
 class InferenceConfig(Section):
-    device: str = Field(default="auto", pattern=r"^(auto|cpu|cuda(:\d+)?)$")
+    device: str = Field(
+        default="auto",
+        pattern=r"^(auto|cpu|cuda(:\d+)?|openvino|directml|dml|coreml|rocm|xnnpack)$",
+    )
     analysis_fps: float = Field(default=5.0, gt=0, le=60)
     queue_size: int = Field(default=4, ge=1, le=64)
     # A frame older than this is dropped instead of processed.
