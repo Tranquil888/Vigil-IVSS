@@ -105,12 +105,15 @@ Python 3.9.23 environment; clean compatibility venvs use Python 3.12.10
 - **ONVIF**: two virtual ONVIF HTTP devices with Basic auth, profiles, stream
   URI and PTZ were exercised over real localhost HTTP; the web Cameras page
   now also exposes discovery, profile lookup and hold-to-move PTZ controls.
-- **Docker**: local Docker Desktop 26.0.0 could not start its engine because
-  the installed WSL backend timed out (`wsl.exe -l -v --all: context deadline
-  exceeded`, proxy error `connect tcp 192.168.65.7:2375: no route to host`).
-  The GitHub Actions `CI` workflow's `docker-build` job on a real
-  `ubuntu-latest` runner did complete successfully: it built the headless image
-  and smoke-tested the container `/api/health` endpoint.
+- **Docker**: after the host WSL backend was repaired, local Docker Desktop
+  26.0.0 (containerized Linux engine) was verified: `docker build -t
+  vigil:local-verify .` succeeded, `docker run` on `127.0.0.1:18080` returned
+  `/api/health` `{"ok": true, "version": "3.1.0"}` as `uid=10001(vigil)`, and
+  the smoke container was removed; `docker compose config` is valid. The
+  GitHub Actions `CI` workflow's `docker-build` job on a real `ubuntu-latest`
+  runner also built the headless image and smoke-tested the container
+  `/api/health` endpoint. Do not restart/kill Docker Desktop or WSL casually;
+  see [development.md](development.md) §6.
 - **Windows packaging**: rebuilt on clean Python 3.12.10 with PyInstaller
   6.22.3, PySide6 6.12.1, onnxruntime 1.32 (CPU), OpenCV 4.11.0.86 and
   cryptography 51.0.1 (no dlib/CUDA DLLs or model weights bundled). Bundle

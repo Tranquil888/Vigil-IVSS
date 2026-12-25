@@ -165,11 +165,16 @@ Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move th
 - [Comparisons](docs/comparisons/README.md): working feature comparison table.
 - [Linux server](docs/linux-server.md): Ubuntu/Debian install, systemd, and CLI.
 - [Packaging](docs/packaging.md): PyInstaller bundle, portable zip, installer, Docker and release checks.
+- [Developer guide](docs/development.md): environment setup, invariants, verification matrix, Docker/CI/release workflow, and the remaining T1-T4/hardware backlog.
 - [Design](docs/DESIGN.md): interface rules for the desktop console.
 
 ## Development
 
+Full developer setup, invariants, provider/Docker/CI commands, release steps
+and continuation backlog: [docs/development.md](docs/development.md).
+
 ```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe tools\core_benchmark.py
 .\.venv\Scripts\python.exe tools\scale_benchmark.py --cameras 2 --seconds 5 --json
@@ -185,11 +190,12 @@ Build a local bundle:
 
 ```powershell
 .\scripts\build_cpu.ps1
-.\scripts\build_portable.ps1 -Version 3.0
-.\scripts\build_installer.ps1 -Version 3.0
+.\scripts\build_portable.ps1 -Version 3.1.0
+.\scripts\build_installer.ps1 -Version 3.1.0
+.\scripts\release_check.ps1 -BundlePath dist\Vigil -Seconds 8
 ```
 
-The installer script requires Inno Setup 6. Release checks and packaging notes are in [docs/packaging.md](docs/packaging.md).
+The installer script requires Inno Setup 6. Release checks and packaging notes are in [docs/packaging.md](docs/packaging.md); the full release/CI workflow is in [docs/development.md](docs/development.md).
 
 ## Community and security
 

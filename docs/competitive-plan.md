@@ -927,13 +927,15 @@ Implemented and test-covered after the v3.0.0 checkpoint:
   RSS soak evaluation. These are short synthetic smokes, not T1-T4
   certification; 1-hour 4MP/T1 and 24-hour T3/T4 reference-hardware runs remain
   gates.
-- **Docker and Windows packaging:** local Docker Desktop 26.0.0 WSL backend was
-  wedged (`wsl.exe -l -v --all: context deadline exceeded`), but GitHub Actions
-  `CI` `docker-build` on a real Ubuntu runner built the image and smoke-tested
-  `/api/health`. Rebuilt the Windows Python 3.12 PyInstaller bundle (348.9 MB),
-  portable zip (133.6 MB) and Inno Setup 6.7.3 installer (88.6 MB);
-  `release_check.ps1` passed startup/clean-log/artifact checks. Clean-VM
-  click-through and signing remain manual.
+- **Docker and Windows packaging:** local Docker Desktop 26.0.0 (containerized
+  Linux engine) was verified after the host WSL repair: `docker build -t
+  vigil:local-verify .`, container `/api/health` `{"ok": true, "version":
+  "3.1.0"}` as `uid=10001(vigil)`, and `docker compose config` all passed.
+  GitHub Actions `CI` `docker-build` on a real Ubuntu runner also built the
+  image and smoke-tested `/api/health`. Rebuilt the Windows Python 3.12
+  PyInstaller bundle (348.9 MB), portable zip (133.6 MB) and Inno Setup 6.7.3
+  installer (88.6 MB); `release_check.ps1` passed startup/clean-log/artifact
+  checks. Clean-VM click-through and signing remain manual.
 - **Test suites:** legacy Python 3.9 env 701 passed, 3 skipped (POSIX-only);
   clean Python 3.12.10 and 3.14.0 venvs each 689 passed, 15 skipped (optional
   dlib/InsightFace model tests skipped when absent); includes GUI/e2e and
@@ -950,7 +952,8 @@ record-only smokes, CI Docker build/healthcheck, and built Windows
 portable/installer artifacts. Remaining items are external verification gates:
 certified T1/T2 1-hour 4MP reference runs and T3/T4 24-hour soaks on reference
 hardware, physical ONVIF camera/PTZ interop, macOS/CoreML/VideoToolbox and
-Linux/AMD ROCm hardware, Windows clean-VM click-through/signing, local Docker
-Desktop WSL backend, optional liveness model weights (P1), and legal-counsel
-review of compliance/model terms. Keep the market-parity claim qualified until
-those published results exist.
+Linux/AMD ROCm hardware, Windows clean-VM click-through/signing, optional
+liveness model weights (P1), and legal-counsel review of compliance/model
+terms. Local Docker Desktop and CI Docker are now verified; an arm64 Docker
+image build remains if that distribution claim is needed. Keep the
+market-parity claim qualified until those published results exist.

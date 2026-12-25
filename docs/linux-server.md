@@ -243,7 +243,9 @@ Debian 13 amd64/arm64; on Ubuntu 22.04 / Debian 12 arm64 it resolves PySide6
 
 ## Verification
 
-The verified compatibility table above is the support boundary. CI
+The verified compatibility table above is the support boundary. See
+[development.md](development.md) for local/CI verification commands and the
+remaining T1-T4 reference-hardware backlogs. CI
 (`.github/workflows/ci.yml`) runs:
 
 - Windows GUI and full suite on Python 3.12, 3.13 and 3.14.

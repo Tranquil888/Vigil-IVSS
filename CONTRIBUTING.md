@@ -15,10 +15,23 @@ surveillance application built with Python, PySide6, OpenCV, dlib, and SQLite.
 
 ## Development setup
 
+See [docs/development.md](docs/development.md) for the full developer runbook
+(architecture invariants, clean Python 3.12-3.14 venvs, provider/Docker/CI
+commands, release/packaging steps and the remaining T1-T4/hardware gates).
+
 On Windows:
 
 ```powershell
 .\scripts\setup_env.ps1
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+For a clean supported-version environment (no pre-existing dlib/CUDA):
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[gui,dev]" -c constraints\recommended.txt
+$env:QT_QPA_PLATFORM = "offscreen"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
@@ -40,9 +53,16 @@ imports to the CLI or server packages; the GUI extra is optional. See
 Run the relevant checks before opening a pull request:
 
 ```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe tools\core_benchmark.py
+.\.venv\Scripts\python.exe scripts\license_check.py
+.\.venv\Scripts\python.exe scripts\generate_sbom.py --output dist\vigil.sbom.cdx.json
+node --check src\vigil\web\static\app.js
 ```
+
+Before tagging or publishing a release, see the packaging/release section of
+[docs/development.md](docs/development.md) and confirm all CI jobs are green.
 
 GUI tests use `QT_QPA_PLATFORM=offscreen` when no display is available. The
 full suite includes real-thread end-to-end tests and a display latency

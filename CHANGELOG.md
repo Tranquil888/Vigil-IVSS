@@ -88,10 +88,12 @@ ONVIF hardware, macOS/CoreML, and legal review remain external gates. See
   record-only smokes passed with 0 gaps/errors, 16.8/46.1/64.9% CPU and
   124/124/140 MB RSS. These are short synthetic smokes, not T1-T4
   certification.
-- GitHub Actions CI on a real Ubuntu runner built the Docker image and
-  smoke-tested `/api/health` successfully (local Docker Desktop's WSL backend
-  was wedged with `context deadline exceeded`). Linux/arm64 headless, Linux
-  GUI, Windows Python 3.12/3.13/3.14, and InsightFace jobs were run in CI.
+- Docker verified both locally after the host WSL repair (`docker build -t
+  vigil:local-verify .`, container `/api/health` `{"ok": true, "version":
+  "3.1.0"}`, `uid=10001(vigil)`, `docker compose config`) and in GitHub Actions
+  on a real Ubuntu runner (`docker-build` + health smoke). Linux/arm64
+  headless, Linux GUI, Windows Python 3.12/3.13/3.14, and InsightFace jobs were
+  run in CI; final run all 18 jobs green.
 - Two virtual ONVIF HTTP devices exercised over real localhost HTTP; real
   localhost MQTT 3.1.1 and SMTP socket deliveries both passed.
 
@@ -100,10 +102,11 @@ ONVIF hardware, macOS/CoreML, and legal review remain external gates. See
 - Certified T1/T2 1-hour 4MP/15 FPS runs and T3/T4 24-hour soaks on reference
   hardware; physical ONVIF camera/PTZ interop; macOS/CoreML/VideoToolbox and
   Linux/AMD ROCm real hardware; Windows clean-VM click-through and code
-  signing; local Docker Desktop WSL backend (CI runner Docker passed); optional
-  liveness model weights and legal-counsel review of model/compliance terms.
-  Do not claim certified 64-128 camera parity until those published results
-  exist. See `docs/competitive-plan.md` section 13.5.
+  signing; optional liveness model weights and legal-counsel review of
+  model/compliance terms (local and CI Docker passed; arm64 Docker image build
+  not run). Do not claim certified 64-128 camera parity until those published
+  results exist. See `docs/competitive-plan.md` section 13.5 and
+  `docs/development.md`.
 
 ## 3.0.0 (2026-12-25)
 
