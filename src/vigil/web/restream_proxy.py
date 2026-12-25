@@ -1,17 +1,20 @@
-"""Authenticated same-origin HTTP proxy for the loopback go2rtc sidecar.
+"""Authenticated same-origin proxy for the loopback go2rtc sidecar.
 
 The sidecar never listens on a LAN interface. Remote browsers talk only to
 Vigil's authenticated web server; this module forwards an allowlisted subset
-of go2rtc HTTP endpoints to ``127.0.0.1:<restream.api_port>`` after stripping
-hop-by-hop headers and cookies.
+of go2rtc HTTP endpoints and WebSocket signaling to
+``127.0.0.1:<restream.api_port>`` after stripping hop-by-hop headers and
+cookies.
 """
 
 from __future__ import annotations
 
 import http.client
+import select
+import socket
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 HOP_HEADERS = frozenset(
     {
@@ -36,6 +39,23 @@ REQUEST_ALLOWLIST = frozenset(
         "if-range",
         "range",
         "user-agent",
+    }
+)
+WEBSOCKET_REQUEST_HEADERS = frozenset(
+    {
+        "sec-websocket-key",
+        "sec-websocket-version",
+        "sec-websocket-protocol",
+        "sec-websocket-extensions",
+    }
+)
+WEBSOCKET_RESPONSE_HEADERS = frozenset(
+    {
+        "upgrade",
+        "connection",
+        "sec-websocket-accept",
+        "sec-websocket-protocol",
+        "sec-websocket-extensions",
     }
 )
 # Response headers that are safe to relay to the browser.
@@ -122,8 +142,6 @@ def _safe_relative_path(rest: str) -> str:
     if not raw or "\x00" in raw or "\\" in raw:
         raise ProxyError(400, "invalid restream path")
     decoded_once = raw
-    from urllib.parse import unquote
-
     for _ in range(2):
         decoded_once = unquote(decoded_once)
         if "\x00" in decoded_once or "\\" in decoded_once:
@@ -162,6 +180,126 @@ def _upstream_target(camera_id: str, rest: str, query_string: str) -> str:
     return upstream_path
 
 
+def _is_websocket_upgrade(headers: Dict[str, str]) -> bool:
+    return (
+        str(headers.get("upgrade") or "").strip().lower() == "websocket"
+        and "upgrade" in str(headers.get("connection") or "").lower()
+    )
+
+
+def _proxy_websocket(
+    *,
+    camera_id: str,
+    rest: str,
+    query_string: str,
+    headers: Dict[str, str],
+    api_port: int,
+) -> ProxyResult:
+    key = str(headers.get("sec-websocket-key") or "").strip()
+    if not key:
+        raise ProxyError(400, "WebSocket key is required")
+    target = _upstream_target(camera_id, rest, query_string)
+    try:
+        upstream = socket.create_connection(
+            ("127.0.0.1", int(api_port)), timeout=10.0
+        )
+    except Exception as err:
+        raise ProxyError(502, "restream upstream unavailable: %s" % err)
+    try:
+        lines = [
+            "GET %s HTTP/1.1" % target,
+            "Host: 127.0.0.1:%d" % int(api_port),
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            "Sec-WebSocket-Key: %s" % key,
+            "Sec-WebSocket-Version: %s"
+            % (str(headers.get("sec-websocket-version") or "13").strip()),
+        ]
+        for name in ("sec-websocket-protocol", "sec-websocket-extensions"):
+            value = str(headers.get(name) or "").strip()
+            if value:
+                lines.append("%s: %s" % (name.title(), value))
+        user_agent = str(headers.get("user-agent") or "").strip()
+        if user_agent:
+            lines.append("User-Agent: %s" % user_agent)
+        upstream.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+
+        buffer = b""
+        while b"\r\n\r\n" not in buffer:
+            chunk = upstream.recv(4096)
+            if not chunk:
+                raise ProxyError(502, "restream WebSocket upstream closed during handshake")
+            buffer += chunk
+            if len(buffer) > 64 * 1024:
+                raise ProxyError(502, "restream WebSocket upstream handshake is too large")
+        head, _, leftover = buffer.partition(b"\r\n\r\n")
+        head_lines = head.decode("latin-1", "replace").split("\r\n")
+        try:
+            status = int(head_lines[0].split()[1])
+        except Exception as err:
+            raise ProxyError(502, "restream WebSocket upstream returned an invalid handshake") from err
+        if status != 101:
+            if status >= 500:
+                raise ProxyError(502, "restream WebSocket upstream returned HTTP %d" % status)
+            raise ProxyError(status, "restream WebSocket upstream refused upgrade")
+        response_headers: Dict[str, str] = {}
+        for line in head_lines[1:]:
+            name, sep, value = line.partition(":")
+            if not sep:
+                continue
+            lowered = name.strip().lower()
+            if lowered in WEBSOCKET_RESPONSE_HEADERS:
+                response_headers[name.strip()] = value.strip()
+        if "upgrade" not in {key.lower() for key in response_headers}:
+            response_headers["Upgrade"] = "websocket"
+        if "connection" not in {key.lower() for key in response_headers}:
+            response_headers["Connection"] = "Upgrade"
+    except ProxyError:
+        try:
+            upstream.close()
+        except OSError:
+            pass
+        raise
+    except Exception as err:
+        try:
+            upstream.close()
+        except OSError:
+            pass
+        raise ProxyError(502, "restream WebSocket upstream failed: %s" % err)
+
+    upstream.settimeout(None)
+
+    def relay(handler: Any, head_only: bool) -> None:
+        client = handler.connection
+        try:
+            if leftover and not head_only:
+                client.sendall(leftover)
+            while True:
+                readable, _, _ = select.select([client, upstream], [], [], 0.5)
+                if not readable:
+                    continue
+                for source in readable:
+                    data = source.recv(65536)
+                    if not data:
+                        return
+                    destination = upstream if source is client else client
+                    destination.sendall(data)
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                upstream.close()
+            except OSError:
+                pass
+
+    return ProxyResult(
+        status=101,
+        content_type="",
+        headers=response_headers,
+        stream=relay,
+    )
+
+
 def proxy_request(
     *,
     method: str,
@@ -178,11 +316,16 @@ def proxy_request(
     if len(body or b"") > MAX_PROXY_BODY:
         raise ProxyError(413, "restream request body is too large")
     _check_same_origin(headers)
-    if str(headers.get("upgrade") or "").lower() == "websocket":
-        # A plain HTTP handler cannot safely half-close and tunnel a 101
-        # socket upgrade. Report this honestly; direct media/HTTPS reverse
-        # proxy guidance is documented, while MJPEG works through Vigil.
-        raise ProxyError(501, "WebSocket upgrade is not supported through this proxy; use MJPEG fallback or an HTTPS reverse proxy for go2rtc")
+    if _is_websocket_upgrade(headers):
+        if method != "GET":
+            raise ProxyError(405, "WebSocket upgrade requires GET")
+        return _proxy_websocket(
+            camera_id=camera_id,
+            rest=rest,
+            query_string=query_string,
+            headers=headers,
+            api_port=api_port,
+        )
     target = _upstream_target(camera_id, rest, query_string)
     upstream_headers = {
         key: value
@@ -219,6 +362,7 @@ def proxy_request(
             response_headers[str(key)] = str(value)
         # Set-Cookie, Server, Date, Content-Length and hop-by-hop headers are
         # intentionally never relayed from the sidecar.
+
     def relay(handler: Any, head_only: bool) -> None:
         try:
             if not head_only and status not in (204, 304):

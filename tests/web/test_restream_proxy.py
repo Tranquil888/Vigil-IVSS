@@ -31,7 +31,36 @@ class _Upstream(BaseHTTPRequestHandler):
 
     def do_GET(self):
         type(self).seen.append(("GET", self.path, dict(self.headers)))
-        if self.path.startswith("/api/fail"):
+        if self.path.startswith("/api/ws"):
+            key = self.headers.get("Sec-WebSocket-Key", "")
+            import base64
+            import hashlib
+
+            accept = base64.b64encode(
+                hashlib.sha1(
+                    (
+                        key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                    ).encode("ascii")
+                ).digest()
+            ).decode("ascii")
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", accept)
+            self.send_header("Set-Cookie", "sidecar=should-not-pass")
+            self.end_headers()
+            self.wfile.flush()
+            self.connection.settimeout(2.0)
+            try:
+                while True:
+                    data = self.connection.recv(4096)
+                    if not data:
+                        break
+                    self.connection.sendall(b"echo:" + data)
+            except OSError:
+                pass
+            self.close_connection = True
+        elif self.path.startswith("/api/fail"):
             self._reply(500, "upstream exploded")
         elif self.path.startswith("/api/ping"):
             self._reply(200, json.dumps({"pong": True, "path": self.path}), "application/json")
@@ -229,6 +258,91 @@ def test_proxy_preserves_same_origin_and_filters_hop_headers(tmp_path):
         # Upstream 5xx is mapped honestly to 502 rather than pretending success.
         status, _, _ = client.get("/restream/front/api/fail")
         assert status == 502
+    finally:
+        manager.stop()
+        upstream.shutdown()
+        upstream.server_close()
+        close_env(context, server)
+
+
+def test_restream_proxy_tunnels_websocket_and_strips_sidecar_cookie(tmp_path):
+    import base64
+    import os
+    import socket
+
+    client, context, server, cfg, config_path, manager, upstream, port = _setup(tmp_path)
+    try:
+        setup_admin(client)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        sock = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+        sock.settimeout(5)
+        try:
+            request = (
+                "GET /restream/front/api/ws?src=front HTTP/1.1\r\n"
+                "Host: 127.0.0.1:%d\r\n"
+                "Origin: http://127.0.0.1:%d\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Key: %s\r\n"
+                "Sec-WebSocket-Version: 13\r\n"
+                "Cookie: vigil_session=%s; vigil_csrf=%s\r\n\r\n"
+                % (
+                    server.port,
+                    server.port,
+                    key,
+                    client.cookies["vigil_session"],
+                    client.cookies["vigil_csrf"],
+                )
+            )
+            sock.sendall(request.encode("ascii"))
+            raw = b""
+            while b"\r\n\r\n" not in raw:
+                chunk = sock.recv(4096)
+                assert chunk
+                raw += chunk
+            head = raw.split(b"\r\n\r\n", 1)[0].decode("latin-1")
+            assert head.startswith("HTTP/1.1 101"), head
+            lowered = head.lower()
+            assert "upgrade: websocket" in lowered
+            assert "sec-websocket-accept:" in lowered
+            assert "set-cookie" not in lowered
+            sock.sendall(b"hello")
+            echoed = b""
+            while len(echoed) < len(b"echo:hello"):
+                echoed += sock.recv(4096)
+            assert echoed == b"echo:hello"
+        finally:
+            sock.close()
+        assert _Upstream.seen[-1][0] == "GET"
+        assert _Upstream.seen[-1][1] == "/api/ws?src=front"
+
+        # Cross-origin WebSocket upgrade is rejected before reaching upstream.
+        before = len(_Upstream.seen)
+        sock = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+        try:
+            sock.sendall(
+                (
+                    "GET /restream/front/api/ws?src=front HTTP/1.1\r\n"
+                    "Host: 127.0.0.1:%d\r\n"
+                    "Origin: http://evil.test\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    "Sec-WebSocket-Key: %s\r\n"
+                    "Sec-WebSocket-Version: 13\r\n"
+                    "Cookie: vigil_session=%s; vigil_csrf=%s\r\n\r\n"
+                    % (
+                        server.port,
+                        key,
+                        client.cookies["vigil_session"],
+                        client.cookies["vigil_csrf"],
+                    )
+                ).encode("ascii")
+            )
+            status_line = sock.recv(4096).decode("latin-1")
+            assert " 403 " in status_line, status_line
+        finally:
+            sock.close()
+        assert len(_Upstream.seen) == before
     finally:
         manager.stop()
         upstream.shutdown()

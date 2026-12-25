@@ -4520,6 +4520,20 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send(self, response: Response, request_method: str) -> None:
         head = request_method == "HEAD"
+        if response.status == 101 and response.stream is not None:
+            # WebSocket/upgrade tunnel: preserve the upstream 101 handshake and
+            # raw socket bytes without injecting security/CSP headers.
+            self.send_response(response.status)
+            for key, value in (response.headers or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            try:
+                self.wfile.flush()
+            except OSError:
+                pass
+            response.stream(self, head)
+            self.close_connection = True
+            return
         if response.stream is not None:
             self.send_response(response.status)
             self.send_header("Content-Type", response.content_type)

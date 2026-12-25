@@ -37,6 +37,7 @@ ASSETS: Dict[str, Dict[str, object]] = {
         "archive": "go2rtc_win64.zip",
         "size": 8_295_611,
         "sha256": "581e7d4974df534c6412bde40b60feca5ac26f38a0491b5be879e8b680626668",
+        "member": "go2rtc_windows_amd64.exe",
         "binary": "go2rtc.exe",
     },
     "linux": {
@@ -131,9 +132,12 @@ def fetch(
                     for name in bundle.namelist()
                     if not name.endswith("/")
                 }
-                member = names.get(str(asset["binary"]))
+                wanted_member = str(asset.get("member") or asset["binary"])
+                member = names.get(wanted_member) or names.get(str(asset["binary"]))
                 if member is None:
-                    raise OSError("go2rtc archive is missing %s" % asset["binary"])
+                    raise OSError(
+                        "go2rtc archive is missing %s" % wanted_member
+                    )
                 info = bundle.getinfo(member)
                 if info.file_size > 128 * 1024 * 1024:
                     raise OSError("go2rtc binary is unexpectedly large")

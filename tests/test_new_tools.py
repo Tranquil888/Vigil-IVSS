@@ -91,6 +91,7 @@ def test_fetch_go2rtc_pins_hashes_and_requires_license(tmp_path):
         assert len(str(asset["sha256"])) == 64
         assert int(asset["size"]) > 0
         assert str(asset["url"]).startswith("https://github.com/AlexxIT/go2rtc/releases/download/")
+    assert module.ASSETS["windows"]["member"] == "go2rtc_windows_amd64.exe"
     try:
         module.fetch(tmp_path, platform_name="linux", accept_license=False)
     except OSError as err:
@@ -98,6 +99,44 @@ def test_fetch_go2rtc_pins_hashes_and_requires_license(tmp_path):
     else:
         raise AssertionError("fetch_go2rtc accepted a download without license acceptance")
     assert not list(tmp_path.iterdir())
+
+
+def test_fetch_go2rtc_extracts_actual_windows_member_name(tmp_path):
+    import hashlib
+    import importlib.util
+    import zipfile
+
+    spec = importlib.util.spec_from_file_location(
+        "fetch_go2rtc_extract", ROOT / "scripts" / "fetch_go2rtc.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    archive = tmp_path / "fake-go2rtc.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("go2rtc_windows_amd64.exe", b"MZ fake go2rtc binary")
+    payload = archive.read_bytes()
+    module.ASSETS["windows"] = {
+        "url": "https://github.com/AlexxIT/go2rtc/releases/download/v1.11.0/go2rtc_win64.zip",
+        "archive": "go2rtc_win64.zip",
+        "size": len(payload),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "member": "go2rtc_windows_amd64.exe",
+        "binary": "go2rtc.exe",
+    }
+
+    def fake_downloader(url, target, max_bytes=None):
+        target.write_bytes(payload)
+
+    dest = tmp_path / "bin"
+    result = module.fetch(
+        dest,
+        platform_name="windows",
+        accept_license=True,
+        downloader=fake_downloader,
+    )
+    assert result == dest / "go2rtc.exe"
+    assert result.read_bytes() == b"MZ fake go2rtc binary"
+    assert (dest / "GO2RTC.LICENSE.txt").is_file()
 
 
 def test_object_benchmark_metrics_with_stub_detector():

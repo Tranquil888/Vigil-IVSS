@@ -108,6 +108,22 @@ def test_go2rtc_config_loopback_and_manager_lifecycle(tmp_path):
     assert 'rtsp://10.0.0.5/sub' in text
     assert "0.0.0.0" not in text
 
+    public_cfg = VigilConfig(
+        cameras=[CameraConfig(id="front", name="Front", source="rtsp://10.0.0.5/sub")],
+        restream={
+            "enabled": True,
+            "api_port": 1984,
+            "rtsp_port": 8554,
+            "webrtc_port": 8555,
+            "public_host": "192.168.1.20",
+        },
+    )
+    public_text = render_go2rtc_config(public_cfg)
+    assert 'listen: "0.0.0.0:8555"' in public_text
+    assert "candidates:" in public_text
+    assert '- "192.168.1.20:8555"' in public_text
+    assert 'listen: "127.0.0.1:1984"' in public_text
+
     windows_cfg = VigilConfig(
         cameras=[
             CameraConfig(id="front", name="Front", source=r"C:\videos\cam #1.mp4")
