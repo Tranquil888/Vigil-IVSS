@@ -69,6 +69,13 @@ def test_install_script_is_headless_only_and_builds_dlib_without_gui():
 def test_build_script_mentions_the_gui_extra():
     text = (ROOT / "scripts" / "build_cpu.ps1").read_text(encoding="utf-8")
     assert 'pip install -e `".[gui,dev]`"' in text
+    assert "[gui,record,onnx,mqtt]" in text
+
+
+def test_linux_installer_installs_media_and_recording_extras():
+    text = (ROOT / "deploy" / "install_linux.sh").read_text(encoding="utf-8")
+    assert "ffmpeg" in text
+    assert "[record,onnx,mqtt]" in text
 
 
 def test_ci_runs_cli_smoke_on_arm64_too():

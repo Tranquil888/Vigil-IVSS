@@ -3,7 +3,9 @@ services:
     build:
       context: .
       args:
-        VIGIL_EXTRAS: ""
+        # Defaults to the batteries-included media stack; override with
+        # VIGIL_EXTRAS='[record,onnx,mqtt,insightface]' if desired.
+        VIGIL_EXTRAS: "[record,onnx,mqtt]"
     image: vigil:local
     restart: unless-stopped
     ports:

@@ -33,6 +33,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "service"; Description: "Install Vigil as a Windows service (starts at boot; requires administrator and the winservice extra)"; GroupDescription: "Server options:"; Flags: unchecked
 
 [Files]
 Source: "..\dist\Vigil\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -43,3 +44,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\vigil-cli.exe"; Parameters: "service install --config ""{userappdata}\Vigil\config.toml"" --data-dir ""{localappdata}\Vigil"""; StatusMsg: "Installing Vigil Windows service..."; Flags: runhidden waituntilterminated; Tasks: service
+
+[UninstallRun]
+Filename: "{app}\vigil-cli.exe"; Parameters: "service stop"; Flags: runhidden waituntilterminated
+Filename: "{app}\vigil-cli.exe"; Parameters: "service uninstall"; Flags: runhidden waituntilterminated

@@ -17,6 +17,10 @@ tls_cert = ""
 tls_key = ""
 setup_token = ""
 trust_proxy = false
+# Extra Host header names allowed when listening off loopback (DNS rebinding
+# hardening). Empty keeps local loopback behavior; non-loopback rejects unknown
+# DNS names. Example: allowed_hosts = ["vigil.lan"]
+allowed_hosts = []
 max_body_bytes = 16777216
 
 [auth]
@@ -123,6 +127,7 @@ pre_capture_s = 5
 post_capture_s = 10
 cleanup_interval_s = 3600
 rtsp_transport = "tcp"
+ffmpeg_bin = ""          # explicit FFmpeg path; empty = VIGIL_FFMPEG, bundle, then PATH
 
 [hardware]
 decode = "auto"          # auto | none | nvdec | qsv | vaapi | d3d11va | videotoolbox
@@ -171,6 +176,7 @@ binary = ""                  # path or VIGIL_GO2RTC / go2rtc on PATH
 api_port = 1984
 rtsp_port = 8554
 webrtc_port = 8555
+public_host = ""             # optional advertised host/IP for WebRTC ICE candidates
 
 [backup]
 enabled = false

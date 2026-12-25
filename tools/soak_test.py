@@ -13,7 +13,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
@@ -24,9 +24,34 @@ if str(ROOT / "tools") not in sys.path:
 from scale_benchmark import run_benchmark  # noqa: E402
 
 
-def evaluate(report: Dict[str, Any], *, max_growth_pct: float = 5.0, max_gap_s: float = 1.0) -> Dict[str, Any]:
+CERTIFICATION_MIN_SECONDS = {
+    "T1": 3600.0,
+    "T2": 3600.0,
+    "T3": 86400.0,
+    "T4": 86400.0,
+}
+
+
+def evaluate(
+    report: Dict[str, Any],
+    *,
+    max_growth_pct: float = 5.0,
+    max_gap_s: float = 1.0,
+    tier: Optional[str] = None,
+) -> Dict[str, Any]:
     metrics = report["metrics"]
     failures = []
+    tier_value = str(tier).upper() if tier else None
+    if tier_value and tier_value not in CERTIFICATION_MIN_SECONDS:
+        failures.append("unknown certification tier %s" % tier_value)
+    duration_s = float(report["config"].get("seconds") or 0.0)
+    if tier_value in CERTIFICATION_MIN_SECONDS:
+        required = CERTIFICATION_MIN_SECONDS[tier_value]
+        if duration_s < required:
+            failures.append(
+                "%s certification requires at least %.0fs (run was %.0fs)"
+                % (tier_value, required, duration_s)
+            )
     if int(metrics.get("inference_errors") or 0) > 0:
         failures.append("inference errors > 0")
     if float(metrics.get("segment_max_gap_s") or 0.0) > max_gap_s:
@@ -50,6 +75,13 @@ def evaluate(report: Dict[str, Any], *, max_growth_pct: float = 5.0, max_gap_s: 
             else "rss_growth_pct",
         },
         "duration_s": report["config"]["seconds"],
+        "tier": tier_value,
+        "certification_requested": bool(tier_value),
+        "certified": bool(
+            tier_value
+            and not failures
+            and duration_s >= CERTIFICATION_MIN_SECONDS.get(tier_value, 1e18)
+        ),
     }
     return report
 
@@ -68,6 +100,12 @@ def main(argv=None) -> int:
     parser.add_argument("--output", default=None)
     parser.add_argument("--max-growth-pct", type=float, default=5.0)
     parser.add_argument("--max-gap-s", type=float, default=1.0)
+    parser.add_argument(
+        "--tier",
+        choices=("T1", "T2", "T3", "T4"),
+        default=None,
+        help="require certification duration (T1/T2 >= 1h, T3/T4 >= 24h)",
+    )
     args = parser.parse_args(argv)
     report = run_benchmark(
         cameras=args.cameras,
@@ -83,6 +121,7 @@ def main(argv=None) -> int:
         report,
         max_growth_pct=args.max_growth_pct,
         max_gap_s=args.max_gap_s,
+        tier=args.tier,
     )
     text = json.dumps(report, indent=2, default=str)
     if args.output:

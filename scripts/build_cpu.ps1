@@ -11,6 +11,7 @@ Push-Location $Root
 try {
     & $Python -c "import PyInstaller" 2>$null
     if ($LASTEXITCODE -ne 0) {
+        # Install with .[gui,record,onnx,mqtt] (plus dev for PyInstaller).
         throw "PyInstaller is not installed. Run: $Python -m pip install -e `".[gui,dev]`""
     }
 

@@ -345,3 +345,31 @@ jobs:
 
       - name: Run GUI tests offscreen
         run: python -m pytest -q tests/gui
+
+  provider-smoke:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-14]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install ONNX Runtime and dev extras
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,onnx]"
+      - name: Synthetic ONNX provider smoke (honest actual providers)
+        shell: bash
+        run: |
+          python tools/provider_smoke.py --synthetic --json --output provider-smoke.json
+          python - <<'PY'
+          import json
+          data = json.load(open("provider-smoke.json", encoding="utf-8"))
+          cpu = [a for a in data["onnx_smoke"]["attempts"] if a["requested"] == "CPUExecutionProvider"]
+          assert cpu and cpu[0]["status"] == "ok" and cpu[0]["actual"] == "CPUExecutionProvider"
+          print("provider-smoke-ok", data["providers"]["available"])
+          PY

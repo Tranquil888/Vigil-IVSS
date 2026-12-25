@@ -165,3 +165,27 @@ def test_linux_installer_supports_opt_in_insightface_with_license():
     assert "fetch_insightface.py" in text
     assert "--accept-license" in text
     assert "non-commercial" in text.lower()
+
+
+def test_default_artifacts_ship_a_browser_playable_media_stack():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "ffmpeg" in dockerfile
+    assert "[record,onnx,mqtt]" in dockerfile
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "[record,onnx,mqtt]" in compose
+
+    installer = (ROOT / "deploy" / "install_linux.sh").read_text(encoding="utf-8")
+    assert "ffmpeg" in installer
+    assert "[record,onnx,mqtt]" in installer
+
+    spec = (ROOT / "packaging" / "vigil.spec").read_text(encoding="utf-8")
+    assert '"av"' in spec or "'av'" in spec
+    assert "cli_entry.py" in spec
+    assert "vigil-cli" in spec
+
+
+def test_setup_and_build_scripts_include_record_onnx_mqtt_extras():
+    setup = (ROOT / "scripts" / "setup_env.ps1").read_text(encoding="utf-8")
+    assert "record" in setup and "onnx" in setup and "mqtt" in setup
+    build = (ROOT / "scripts" / "build_cpu.ps1").read_text(encoding="utf-8")
+    assert "record" in build and "onnx" in build and "mqtt" in build

@@ -40,9 +40,9 @@ try {
     $VenvPython = Join-Path $Root "$Venv\Scripts\python.exe"
 
     & $VenvPython -m pip install --upgrade pip
-    $Extras = ".[gui,dev]"
+    $Extras = ".[gui,dev,record,onnx,mqtt]"
     if ($WithInsightFace) {
-        $Extras = ".[gui,dev,insightface]"
+        $Extras = ".[gui,dev,record,onnx,mqtt,insightface]"
     }
     & $VenvPython -m pip install -e $Extras
     if ($LASTEXITCODE -ne 0) {

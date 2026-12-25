@@ -44,6 +44,15 @@ for name in (
 
 hiddenimports.extend(collect_submodules("sqlalchemy.dialects.sqlite"))
 
+# PyAV supplies the fallback stream-copy recorder when the system FFmpeg is
+# absent. Collect it only when the build interpreter has the record extra.
+try:
+    import av  # noqa: F401
+except ImportError:
+    pass
+else:
+    collect("av")
+
 # The checkmark assets are loaded by theme.py at run time, not imported.
 RESOURCES = SRC / "vigil" / "gui" / "resources"
 if RESOURCES.is_dir():
@@ -67,6 +76,29 @@ for name in ("insightface", "onnxruntime"):
         pass
     else:
         collect(name)
+
+# Windows service support is optional and only present when the build
+# interpreter has the winservice extra installed.
+for name in ("win32serviceutil", "win32service", "servicemanager", "win32event", "win32api"):
+    try:
+        __import__(name)
+    except ImportError:
+        pass
+    else:
+        collect(name)
+
+# Never ship package self-test datasets (e.g. onnxruntime/datasets/*.onnx)
+# as if they were Vigil model weights; Vigil's own weights are user-fetched.
+def _is_package_test_data(entry):
+    try:
+        source = str(entry[0]).replace("\\", "/").lower()
+    except Exception:
+        return False
+    return "/onnxruntime/datasets/" in source or "/onnx/backend/test/data/" in source
+
+
+datas = [entry for entry in datas if not _is_package_test_data(entry)]
+binaries = [entry for entry in binaries if not _is_package_test_data(entry)]
 
 CUDA_DLLS = ("cudnn64_9.dll", "cudart64_12.dll", "cublasLt64_12.dll")
 
@@ -177,10 +209,42 @@ exe = EXE(
     console=False,
 )
 
+# Console companion for headless/server management: vigil-cli.exe serve,
+# vigil-cli.exe models ..., vigil-cli.exe doctor --json, etc.
+cli_a = Analysis(
+    [str(ROOT / "packaging" / "cli_entry.py")],
+    pathex=[str(SRC)],
+    binaries=list(binaries),
+    datas=list(datas),
+    hiddenimports=list(hiddenimports),
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["tkinter", "legacy", "tests", "PySide6", "shiboken6"],
+    noarchive=False,
+)
+cli_a.binaries = [entry for entry in cli_a.binaries if not is_conda_icu(entry)]
+cli_pyz = PYZ(cli_a.pure)
+cli_exe = EXE(
+    cli_pyz,
+    cli_a.scripts,
+    [],
+    exclude_binaries=True,
+    name="vigil-cli",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+)
+
 coll = COLLECT(
     exe,
+    cli_exe,
     a.binaries,
+    cli_a.binaries,
     a.datas,
+    cli_a.datas,
     strip=False,
     upx=False,
     name="Vigil",

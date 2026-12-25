@@ -136,10 +136,16 @@ def _smoke_onnx(model: Path, report: Dict[str, Any]) -> Dict[str, Any]:
         return result
     available = list(ort.get_available_providers())
     for requested in PROVIDER_REQUESTS:
-        attempt: Dict[str, Any] = {"requested": requested}
+        attempt: Dict[str, Any] = {
+            "requested": requested,
+            "actual": "",
+            "ok": False,
+            "reason": "",
+        }
         if requested not in available and requested != "CPUExecutionProvider":
             attempt["status"] = "not_available"
             attempt["actual_provider"] = None
+            attempt["reason"] = "provider is not available in this ONNX Runtime build"
             result["attempts"].append(attempt)
             continue
         providers = [requested]
@@ -168,31 +174,96 @@ def _smoke_onnx(model: Path, report: Dict[str, Any]) -> Dict[str, Any]:
                 "ok" if requested in actual else "fallback"
             )
             attempt["actual_provider"] = actual[0] if actual else ""
+            attempt["actual"] = actual[0] if actual else ""
             attempt["actual_providers"] = actual
+            attempt["ok"] = bool(requested in actual)
+            if requested not in actual:
+                attempt["reason"] = "runtime selected %s instead" % (actual[0] if actual else "no provider")
         except Exception as err:
             attempt["status"] = "error"
             attempt["error"] = str(err)[:300]
+            attempt["actual"] = ""
+            attempt["ok"] = False
+            attempt["reason"] = str(err)[:300]
         result["attempts"].append(attempt)
     return result
+
+
+def _synthetic_model(path: Path) -> Path:
+    try:
+        import numpy as np  # noqa: F401
+        import onnx
+        from onnx import TensorProto, helper, numpy_helper
+    except Exception as err:
+        raise RuntimeError("the synthetic smoke needs the onnx package: %s" % err)
+    weight = numpy_helper.from_array(
+        __import__("numpy").ones((2, 2), dtype="float32"), name="W"
+    )
+    graph = helper.make_graph(
+        [
+            helper.make_node("MatMul", ["X", "W"], ["Y"]),
+        ],
+        "vigil_synthetic",
+        [helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 2])],
+        [helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1, 2])],
+        initializer=[weight],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+    model.ir_version = 8
+    onnx.checker.check_model(model)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    onnx.save(model, str(path))
+    return path
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--models-dir", default=None)
     parser.add_argument("--onnx-model", default=None)
+    parser.add_argument(
+        "--synthetic",
+        action="store_true",
+        help="generate a tiny in-memory Add/MatMul ONNX graph; no model download",
+    )
     parser.add_argument("--json", action="store_true", help="JSON output (default)")
     parser.add_argument("--output", default=None)
     args = parser.parse_args(argv)
-    report = collect(
-        Path(args.models_dir) if args.models_dir else None,
-        Path(args.onnx_model) if args.onnx_model else None,
-    )
+    synthetic_dir = None
+    onnx_model = Path(args.onnx_model) if args.onnx_model else None
+    try:
+        if args.synthetic and onnx_model is None:
+            import tempfile
+
+            synthetic_dir = Path(tempfile.mkdtemp(prefix="vigil-synthetic-"))
+            onnx_model = _synthetic_model(synthetic_dir / "synthetic.onnx")
+        report = collect(
+            Path(args.models_dir) if args.models_dir else None,
+            onnx_model,
+        )
+        if args.synthetic:
+            report["synthetic"] = True
+    except Exception as err:
+        report = {
+            "error": str(err),
+            "providers": {"requested": list(PROVIDER_REQUESTS), "available": []},
+            "onnx_smoke": {"error": str(err), "attempts": []},
+            "synthetic": bool(args.synthetic),
+        }
+    finally:
+        if synthetic_dir is not None:
+            import shutil
+
+            shutil.rmtree(str(synthetic_dir), ignore_errors=True)
     text = json.dumps(report, indent=2, default=str)
     if args.output:
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         Path(args.output).write_text(text + "\n", encoding="utf-8")
     print(text)
-    return 0
+    cpu_ok = any(
+        item.get("requested") == "CPUExecutionProvider" and item.get("status") == "ok"
+        for item in (report.get("onnx_smoke") or {}).get("attempts", [])
+    )
+    return 0 if (not args.synthetic or cpu_ok) else 1
 
 
 if __name__ == "__main__":

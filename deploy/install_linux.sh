@@ -95,9 +95,9 @@ done
 
 apt-get update
 if [ "$SKIP_DLIB" -eq 0 ]; then
-    packages="ca-certificates python3 python3-venv python3-pip python3-dev build-essential cmake libopenblas-dev liblapack-dev"
+    packages="ca-certificates python3 python3-venv python3-pip python3-dev build-essential cmake ffmpeg libopenblas-dev liblapack-dev"
 else
-    packages="ca-certificates python3 python3-venv python3-pip"
+    packages="ca-certificates python3 python3-venv python3-pip ffmpeg"
 fi
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $packages
 
@@ -121,11 +121,11 @@ if ! "$VENV/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info >
     exit 1
 fi
 "$VENV/bin/python" -m pip install --upgrade pip
+EXTRAS="[record,onnx,mqtt]"
 if [ "$INSIGHTFACE" -eq 1 ]; then
-    "$VENV/bin/python" -m pip install "${STAGE}[insightface]"
-else
-    "$VENV/bin/python" -m pip install "$STAGE"
+    EXTRAS="[record,onnx,mqtt,insightface]"
 fi
+"$VENV/bin/python" -m pip install "${STAGE}${EXTRAS}"
 
 if [ "$SKIP_DLIB" -eq 0 ]; then
     if ! DLIB_NO_GUI_SUPPORT=ON "$VENV/bin/python" -m pip install "dlib==20.0.1"; then
