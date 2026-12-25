@@ -18,7 +18,7 @@ is missing; they never crash the process and never silently claim a provider.
 
 | Extra | Packages | Notes |
 |---|---|---|
-| base | opencv-python-headless, numpy, pydantic, SQLAlchemy, tomlkit, psutil, cryptography | Headless server/CLI/core pipeline. No Qt. |
+| base | opencv-python-headless, numpy, pydantic, SQLAlchemy, tomlkit, psutil, cryptography>=50,<52 | Headless server/CLI/core pipeline. No Qt. cryptography is pinned above audited-vulnerable releases (PYSEC-2026-3552/3553/3554, GHSA-537c-gmf6-5ccf). |
 | `server` | none | Local web/API uses the Python standard library (`http.server`, `ssl`, `smtplib`, `urllib`, `hashlib.scrypt`). |
 | `record` | `av>=12` (Python >=3.12) | Optional PyAV stream-copy path; system FFmpeg and OpenCV fallback are detected at runtime. |
 | `gui` | `PySide6-Essentials>=6.7,<6.13` | Dynamic Qt LGPLv3; kept out of base/dev installs. |

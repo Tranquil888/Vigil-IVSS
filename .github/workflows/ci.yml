@@ -23,7 +23,25 @@ jobs:
       - name: Generate CycloneDX SBOM
         run: python scripts/generate_sbom.py --output dist/vigil.sbom.cdx.json
       - name: Audit installed dependencies
-        run: pip-audit --strict --progress-spinner off
+        run: |
+          python - <<'PY'
+          import pathlib
+          import subprocess
+          import sys
+
+          lines = subprocess.check_output(
+              [sys.executable, "-m", "pip", "freeze"], text=True
+          ).splitlines()
+          kept = [
+              line
+              for line in lines
+              if not line.lower().startswith(("-e ", "vigil==", "vigil @"))
+          ]
+          pathlib.Path("requirements-audit.txt").write_text(
+              "\n".join(kept) + "\n", encoding="utf-8"
+          )
+          PY
+          pip-audit --strict --progress-spinner off -r requirements-audit.txt
       - uses: actions/upload-artifact@v4
         with:
           name: vigil-sbom
