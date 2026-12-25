@@ -211,6 +211,35 @@ Release checks on the released tree/artifacts:
   (named-pipe `Internal Server Error` / backend `no connected NIC`); CI
   buildx/QEMU workflow builds amd64+arm64. See competitive-plan §13.7.
 
+## Release 3.3.0 verification (25 December 2026)
+
+- **Tests:** full clean Python 3.12.10 environment (PySide6 6.12.1, PyAV
+  19.1.0, onnxruntime 1.32.0 CPU, InsightFace 2.2, OpenCV 5.1.0.95,
+  cryptography 51.0.1, pywin32 312, Playwright 1.66.1) -> **769 passed,
+  8 skipped** (dlib absent so optional dlib tests skip cleanly). Includes
+  browser E2E playback/export and the `/zones` canvas/rule browser test.
+- **License/BOM/JS:** `scripts/license_check.py` -> **21 components / 7 model
+  notices**; `dist/vigil.sbom.cdx.json` regenerated (CycloneDX 1.5); JS syntax
+  checks pass for `app.js`, `models.js`, `settings.js` and `zones.js`.
+- **Dependency audit:** `pip-audit --strict` on the full face-capable
+  environment reports one advisory, **pillow 13.0.0 CVE-2026-137940**, with
+  no fixed release available; Pillow is pulled only by the optional
+  InsightFace/scikit-image chain. No other advisories were reported.
+- **Windows artifacts:** `dist\Vigil` 584.4 MB (with PyAV/ONNX Runtime/
+  InsightFace/pywin32 and 0 `.onnx`/`.dat`), `Vigil-portable-3.3.0.zip`
+  252.8 MB SHA256
+  `D9BD78BBF2C3E00C80B25ABF8BB430C43613365CB80BB90DBE6B6E98433A3250`,
+  `Vigil-3.3.0-setup.exe` 177.6 MB SHA256
+  `6ABD0EEBAFE5E0DBE19857EF09CEE356328ACAB70E77B168F3DA89195751A304`.
+  `scripts/release_check.ps1` passed all checks; unsigned/clean-VM service
+  boot remains manual.
+- **External gates unchanged:** no T1-T4 1h/24h reference-hardware
+  certification, physical multi-vendor ONVIF/PTZ/hardware decode matrix or
+  validated liveness model was run. Local Docker daemon was unreachable
+  (`Internal Server Error`), and a direct go2rtc fetch from this host hit an OS
+  trust-store SSL error; CI workflows remain the build/provider verification
+  path.
+
 ## Scale target status (honest)
 
 | Tier | Cameras | Status |
@@ -225,6 +254,8 @@ report with hardware, exact commands, raw JSON and gap analysis exists.
 `tools/soak_test.py` and the `Scale Soak` GitHub workflow provide the 24-hour
 run path (self-hosted/manual for full 24h). Provider support status is produced
 by `tools/provider_smoke.py`; providers reported `not_available` are not
-promised. Hardware decode uses OpenCV `CAP_PROP_HW_ACCELERATION` per camera
-with honest fallback/status (`hardware.decode` auto/none/nvdec/qsv/vaapi/
-d3d11va/videotoolbox); `ffmpeg -hwaccels` is reported in Diagnostics.
+promised. FFmpeg decode supports explicit `hardware.decode` modes
+(`auto`/`none`/`nvdec`/`qsv`/`vaapi`/`d3d11va`/`videotoolbox`) with stderr
+decoder evidence and honest fallback; OpenCV capture can also pass
+`CAP_PROP_HW_ACCELERATION` per camera with fallback/status; `ffmpeg -hwaccels`
+is reported in Diagnostics.

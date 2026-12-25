@@ -4,7 +4,7 @@
 
 #define MyAppName "Vigil"
 #ifndef MyAppVersion
-#define MyAppVersion "3.2.0"
+#define MyAppVersion "3.3.0"
 #endif
 #define MyAppPublisher "Vigil"
 #define MyAppExeName "Vigil.exe"

@@ -1,5 +1,104 @@
 # Changelog
 
+## 3.3.0 (2026-12-25)
+
+"Batteries-included NVR" release delivering the locally-actionable v3.3-v3.6
+competitive-plan work. Keeps the Python 3.12-3.14 and config schema 2
+compatibility floor; SQLite schema is v7 with an automatic private
+pre-migration backup. Existing 3.1.0/3.2.0 configs and databases upgrade in
+place. No model weights, GPL FFmpeg/libx264 builds or NVIDIA runtime DLLs are
+bundled.
+
+### Added
+
+- Default media stack: Docker installs Debian `ffmpeg` and defaults to
+  `[record,onnx,mqtt]` extras; the Linux installer installs `ffmpeg` plus those
+  extras; Windows setup/build scripts include record/onnx/mqtt (plus optional
+  gui/winservice/insightface). Added `record.ffmpeg_bin`, media resolution and
+  PyAV/PySide6 status, and a `diagnostics.media`/`vigil doctor` media report.
+- License-gated model manager share (`vigil/model_fetch.py`), pinned InsightFace
+  `buffalo_s`/`buffalo_sc`/`buffalo_l` archive sizes/hashes, Web Models page
+  and `/api/models*`, CLI `vigil models list/verify/fetch/remove`, and frozen
+  `vigil-cli.exe` console companion in the PyInstaller bundle.
+- Gated stream-copy recording: motion/event modes retain the selected
+  FFmpeg/PyAV copy backend, gate cached segments with pre/post-capture activity
+  windows, retain boundary-overlapping segments, persist `has_motion`/
+  `has_event` flags (`RecordingStore.mark_flags`), and report the OpenCV
+  re-encode (`mp4v`) fallback explicitly.
+- Web management UI refresh retaining the existing palette: sidebar/topbar
+  density, camera edit/delete/test, people edit/photo delete, unknown-cluster
+  crops, user edit/delete and API-key revoke, notification channel CRUD and
+  test-send with destination-bound secret masking, Settings Essentials and
+  Advanced TOML tabs preserving includes/profiles/secrets, and a `/zones`
+  canvas polygon/line editor with zone geometry validation, rules CRUD, RBAC,
+  CSRF, audit and live config reload.
+- Authenticated same-origin restream proxy (`src/vigil/web/restream_proxy.py`):
+  relative `/restream/<camera>/...` URLs,
+  loopback-only upstream, allowlisted paths/headers, traversal and blocked-API
+  rejection, same-origin checks, cookie/hop-header stripping, honest `501` for
+  WebSocket upgrades with MJPEG fallback; `restream.public_host` and pinned
+  `scripts/fetch_go2rtc.py` (v1.11.0).
+- Optional Windows service support: `winservice` extra (`pywin32`),
+  `vigil service install/uninstall/start/stop/status/run`, Inno Setup optional
+  service task/cleanup, and CLI/service tests.
+- Real FFmpeg rawvideo decode source (`video/ffmpeg_source.py`) with explicit
+  hardware modes, credential-redacted argv/reporting, stderr decoder evidence
+  and honest OpenCV fallback; `tools/decode_probe.py`; class-aware stable
+  `ObjectTracker` IDs with per-track event dedupe and `tools/object_benchmark.py`.
+- ONVIF WS-Security UsernameToken (`auth_mode="wsse"`, PasswordText and
+  PasswordDigest), discovery dedupe and `tools/onvif_probe.py`; synthetic
+  ONNX Runtime provider smoke (`tools/provider_smoke.py --synthetic`);
+  `tools/rtsp_farm.py`; `tools/soak_test.py --tier` duration gates.
+- Per-user TOTP/2FA (RFC 6238 SHA1/30 s/6 digits, +/-1 window, replay
+  prevention, encrypted secret via vault or FERNET key file, single-use hashed
+  recovery codes) with login second-factor prompt, enrollment/confirm/disable/
+  recovery APIs and UI controls; schema v7 migration with private pre-migration
+  backup; `api.allowed_hosts` Host-header validation for non-loopback listeners.
+- Liveness honesty: reports `validated: false` with optical-spoofing caveat;
+  no liveness model shipped or claimed. Capability matrix, release/roadmap
+  notes, report index, refreshed visual-review screenshots, Playwright browser
+  E2E + visual-review tests and browser/provider CI jobs.
+
+### Security
+
+- TOTP secrets are never stored in plaintext; replay of a consumed TOTP step or
+  recovery code is rejected; second-factor failures use the existing login/IP
+  limiters. `api.allowed_hosts` blunts DNS rebinding on non-loopback listeners.
+- Restream proxy never exposes arbitrary upstream hosts, cookies, `Set-Cookie`
+  or hop-by-hop headers; cross-origin/`Sec-Fetch-Site` requests, traversal,
+  absolute URLs and config/exec/log/discovery endpoints are refused.
+- Zone/rule CRUD validates geometry/model constraints before writing, preserves
+  includes/profiles/schedules/secrets, requires CSRF and `cameras.edit`/
+  `settings.edit`, and audits mutations. Existing channel destination-bound
+  secret masking and RBAC remain enforced.
+
+### Verification
+
+- Full environment `pytest -q`: **769 passed, 8 skipped** (Python 3.12.10,
+  PySide6 6.12.1, PyAV 19.1.0, ONNX Runtime 1.32.0, InsightFace 2.2,
+  OpenCV 5.1.0, cryptography 51.0.1, pywin32 312, Playwright 1.66.1; dlib
+  absent so optional dlib tests skip). Browser flows and browser rule-editor E2E
+  pass.
+- License check: **21 components / 7 model notices**; SBOM regenerated
+  (`dist/vigil.sbom.cdx.json`); JS syntax checks passed. Full face-capable
+  `pip-audit --strict` reports only **Pillow 13.0.0 CVE-2026-137940** (no fixed
+  version available; transitive via optional InsightFace/scikit-image chain).
+- Windows artifacts: bundle 584.4 MB with `Vigil.exe`/`vigil-cli.exe`, PyAV,
+  ONNX Runtime, InsightFace/pywin32 packages and **0** `.onnx`/`.dat`; portable
+  `Vigil-portable-3.3.0.zip` 252.8 MB SHA256
+  `D9BD78BBF2C3E00C80B25ABF8BB430C43613365CB80BB90DBE6B6E98433A3250`;
+  installer `Vigil-3.3.0-setup.exe` 177.6 MB SHA256
+  `6ABD0EEBAFE5E0DBE19857EF09CEE356328ACAB70E77B168F3DA89195751A304`;
+  `scripts/release_check.ps1` passes all checks. Installer unsigned and
+  clean-VM/service boot remains manual.
+- Docker local daemon still unavailable on this host (named-pipe
+  `Internal Server Error`); CI builds amd64/arm64 via buildx/QEMU. Direct go2rtc
+  fetch from this host hit an OS trust-store SSL error; MJPEG/proxy flows tested.
+- External gates remain open: T1-T4 1h/24h reference-hardware certifications,
+  physical multi-vendor ONVIF/PTZ and hardware decode runs, validated liveness
+  model, signed installer/clean-VM run, legal/counsel review, and optional
+  Pillow advisory exposure review.
+
 ## 3.2.0 (2026-12-25)
 
 Security-hardening, usability and release-maintenance update built on the

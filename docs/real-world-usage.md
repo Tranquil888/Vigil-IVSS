@@ -1,4 +1,4 @@
-# Real-world usage: setup to exploitation (Vigil 3.2.0)
+# Real-world usage: setup to exploitation (Vigil 3.3.0)
 
 This guide is intentionally practical and honest. It walks a new operator from
 install/setup through configuration, camera onboarding, recording/playback,
@@ -16,9 +16,9 @@ See "Honest market fit" below before promising a deployment.
 
 | Path | Best for | Status / caveats |
 |---|---|---|
-| Windows desktop app (`vigil-gui`/bundle) | 1–8 camera home lab, small office; first-run setup + Settings GUI | Primary Windows path. Qt Settings edits the legacy 8 sections; schema-v2 sections are web/TOML. Unsigned installer may trigger SmartScreen. |
-| Windows headless (`vigil serve`) | Mini-PC/server with browser-only operation | Same `AppContext`; no Qt needed. Install Python 3.12–3.14, use pip/venv (no Windows service wrapper is bundled). |
-| Linux native systemd installer | Ubuntu 24.04/26.04, Debian 13 x86_64; Ubuntu/Debian arm64 | `deploy/install_linux.sh` builds dlib and downloads models. Needs Python 3.12+; Ubuntu 22.04/Debian 12 use Docker or user-installed Python 3.12+. |
+| Windows desktop app (`vigil-gui`/bundle) | 1-8 camera home lab, small office; first-run setup + Settings GUI | Primary Windows path. Qt Settings edits the legacy 8 sections; schema-v2 sections are web/TOML. The 3.3.0 release bundle includes PyAV/ONNX Runtime/InsightFace Python packages but no weights; unsigned installer may trigger SmartScreen. |
+| Windows headless (`vigil serve`) | Mini-PC/server with browser-only operation | Same `AppContext`; no Qt needed. Install Python 3.12-3.14 with `.[record,onnx,mqtt]` plus optional `.[winservice]`; `vigil service install` (or the installer's opt-in service task) registers the Windows service. |
+| Linux native systemd installer | Ubuntu 24.04/26.04, Debian 13 x86_64; Ubuntu/Debian arm64 | `deploy/install_linux.sh` installs distro FFmpeg, builds dlib, installs `.[record,onnx,mqtt]` (InsightFace opt-in) and downloads models. Needs Python 3.12+; Ubuntu 22.04/Debian 12 use Docker or user-installed Python 3.12+. |
 | Docker / Compose | Headless server, reproducible deployment, amd64 CI-verified; arm64 CI build | Non-root `uid=10001`, loopback port by default, `/config` `/data` `/media`, healthcheck. Local Docker verification was recorded in 3.1.0; the final 3.2.0 host had an unreachable Docker daemon, so treat local Docker as externally gated. |
 | macOS 13+ Apple Silicon (experimental) | Community/personal | pip/venv + launchd instructions in `docs/platforms.md`; CoreML/VideoToolbox untested in CI, no parity claim. |
 
@@ -26,7 +26,7 @@ See "Honest market fit" below before promising a deployment.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[gui,dev]"
+.\.venv\Scripts\python.exe -m pip install -e ".[gui,dev,record,onnx,mqtt]"
 .\scripts\fetch_models.py --dest "$env:LOCALAPPDATA\Vigil\models"
 .\.venv\Scripts\python.exe -m vigil setup --config "$env:APPDATA\Vigil\config.toml"
 .\.venv\Scripts\python.exe -m vigil.app
@@ -164,7 +164,7 @@ Put a TLS reverse proxy in front before LAN exposure and set
 - **Disk full:** recording fails visibly with status/errors; `max_size_gb` and
   `min_free_gb` emergency deletion protect the host. Monitor free space and
   test a restore drill quarterly.
-- **Upgrades:** read `CHANGELOG.md` and `docs/releases/3.2.0.md`; back up first;
+- **Upgrades:** read `CHANGELOG.md` and `docs/releases/3.3.0.md`; back up first;
   run the suite if building from source; keep artifacts/version matched.
 
 ## 4. Honest market fit (theoretical, not field-certified)
@@ -177,7 +177,7 @@ pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
 |---|---|---|---|
 | Home lab / privacy-conscious household | 1–4 cams | **Good** | Local-first, no cloud/telemetry, simple web UI, face recognition optional, 24/7 stream-copy recording, PWA/mobile browser. Needs a local always-on machine and disk. |
 | Small office / clinic / studio | 4–16 cams | **Conditional** | Viable if you keep camera count modest, use sub-streams for analysis, calibrate face thresholds on-site, provide consent/signage, and test a real camera/network pilot. Windows/Linux install works; per-user TOTP/2FA is available but enterprise SSO is absent; motion/event recording stays stream-copy with gating (OpenCV fallback is CPU-heavy); object/rules/liveness need your own validated models. |
-| Retail / small warehouse | 8–16 cams + event alerts | **Conditional** | Recording/playback/export and webhook/MQTT/email alerts fit; object detection/rules are initial (NanoDet unvalidated in-app, no polygon editor UI), no physical ONVIF/PTZ certification, no 64+ camera proof. Use for loss/incident review, not for life-safety or high-stakes automated enforcement. |
+| Retail / small warehouse | 8-16 cams + event alerts | **Conditional** | Recording/playback/export and webhook/MQTT/email alerts fit; object detection/rules and a canvas zone/rule editor exist, but object/rules models still need your own validation, there is no physical ONVIF/PTZ certification and no 64+ camera proof. Use for loss/incident review, not for life-safety or high-stakes automated enforcement. |
 | Residential multi-site / property management | 16+ sites | **Poor** | No multi-site/failover/central federation, no mobile native apps, no cloud; each site is a separate local deployment. |
 | Legal / evidence chain-of-custody | Any | **Conditional/Poor** | Exports, hashes on snapshots, audit logs, retention and DSR tooling exist, but there is no certified forensic chain-of-custody, signed export manifest, tamper-evident log or legal validation. Use as an operational supplement only with your own procedures/counsel. |
 | Enterprise VMS / large campus / critical infrastructure | 64–1000+ cams | **Poor** | Not an enterprise VMS: no failover/multi-site, no enterprise integrations/federation, no certified 24h T3/T4 soak, no physical ONVIF matrix, no enterprise SSO, no vendor support. |
@@ -201,8 +201,11 @@ pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
   terms and FFmpeg/OpenCV LGPL/patent questions require counsel review before
   commercial redistribution.
 - Windows installer is unsigned; macOS/CoreML/VideoToolbox and Linux ROCm are
-  unverified on this host. Local Docker build was not re-run for 3.2.0 because
-  the host daemon was unreachable; CI buildx covers amd64+arm64.
+  unverified on this host. Local Docker build was not re-run for 3.2.0/3.3.0
+  because the host daemon was unreachable; CI buildx covers amd64+arm64.
+- The face-capable full environment's `pip-audit` reports Pillow 13.0.0
+  `CVE-2026-137940` (no fixed release yet; optional InsightFace/scikit-image
+  chain only). Core/default installs do not require Pillow.
 
 ## 5. Pre-pilot acceptance checklist (practical)
 
@@ -221,16 +224,18 @@ pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
 8. Only then decide the segment fit and scale; do not assume 64+ camera or
    enterprise parity from this build alone.
 
-## Web UI, TOTP and artifact defaults (post-3.2.0 snapshot)
+## Web UI, TOTP and artifact defaults (3.3.0)
 
-- Windows release builds install `.[gui,record,onnx,mqtt]`; Docker and the
-  Linux installer install distro FFmpeg and `.[record,onnx,mqtt]`, so fresh
-  installs record copy-mode H.264 rather than `mp4v`.
+- Windows release builds install `.[gui,record,onnx,mqtt]` plus `insightface`
+  and `winservice` for the face-capable/service-capable bundle (Python
+  packages only; no weights); Docker and the Linux installer install distro
+  FFmpeg and `.[record,onnx,mqtt]`, so fresh installs record copy-mode H.264
+  rather than `mp4v`.
 - The web UI has a Frigate-like sidebar/density using Vigil's existing colors:
   Events gallery cards, Live tiles, playback timeline/export, Cameras/People/
   Users forms, Notifications channel CRUD/test, Models license-gated fetch,
-  and Settings tabs (Essentials + Advanced TOML) preserving includes/profiles
-  and vault secrets.
+  `/zones` canvas polygon/line editor with rules CRUD, and Settings tabs
+  (Essentials + Advanced TOML) preserving includes/profiles and vault secrets.
 - Per-user TOTP/2FA is available (authenticator code + single-use recovery
   codes); configure `api.allowed_hosts` when listening off loopback.
 - Optional go2rtc remains loopback-only; fetch with `scripts/fetch_go2rtc.py`

@@ -5,7 +5,7 @@
 <p><strong>Local camera surveillance with face recognition that keeps the live view responsive.</strong></p>
 
 <p>
-  <img alt="Version 3.2.0" src="https://img.shields.io/badge/version-3.2.0-34D058?style=flat-square&labelColor=15181B">
+  <img alt="Version 3.3.0" src="https://img.shields.io/badge/version-3.3.0-34D058?style=flat-square&labelColor=15181B">
   <img alt="Python 3.12 to 3.14" src="https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-2E3337?style=flat-square&labelColor=15181B">
   <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2E3337?style=flat-square&labelColor=15181B">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-34D058?style=flat-square&labelColor=15181B"></a>
@@ -24,28 +24,30 @@
 
 Vigil watches cameras on one machine, recognizes people you have enrolled, records and plays back footage, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no cloud account, no telemetry and no cloud service; the only outbound network calls are explicit model downloads and notification channels you configure.
 
-Unreleased post-3.2.0 work in this branch adds harnessed default media stacks
-(Docker/Linux/Windows record+onnx+mqtt extras and diagnostics), stream-copy
-gated motion/event recording, license-gated model fetch in the web UI and
-frozen CLI, a redesigned sidebar/tabbed web UI, camera/people/user/
-notification settings flows, authenticated same-origin restream HTTP proxy,
-TOTP/2FA with schema v7 migration, `allowed_hosts` hardening, FFmpeg hardware
-decode source/probe, class-aware object tracking, and Playwright browser E2E +
-visual review. See [docs/capability-matrix.md](docs/capability-matrix.md) for
-what is verified and what remains unverified; version stays 3.2.0 until a
-release is cut.
-
-Version 3.2.0 is the security-hardened, usability-reviewed release on top of the 3.1.0 NVR/API completion milestone. It fixes the findings from the deep security and performance reviews (channel-scoped vault references, config masking/read-only rendering, login/HTTP hardening, redirect/setup safety, backup/snapshot containment, last-admin/scoped-key rules), speeds up clip redaction and recording/storage cleanup, adds real-world deployment playbooks in [docs/real-world-usage.md](docs/real-world-usage.md), and keeps schema v6/config schema 2 backwards compatible. The 3.1 feature set remains: hardware-decode selection/reporting, optional loopback-only go2rtc WebRTC/MSE restream with MJPEG fallback, verified backup restore and pre-migration backups, event pre/post-roll clips, playback timeline zoom/event markers, PWA shell assets, calibration reports, and an audited hash-pinned NanoDet-Plus object detector (OpenCV Zoo Apache-2.0, user-fetched). See [CHANGELOG.md](CHANGELOG.md), [docs/releases/3.2.0.md](docs/releases/3.2.0.md), [docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md) and the honest **remaining gaps / non-claims** in [docs/competitive-plan.md](docs/competitive-plan.md) section 13.7.
+Version 3.3.0 is the "batteries-included NVR" release. It ships a working
+default media/model stack across Docker, Linux and Windows builds, gated
+stream-copy motion/event recording, a redesigned sidebar/tabbed web UI with
+camera/people/users/settings/notifications/models/zones-rules flows,
+license-gated model fetching, authenticated same-origin restream proxy with
+MJPEG fallback, per-user TOTP/2FA with schema v7 pre-migration backup,
+`api.allowed_hosts` hardening, FFmpeg hardware-decode source/probe, object
+tracking, ONVIF WS-Security, and Playwright browser E2E plus visual review.
+The 3.2.0 security/performance hardening and 3.1 NVR/API feature set remain.
+See [CHANGELOG.md](CHANGELOG.md), [docs/releases/3.3.0.md](docs/releases/3.3.0.md),
+[docs/capability-matrix.md](docs/capability-matrix.md),
+[docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md)
+and the honest **remaining gaps / non-claims** in
+[docs/capability-matrix.md](docs/capability-matrix.md).
 
 ## Highlights
 
-- Live grid and single-camera views in Qt and a responsive local web UI with MJPEG snapshots/live view, playback timeline, events, people/unknown-cluster review, cameras, settings, notifications, diagnostics, users/audit, backups and licenses.
+- Live grid and single-camera views in Qt and a redesigned responsive web UI with sidebar navigation, gallery cards, timeline playback, cameras/people/users/settings/notifications/models/zones-rules pages and MJPEG live view.
 - Independent per-camera recording workers (system FFmpeg stream copy, optional PyAV, honest OpenCV re-encode fallback), 10 s segments, continuous/motion/event retention days, disk quotas/free-space emergency deletion, clip export and face-blur redaction.
 - Motion-gated face detection with dlib CNN/HOG or optional InsightFace SCRFD, dlib ResNet or InsightFace ArcFace embeddings, tracklet voting, batch embedding, and unknown visitor grouping/review.
 - Optional license-gated ONNX object detection with person-gated faces and zone/enter/leave/loiter/line/count rules.
 - ONVIF WS-Discovery, Digest-authenticated profile selection/stream resolution and basic PTZ controls; RTSP/HTTP/file/webcam and `{stream}`/main/sub/third stream selection.
 - Notification channels: SMTP, webhook with HMAC, MQTT (optional paho/HA discovery), ntfy, Telegram; retries, cooldown, quiet hours, routing filters/rules and delivery log.
-- Local auth/RBAC: first-run admin setup, scrypt password hashes, HttpOnly SameSite sessions, CSRF, login lockout, API keys/scopes, admin/operator/viewer permissions, audit log; face recognition off by default for new installs via `vigil setup`.
+- Local auth/RBAC: first-run admin setup, scrypt password hashes, HttpOnly SameSite sessions, CSRF, login lockout, API keys/scopes, admin/operator/viewer permissions, per-user TOTP/2FA with single-use recovery codes, Host-header hardening, audit log; face recognition off by default for new installs via `vigil setup`.
 - People gallery with square face avatars, photo import, per-person thresholds, notification and watchlist flags, custom roles, DSR export/delete and unknown cluster management.
 - Events log with camera, type, person, zone, score, snapshot preview, alerts-only filter, CSV export and filtered deletion.
 - Headless Linux server mode with systemd install, Docker/compose, macOS experimental script, CLI management, and no Qt requirement.
@@ -77,7 +79,7 @@ Requirements: Windows 10/11, or a headless Ubuntu 22.04/24.04/26.04 or Debian 12
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[gui,dev]"
+.\.venv\Scripts\python.exe -m pip install -e ".[gui,dev,record,onnx,mqtt]"
 .\.venv\Scripts\python.exe -m vigil.cli setup --config "$env:APPDATA\Vigil\config.toml"
 .\.venv\Scripts\vigil.exe serve --config "$env:APPDATA\Vigil\config.toml"
 ```
@@ -131,7 +133,7 @@ Manual install:
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[gui,dev]"
+.\.venv\Scripts\python.exe -m pip install -e ".[gui,dev,record,onnx,mqtt]"
 .\.venv\Scripts\python.exe scripts\fetch_models.py --dest "$env:LOCALAPPDATA\Vigil\models"
 .\.venv\Scripts\vigil-gui.exe
 ```
@@ -164,7 +166,9 @@ Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move th
 ## Documentation
 
 - [Real-world usage](docs/real-world-usage.md): setup-to-exploitation playbooks, configuration/ops checklist, honest market-segment fit and pre-pilot acceptance.
-- [Release 3.2.0](docs/releases/3.2.0.md): release highlights, upgrades, artifacts and verification evidence.
+- [Release 3.3.0](docs/releases/3.3.0.md): batteries-included media/UI/security release, upgrades, artifacts and verification evidence.
+- [Capability matrix](docs/capability-matrix.md): what each install path ships and which external gates remain unverified.
+- [Release 3.2.0](docs/releases/3.2.0.md): historical release highlights and verification evidence.
 - [Architecture](docs/architecture.md): thread model, queues, database, and failure behavior.
 - [Notifications](docs/notifications.md): channels, routing, quiet hours, Home Assistant examples and URL safety.
 - [Security review](docs/security-review.md): 25 December 2026 review, fixes and residual notes.
@@ -205,8 +209,8 @@ Build a local bundle:
 
 ```powershell
 .\scripts\build_cpu.ps1
-.\scripts\build_portable.ps1 -Version 3.2.0
-.\scripts\build_installer.ps1 -Version 3.2.0
+.\scripts\build_portable.ps1 -Version 3.3.0
+.\scripts\build_installer.ps1 -Version 3.3.0
 .\scripts\release_check.ps1 -BundlePath dist\Vigil -Seconds 8
 ```
 

@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Implementation status (25 December 2026):** the locally-actionable code and tests for Tasks 1-17 were consolidated into the published **v3.3.0** release. External verification gates (T1-T4 reference-hardware soaks, physical multi-vendor ONVIF/PTZ and hardware decode, validated liveness model, signed clean-VM installer/service run, legal review, and optional Pillow CVE exposure) remain open and are recorded in `docs/releases/3.3.0.md` and `docs/capability-matrix.md`.
+
 **Goal:** Close the gap between Vigil 3.2.0's implemented P0 feature surface and a genuinely competitive, verifiably working free/open-source NVR and PC-NVR-scale product: working default artifacts, a usable web UI, authenticated remote live view, real hardware/RTSP/ONVIF evidence, and hardened analytics.
 
 **Architecture:** Keep the existing `AppContext` thread model, `LatestFrame` display invariant, bounded drop-oldest inference queue, single DB writer for events/notifications, local-only SQLite and encrypted vault. Add only: a reliable media dependency + stream-copy gated recorder, split/extended web handlers, an authenticated proxy in front of the optional loopback go2rtc sidecar, a real hardware-decode source, a Windows service wrapper, and validation harnesses. No rewrite to a different architecture.

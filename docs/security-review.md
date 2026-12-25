@@ -1,4 +1,4 @@
-# Security review — Vigil 3.1.0/3.2.0 (25 December 2026)
+# Security review — Vigil 3.1.0–3.3.0 (25 December 2026)
 
 Scope: local web/API server, auth/RBAC/CSRF/session code, secret vault and
 config handling, notifications/SSRF/redirects, ONVIF client, recording/clip
@@ -29,6 +29,35 @@ through config/API/logs to lower-privileged roles or arbitrary destinations.
 | Low | `verify_model` returned OK for missing hash/size; model fetch reported generic "must be audited" entry. | Registry entries without a pinned SHA256/size fail verification; HTTP fetch tests still require an explicit URL+hash for audit-required entries. `fetch_objects.py` defaults to the audited NanoDet entry and makes URL/hash optional for pinned entries. |
 | Low | CLI `config set/unset` wrote raw TOML without vaulting secrets; setup backup/export files could be briefly permissive; JSON-quoted secrets were not redacted. | CLI set/unset validate then `save_config` with a SecretStore (and `save_config` always vaults channel/camera secrets); setup backup and person export use private temp files+replace; redaction handles JSON `"password": "..."` forms. |
 | Informational | `/api/health` returns version unauthenticated; TLS-behind-proxy cookies lacked `Secure`; audit gaps on ONVIF/camera-test/backup download; sensitive local config/avatar paths in API. | Kept health minimal for container probes; `Secure` cookies derive from `X-Forwarded-Proto: https` when `trust_proxy` is enabled and HSTS is sent with TLS; ONVIF discover/profiles, camera test and backup download now audit; local path exposure remains a documented low-risk tradeoff for operator views. |
+
+## 3.3.0 additions reviewed
+
+- **TOTP/2FA:** RFC 6238 SHA1/30 s/6-digit codes with +/-1 step window,
+  monotonic per-user `totp_last_step` replay prevention, encrypted secret at
+  rest (vault or FERNET key file), hashed single-use recovery codes, login
+  second-factor prompt under the existing account/IP limiters, enrollment/
+  confirm/disable/recovery APIs with CSRF/RBAC (`users.manage` to manage
+  another user) and audit rows. Schema v7 migration creates a private
+  pre-migration backup.
+- **Host-header hardening:** non-loopback listeners validate `Host` against
+  loopback names, literal IPs, the configured listen host and `api.allowed_hosts`
+  (validated bare hostnames/IPs only); unknown DNS names are refused.
+- **Restream proxy:** only same-origin requests pass; upstream is fixed to
+  `127.0.0.1:<restream.api_port>`; paths are decoded/checked twice for
+  traversal/backslash/NUL/absolute URLs; blocked config/restart/exec/logs/
+  discovery prefixes are refused; request/response headers are allowlisted,
+  cookies/hop headers/`Set-Cookie` are stripped; WebSocket upgrades return
+  `501`; upstream 5xx becomes `502`.
+- **Zone/rule CRUD:** validates polygons (normalized coordinates, at least 3
+  points, non-zero area, no self-intersection, unique names) and rules via
+  `VigilConfig` before writing; preserves includes/profiles/schedules/secrets;
+  requires CSRF plus `cameras.edit`/`settings.edit`; audits every mutation.
+- **Liveness honesty:** `validated: false` and optical-spoofing caveat are
+  surfaced; no liveness model is registered or bundled.
+- **Dependency audit caveat:** full face-capable environment (optional
+  InsightFace/scikit-image chain) reports Pillow 13.0.0 `CVE-2026-137940` with
+  no fixed release available; no other advisories were reported. Core/default
+  installs do not require Pillow.
 
 ## Verified safe controls (unchanged)
 
@@ -71,8 +100,10 @@ through config/API/logs to lower-privileged roles or arbitrary destinations.
   encrypted secret, single-use recovery codes) with an optional second login
   factor. SSO/OIDC and organization-wide enforced 2FA policy remain future
   work. Session TTL/lockout and API-key revocation cover the baseline.
-  `pip-audit --strict` reports no known vulnerabilities for the audited clean
-  Python 3.12 environment.
+  `pip-audit --strict` for the v3.3.0 face-capable full environment reports
+  only Pillow 13.0.0 `CVE-2026-137940` (no fixed release; optional
+  InsightFace/scikit-image chain); core/default dependency installs do not
+  require Pillow.
 - Non-loopback listeners validate the Host header against loopback names,
   literal IPs and `api.allowed_hosts` to blunt DNS rebinding; configure
   `allowed_hosts` for every reverse-proxy hostname.
@@ -90,5 +121,8 @@ $env:QT_QPA_PLATFORM = "offscreen"
 .\.venv\Scripts\python.exe scripts\license_check.py
 .\.venv\Scripts\python.exe scripts\generate_sbom.py --output dist\vigil.sbom.cdx.json
 node --check src\vigil\web\static\app.js
+node --check src\vigil\web\static\models.js
+node --check src\vigil\web\static\settings.js
+node --check src\vigil\web\static\zones.js
 node --check src\vigil\web\static\sw.js
 ```

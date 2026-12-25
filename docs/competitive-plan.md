@@ -1071,3 +1071,42 @@ place with pre-migration backups.
   chain-of-custody, and any claim requiring liveness/2FA/physical ONVIF/24h
   reference-hardware certification. External verification gates remain those
   in 13.5/13.6.
+
+### 13.8 Release 3.3.0 (25 December 2026)
+
+Release scope: consolidated the locally-actionable v3.3-v3.6 competitive-plan
+backlog into the "batteries-included NVR" release.
+
+- **Media/recording:** Docker/Linux/Windows default extras and FFmpeg install,
+  `record.ffmpeg_bin`, `diagnostics.media`, gated stream-copy motion/event
+  recording, honest OpenCV fallback, license-gated model manager/Models page
+  and frozen `vigil-cli.exe`.
+- **UI/remote/security:** sidebar/topbar UI, camera/people/user/notification CRUD
+  and settings tabs preserving includes/profiles/secrets, canvas `/zones`
+  polygon/rule editor with validated CRUD and browser E2E, authenticated
+  same-origin restream proxy with MJPEG fallback and WebSocket `501`,
+  per-user TOTP/2FA with schema v7 pre-migration backup and
+  `api.allowed_hosts`.
+- **Interop/analytics/tooling:** FFmpeg hardware-decode source and probe,
+  ONVIF WS-Security UsernameToken, class-aware stable object tracking,
+  provider/object/decode/ONVIF probes, RTSP farm and soak tier gates,
+  liveness honesty (`validated: false`), capability matrix, reports index and
+  browser/provider CI workflows.
+- **Verification (local, 25 Dec 2026):** full face-capable Python 3.12.10 env
+  pytest **769 passed, 8 skipped**; browser E2E/visual review passed; license
+  check **21 components / 7 model notices**; SBOM and JS syntax checks passed;
+  full `pip-audit` reports only Pillow 13.0.0 `CVE-2026-137940` (no fixed
+  release; optional InsightFace/scikit-image chain). Windows bundle 584.4 MB
+  with PyAV/ONNX Runtime/InsightFace/pywin32 and 0 `.onnx`/`.dat`;
+  `Vigil-portable-3.3.0.zip` 252.8 MB SHA256
+  `D9BD78BBF2C3E00C80B25ABF8BB430C43613365CB80BB90DBE6B6E98433A3250`;
+  `Vigil-3.3.0-setup.exe` 177.6 MB SHA256
+  `6ABD0EEBAFE5E0DBE19857EF09CEE356328ACAB70E77B168F3DA89195751A304`;
+  `release_check.ps1` passed (unsigned; clean-VM/service boot manual).
+- **Remaining external gates:** T1-T4 1h/24h reference-hardware certification,
+  physical multi-vendor ONVIF/PTZ and hardware-decode runs, validated liveness
+  model, clean-VM installer/service boot and signing, local Docker (daemon
+  unreachable here; CI buildx covers amd64/arm64), direct go2rtc fetch/WebRTC
+  E2E (host trust-store SSL error here), and legal/counsel review. See
+  [releases/3.3.0.md](releases/3.3.0.md) and
+  [capability-matrix.md](capability-matrix.md).

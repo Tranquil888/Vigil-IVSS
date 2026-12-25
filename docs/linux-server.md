@@ -6,9 +6,9 @@ used as in the desktop application; only the host changes. The CLI manages
 configuration validation, encrypted camera secrets, people, events, and the
 service lifecycle.
 
-## Compatibility (25 December 2026, Vigil 3.2.0)
+## Compatibility (25 December 2026, Vigil 3.3.0)
 
-Vigil 3.2.0 requires Python 3.12-3.14. The native systemd installer selects
+Vigil 3.3.0 requires Python 3.12-3.14. The native systemd installer selects
 `python3.14`/`python3.13`/`python3.12` when available and refuses an older
 interpreter with a clear message; the Docker image always ships Python 3.12
 regardless of host distribution.

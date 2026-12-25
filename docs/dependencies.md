@@ -45,9 +45,13 @@ holds lower bounds for the CI matrix. CI exercises:
   fresh container records browser-playable H.264 stream copy, not `mp4v`.
 - `deploy/install_linux.sh` installs `ffmpeg` with its apt prerequisites and
   installs `.[record,onnx,mqtt]` in the service venv (plus the optional
-  `insightface` extra when its license is accepted). The Windows release build
-  installs `.[gui,record,onnx,mqtt]`; the frozen bundle includes PyAV and a
-  `vigil-cli.exe` console entry alongside `Vigil.exe`.
+  `insightface` extra when its license is accepted). The Windows 3.3.0 release
+  bundle was built from `.[gui,dev,record,onnx,mqtt,insightface,winservice]`:
+  it ships PyAV, ONNX Runtime, the Python InsightFace package and pywin32
+  alongside `Vigil.exe`/`vigil-cli.exe`, with no model weights. The optional
+  InsightFace/scikit-image chain currently pulls Pillow 13.0.0, which
+  `pip-audit` flags as CVE-2026-137940 with no fixed release available; core
+  and default Docker/Linux extras do not require Pillow.
 - Lower-bound `constraints/min.txt` job on Python 3.12; recommended
   `constraints/recommended.txt` on the Windows 3.12-3.14 matrix.
 - Optional InsightFace CPU smoke with the verified compact pack.

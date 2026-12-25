@@ -1,13 +1,15 @@
-# Capability matrix (unreleased post-3.2.0 work snapshot)
+# Capability matrix (Vigil 3.3.0)
 
-This matrix records what ships and what is verified in this branch. It is not
+This matrix records what ships and what is verified in Vigil 3.3.0. It is not
 a marketing claim: entries marked **partial** or **unverified** remain known
-gaps. Version strings stay at 3.2.0 until a release is cut; see
-[docs/releases/3.3.0.md](releases/3.3.0.md) for the unreleased snapshot.
+gaps; see [docs/releases/3.3.0.md](releases/3.3.0.md) and the
+[3.4.0](releases/3.4.0.md), [3.5.0](releases/3.5.0.md) and
+[3.6.0](releases/3.6.0.md) roadmap slices (all delivered in 3.3.0, not separate
+releases).
 
 | Install path | Recording / media | Models | Web UI / auth | Remote live | Services / packaging |
 |---|---|---|---|---|---|
-| Windows frozen bundle (`dist/Vigil`) | PyAV collected when built with `.[gui,record,onnx,mqtt]` (stream-copy recording without system `ffmpeg.exe`); motion/event copy gating; OpenCV fallback warns loudly | Web Models page + license gate, hash/size verification; weights never bundled | Responsive sidebar web UI, camera/person/user edits, settings tabs, notifications CRUD, TOTP login | Authenticated same-origin `/restream/<id>/...` proxy to loopback go2rtc; MJPEG fallback | `vigil-cli.exe` console companion; optional Windows service task in Inno Setup (`pywin32` extra) |
+| Windows frozen bundle (`dist/Vigil`) | PyAV collected in the release build (stream-copy recording without system `ffmpeg.exe`); motion/event copy gating; OpenCV fallback warns loudly | Web Models page + license gate, hash/size verification; Python `insightface`/`onnxruntime` collected, weights never bundled | Responsive sidebar web UI, camera/person/user edits, settings tabs, notifications CRUD, TOTP login, `/zones` canvas editor | Authenticated same-origin `/restream/<id>/...` proxy to loopback go2rtc; MJPEG fallback | PyAV/ONNX/InsightFace packages, `vigil-cli.exe` console companion, optional `pywin32` service task in Inno Setup when built with `winservice` |
 | Windows source (`setup_env.ps1`) | Installs PyAV/ONNX/MQTT extras; explicit `record.ffmpeg_bin` / `VIGIL_FFMPEG` / PATH FFmpeg | Models page and `vigil models list/verify/fetch/remove` | Same web UI; Qt desktop remains supported | Same proxy + MJPEG | `vigil service install/start/stop/status` (pywin32 optional) |
 | Docker (`Dockerfile`, `docker-compose.yml`) | Debian `ffmpeg` installed by default; default extras `[record,onnx,mqtt]`; stream-copy H.264 | Web/CLI model fetch; no weights in image | Same UI/API inside container | Proxy inside container; WebRTC media port/UDP reachability still required or use MJPEG | Non-root `vigil` user; healthcheck unchanged |
 | Linux native installer (`deploy/install_linux.sh`) | Installs `ffmpeg` package + `.[record,onnx,mqtt]` in service venv | InsightFace opt-in remains license-gated | Same UI/API; systemd hardening unchanged | Same proxy; MJPEG fallback | Root-owned `/opt/vigil`, `vigil` service user, systemd |
@@ -62,11 +64,14 @@ gaps. Version strings stay at 3.2.0 until a release is cut; see
   HTTPS reverse proxy to go2rtc is required if WebRTC/MSE signaling is needed.
 - Zone/rule editing is implemented on `/zones` (canvas polygon/line drawing,
   normalized zone save with geometry validation, rules CRUD with live reload,
-  and a canvas/line browser E2E test.
-  Advanced profiles/schedules still use TOML.
+  and a canvas/line browser E2E test). Advanced profiles/schedules still use
+  TOML.
 - Windows installer is unsigned and a clean-VM service boot run was not
   possible on this machine; the service task is opt-in and requires the
   `winservice` extra.
 - Dlib was not installed in the local verification venv; face CDC tests skip
   cleanly. InsightFace/ONNX Runtime CPU and local Chrome Playwright paths were
-  exercised.
+  exercised. The face-capable full environment's `pip-audit` reports
+  `pillow 13.0.0` / `CVE-2026-137940` with no fixed release available (pulled
+  only by the optional InsightFace/scikit-image chain); no other advisories
+  were reported.

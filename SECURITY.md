@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 3.2.x | Yes |
-| 3.1.x and earlier | No |
+| 3.3.x | Yes |
+| 3.2.x and earlier | No |
 
 Security fixes are applied to the latest release branch and documented in the
 release notes.
@@ -29,6 +29,11 @@ release notes.
   the last enabled administrator cannot be removed or demoted, enforced in the
   database transaction; API keys are hashed, scoped and revocable and scoped
   keys cannot create keys, manage admins or change auth/API exposure config.
+- **2FA, Host headers and sidecars:** per-user TOTP/2FA uses RFC 6238 ±1
+  window, replay prevention, encrypted secrets and hashed single-use recovery
+  codes; non-loopback listeners validate Host against `api.allowed_hosts` and
+  literal IPs/loopback names; go2rtc stays loopback-only behind an authenticated
+  same-origin proxy (WebSocket upgrades return 501; MJPEG fallback remains).
 - **Authorization and CSRF:** RBAC (admin/operator/viewer) and API-key scopes
   are enforced in the web service layer before handlers run. Session-based
   mutations require a CSRF token matching the session; bearer-token API calls
