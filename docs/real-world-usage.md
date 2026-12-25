@@ -1,0 +1,215 @@
+# Real-world usage: setup to exploitation (Vigil 3.2.0)
+
+This guide is intentionally practical and honest. It walks a new operator from
+install/setup through configuration, camera onboarding, recording/playback,
+alerts, users, backup and daily operations, then maps realistic market segments
+to what Vigil actually does well — and where it does not fit without more
+engineering or external verification.
+
+Vigil is a **local-first, single-server, privacy-focused NVR/face-recognition
+appliance** aimed at roughly 1–16 cameras, with a recording-only path that has
+been smoke-tested to 128 synthetic streams. It is not an enterprise VMS, not a
+cloud service, and not yet hardware-certified at 64–128 camera T3/T4 scale.
+See "Honest market fit" below before promising a deployment.
+
+## 1. Choose a deployment path
+
+| Path | Best for | Status / caveats |
+|---|---|---|
+| Windows desktop app (`vigil-gui`/bundle) | 1–8 camera home lab, small office; first-run setup + Settings GUI | Primary Windows path. Qt Settings edits the legacy 8 sections; schema-v2 sections are web/TOML. Unsigned installer may trigger SmartScreen. |
+| Windows headless (`vigil serve`) | Mini-PC/server with browser-only operation | Same `AppContext`; no Qt needed. Install Python 3.12–3.14, use pip/venv (no Windows service wrapper is bundled). |
+| Linux native systemd installer | Ubuntu 24.04/26.04, Debian 13 x86_64; Ubuntu/Debian arm64 | `deploy/install_linux.sh` builds dlib and downloads models. Needs Python 3.12+; Ubuntu 22.04/Debian 12 use Docker or user-installed Python 3.12+. |
+| Docker / Compose | Headless server, reproducible deployment, amd64 CI-verified; arm64 CI build | Non-root `uid=10001`, loopback port by default, `/config` `/data` `/media`, healthcheck. Local Docker verification was recorded in 3.1.0; the final 3.2.0 host had an unreachable Docker daemon, so treat local Docker as externally gated. |
+| macOS 13+ Apple Silicon (experimental) | Community/personal | pip/venv + launchd instructions in `docs/platforms.md`; CoreML/VideoToolbox untested in CI, no parity claim. |
+
+### 1.1 Windows desktop / first run
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[gui,dev]"
+.\scripts\fetch_models.py --dest "$env:LOCALAPPDATA\Vigil\models"
+.\.venv\Scripts\python.exe -m vigil setup --config "$env:APPDATA\Vigil\config.toml"
+.\.venv\Scripts\python.exe -m vigil.app
+```
+
+`vigil setup` creates the administrator, enables the loopback web server and
+keeps face recognition **off** unless you explicitly opt in. Start `vigil.app`
+for the Qt console, or `vigil serve` to use only the browser UI at
+`http://127.0.0.1:8080`.
+
+### 1.2 Headless Linux with systemd (Ubuntu 24.04/26.04, Debian 13)
+
+```sh
+sudo ./deploy/install_linux.sh
+sudo nano /etc/vigil/config.toml
+sudo -u vigil /opt/vigil/.venv/bin/vigil config validate --config /etc/vigil/config.toml
+sudo systemctl enable --now vigil
+curl -s http://127.0.0.1:8080/api/health
+```
+
+The installed `/etc/vigil/config.toml` comes from `config.example.toml`: the
+web UI is enabled on loopback and `[face] detector = "none"` until you opt in.
+Create the first administrator either with `vigil setup --config
+/etc/vigil/config.toml --data-dir /var/lib/vigil` (run as the `vigil` user) or
+open `/setup` from the loopback host (or with `api.setup_token` from a remote
+machine). Reload with `sudo systemctl reload vigil`.
+
+Optional InsightFace opt-in:
+
+```sh
+sudo ./deploy/install_linux.sh --insightface --accept-insightface-license --insightface-pack buffalo_sc
+```
+
+InsightFace pretrained weights are **non-commercial research only**; see
+`docs/insightface.md` and `docs/compliance/README.md`.
+
+### 1.3 Docker / Compose
+
+```powershell
+docker compose up --build -d
+# either run the interactive setup in the container:
+docker compose run --rm vigil vigil setup --config /config/config.toml
+# or set a one-time setup token before opening the UI:
+$env:VIGIL_SETUP_TOKEN = "long-random-token"; docker compose up -d
+```
+
+Open `http://127.0.0.1:8080`. Volumes default to `./config`, `./data`,
+`./media`; change `docker-compose.yml` to persistent paths before production.
+Put a TLS reverse proxy in front before LAN exposure and set
+`VIGIL__API__SETUP_TOKEN` for remote first-run setup.
+
+## 2. From setup to a working surveillance flow
+
+1. **First admin / setup.** `vigil setup` or `/setup` creates one
+   `admin` account and optionally enables face biometrics. Face recognition is
+   off by default for new installs; enabling it asserts you have a lawful basis
+   and notices.
+2. **Models (optional).**
+   - dlib: `scripts/fetch_models.py --dest <models dir>` (CC0 5-point preferred
+     model; legacy 68-point is accepted if already present).
+   - InsightFace: `scripts/fetch_insightface.py --dest <models dir> --pack
+     buffalo_s --accept-license` (non-commercial terms).
+   - Object detection: `vigil models fetch nanodet_plus_m_1_5x_416
+     --accept-license` (Apache-2.0 OpenCV Zoo model, user-fetched; COCO terms
+     still need review for commercial use).
+   - Liveness: hook exists but **no model weights are bundled or validated**;
+     leave off unless you supply and validate your own.
+3. **Add a camera.** Web **Cameras** page: add an RTSP/ONVIF/HTTP/file/webcam
+   source; use **Discover** for WS-Discovery and profile lookup/PTZ on ONVIF
+   devices; test the stream before saving. Store credentials with
+   `vigil secrets set <camera-id> --stdin` (or the web config flow) and use
+   `source = "vault"`. `{stream}` is replaced by `analysis_stream`/`main`/`sub`.
+4. **Configure recording and storage.** In `[record]` set `enabled = true`,
+   `mode = "continuous"` (stream copy, lowest CPU), or `"motion"`/`"event"`
+   (gated; currently uses the OpenCV re-encode path and is more CPU-heavy),
+   retention days, `max_size_gb`, `min_free_gb`, and `pre_capture_s`/
+   `post_capture_s` for event clips. Size the disk first with
+   `vigil sizing --cameras N --bitrate-mbps M --days D` or the web sizing API.
+5. **Verify live, playback and traces.** Open **Live**, confirm tiles update
+   and no dropped-frame/error warnings appear in **Diagnostics**. Open
+   **Playback**, scrub the timeline/blocks/event markers, play a range and
+   export a clip with optional redaction. Open **Events** to filter/export CSV
+   or delete by camera/person/before.
+6. **Recognize people (optional).** Add people with photos on the **People**
+   page (or `vigil people add NAME --photo ...`), review per-person thresholds
+   and calibration report (`vigil people calibration --json`), review/merge/
+   promote unknown clusters, and rebuild embeddings after model changes.
+   For new galleries, treat defaults as starting points and recalibrate.
+7. **Alerts.** Configure `[[notifications.channels]]` for SMTP, webhook (with
+   optional HMAC), MQTT (optional `paho-mqtt`; Home Assistant discovery),
+   ntfy or Telegram, with routing filters, cooldowns and quiet hours. Check the
+   **Notifications** page/delivery log for real attempt/status/error evidence.
+8. **Users and audit.** Create `operator` and `viewer` accounts, use API keys
+   with narrow scopes for automation, review **Audit**, and keep the last
+   enabled admin. No TOTP/2FA yet; use strong unique passwords and loopback/TLS
+   exposure.
+9. **Backups and upgrade safety.** Enable `[backup] enabled = true` or run
+   `vigil backup create`; verify with `vigil backup verify`; restore with
+   `vigil backup restore` (staged and applied at next startup with a
+   pre-restore safety backup). Schema upgrades create a private pre-migration
+   backup automatically. Never restore over a live running database.
+10. **Health and metrics.** `vigil doctor --json`, web **Diagnostics**,
+    `GET /api/diagnostics`, `GET /api/metrics` (Prometheus text), logs under
+    `<data_dir>/logs/vigil.log`. Check disk free, recording backend mode,
+    camera online/offline, provider actually used and config warnings before
+    calling a deployment healthy.
+
+## 3. Configuration, security and operations checklist
+
+- **Config location:** `%APPDATA%\Vigil\config.toml` (Windows) or
+  `/etc/vigil/config.toml` (systemd); data in `%LOCALAPPDATA%\Vigil` or
+  `/var/lib/vigil`. Override with `VIGIL_CONFIG`, `VIGIL_DATA_DIR`,
+  `--config`, `--data-dir`.
+- **Schema v2:** includes, `VIGIL__SECTION__KEY` env overrides, profiles,
+  schedules, per-camera overrides, rules. Validate before reload:
+  `vigil config validate --config ...`; inspect/diff with `vigil config
+  get/diff/export`.
+- **Secrets:** camera URLs and sensitive channel fields live in the platform
+  vault (DPAPI on Windows, Fernet on POSIX). Do not paste passwords into TOML
+  or process arguments; use `vigil secrets`/web UI. Config GET/API masks
+  secrets; channel vault references are channel-scoped.
+- **Network exposure:** bind `127.0.0.1` by default. For LAN/remote access use
+  TLS (`api.tls_cert`/`api.tls_key`) or a hardened reverse proxy; when using a
+  proxy set `api.trust_proxy = true` and a strong `api.setup_token`. Keep the
+  web port off untrusted networks; optional go2rtc sidecar is loopback-only.
+- **Privacy/retention:** set deliberate event retention, snapshot policy,
+  recording days/quotas and log retention; use DSR export/delete
+  (`vigil people export/delete`, events delete) and audit export; keep
+  `docs/compliance` notices/DPIA/RoPA reviewed by counsel. This repository is
+  not legal advice.
+- **Disk full:** recording fails visibly with status/errors; `max_size_gb` and
+  `min_free_gb` emergency deletion protect the host. Monitor free space and
+  test a restore drill quarterly.
+- **Upgrades:** read `CHANGELOG.md` and `docs/releases/3.2.0.md`; back up first;
+  run the suite if building from source; keep artifacts/version matched.
+
+## 4. Honest market fit (theoretical, not field-certified)
+
+Legend: **Good** = credible fit for the documented small-site scope with
+appropriate hardware and calibration; **Conditional** = works but needs
+pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
+
+| Segment | Typical scale | Fit | Honest reasoning |
+|---|---|---|---|
+| Home lab / privacy-conscious household | 1–4 cams | **Good** | Local-first, no cloud/telemetry, simple web UI, face recognition optional, 24/7 stream-copy recording, PWA/mobile browser. Needs a local always-on machine and disk. |
+| Small office / clinic / studio | 4–16 cams | **Conditional** | Viable if you keep camera count modest, use sub-streams for analysis, calibrate face thresholds on-site, provide consent/signage, and test a real camera/network pilot. Windows/Linux install works; 2FA and enterprise SSO are absent; motion/event recording re-encode can load CPU; object/rules/liveness need your own validated models. |
+| Retail / small warehouse | 8–16 cams + event alerts | **Conditional** | Recording/playback/export and webhook/MQTT/email alerts fit; object detection/rules are initial (NanoDet unvalidated in-app, no polygon editor UI), no physical ONVIF/PTZ certification, no 64+ camera proof. Use for loss/incident review, not for life-safety or high-stakes automated enforcement. |
+| Residential multi-site / property management | 16+ sites | **Poor** | No multi-site/failover/central federation, no mobile native apps, no cloud; each site is a separate local deployment. |
+| Legal / evidence chain-of-custody | Any | **Conditional/Poor** | Exports, hashes on snapshots, audit logs, retention and DSR tooling exist, but there is no certified forensic chain-of-custody, signed export manifest, tamper-evident log or legal validation. Use as an operational supplement only with your own procedures/counsel. |
+| Enterprise VMS / large campus / critical infrastructure | 64–1000+ cams | **Poor** | Not an enterprise VMS: no failover/multi-site, no enterprise integrations/federation, no certified 24h T3/T4 soak, no physical ONVIF matrix, no SSO/2FA, no vendor support. |
+| OEM / SDK recognition module | 1–16 cams per box | **Conditional** | The local HTTP API/auth/recording/notification stack and calibrated face pipeline can be embedded for local-first pilots; public API stability/OpenAPI and headless model licensing for commercial InsightFace use still need commercial terms. |
+
+### What is deliberately not claimed
+
+- Not verified at T1/T2 1-hour 4MP or T3/T4 24-hour soak on reference hardware;
+  64–128 camera numbers are synthetic short smokes (record-only), not
+  certifications.
+- No physical ONVIF/RTSP camera/PTZ interoperability certification; virtual
+  devices and fixtures pass.
+- No validated liveness/spoof-rejection model or accuracy claim; optional hook
+  only.
+- No TOTP/2FA, SSO, multi-site failover, native mobile apps, semantic search,
+  LPR, audio analytics or polygon rule editor UI.
+- InsightFace weights are non-commercial research only; dlib/NanoDet/COCO
+  terms and FFmpeg/OpenCV LGPL/patent questions require counsel review before
+  commercial redistribution.
+- Windows installer is unsigned; macOS/CoreML/VideoToolbox and Linux ROCm are
+  unverified on this host. Local Docker build was not re-run for 3.2.0 because
+  the host daemon was unreachable; CI buildx covers amd64+arm64.
+
+## 5. Pre-pilot acceptance checklist (practical)
+
+1. `vigil doctor --json` shows expected backend/storage/API status and no
+   unexpected config warnings.
+2. Add 1–2 real cameras; live tiles animate; events/snapshots arrive; a
+   recorded segment appears and plays; export a clip (and a redacted clip).
+3. Size storage and verify free space/quota; restart the host and confirm
+   recordings resume with no gaps beyond camera outage.
+4. Trigger a real alert to each channel you will rely on; inspect delivery log.
+5. Create viewer/operator/admin accounts; confirm RBAC; export audit CSV.
+6. Create and restore a backup in a staging data directory before relying on
+   it.
+7. Re-run calibration on your own enrolled people/cameras; record liveness/
+   object/rules limitations with the customer.
+8. Only then decide the segment fit and scale; do not assume 64+ camera or
+   enterprise parity from this build alone.

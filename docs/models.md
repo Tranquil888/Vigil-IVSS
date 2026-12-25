@@ -15,7 +15,7 @@ never downloaded at run time.
 | `shape_predictor_68_face_landmarks.dat` | Legacy 68-point fallback accepted if already present | non-commercial ibug 300-W terms; no longer downloaded |
 | `dlib_face_recognition_resnet_model_v1.dat` | ResNet, produces the 128-d embedding | CC0/public domain; exact SHA256 pinned |
 
-Vigil 3.0 prefers the 5-point landmark model (smaller and aligned with dlib's
+Vigil 3.2 prefers the 5-point landmark model (smaller and aligned with dlib's
 face-recognition example) and keeps backwards compatibility with an existing
 68-point file. Hash pinning catches a truncated download or an HTML error page
 saved under a `.dat` name.
@@ -188,22 +188,26 @@ and Linux equivalents) with `ctypes.CDLL`. The result is best effort: a missing
 library forces the detector to HOG, while a library that loads but fails later
 shows up as an inference error in the Diagnostics report.
 
-`inference.device` accepts `auto`, `cpu`, `cuda`, and `cuda:N`, and the value
-is validated at startup. For dlib the value is a declaration of intent, not a
-runtime switch: dlib uses CUDA when it was compiled with CUDA and a device is
-visible, otherwise it runs on the CPU. For InsightFace it selects the ONNX
-Runtime provider list (`CUDAExecutionProvider` with CPU fallback, or CPU only);
-`cuda:N` sets the provider device id. The backend verifies the provider each
-session actually received, falls back to CPU if CUDA cannot initialize, and
-reports the real provider in Diagnostics. The Settings page shows both the
-configured detector and the runtime status.
+`inference.device` accepts `auto`, `cpu`, `cuda`, `cuda:N`, `openvino`,
+`directml`/`dml`, `coreml`, `rocm` and `xnnpack`, and the value is validated
+at startup. For dlib the value is a declaration of intent, not a runtime
+switch: dlib uses CUDA when it was compiled with CUDA and a device is visible,
+otherwise it runs on the CPU. For InsightFace it selects the ONNX Runtime
+provider list (`CUDAExecutionProvider`/OpenVINO/DirectML/CoreML/ROCm/XNNPACK
+with CPU fallback); `cuda:N` sets the provider device id. The backend verifies
+the provider each session actually received, falls back to CPU if the
+requested provider cannot initialize, and reports the real provider in
+Diagnostics. The Settings page shows both the configured detector and the
+runtime status.
 
 CUDA builds also need the matching runtime DLLs at run time. `build_cuda.ps1`
-copies `cudnn64_9.dll`, `cudart64_12.dll`, and `cublasLt64_12.dll` when they
-are present and warns when one is missing. A CUDA 11 installation will not
-provide the `_12` names, so check the exact versions your dlib build expects.
-The application still starts and falls back to CPU when the DLLs are absent,
-provided dlib itself can load.
+does not bundle NVIDIA DLLs by default (verify redistribution terms first);
+pass `-BundleCudaRuntime` to copy verified-NVIDIA-signed `cudnn64_9.dll`,
+`cudart64_12.dll`, and `cublasLt64_12.dll` when present, after which a missing
+DLL produces a warning. A CUDA 11 installation will not provide the `_12`
+names, so check the exact versions your dlib build expects. The application
+still starts and falls back to CPU when the DLLs are absent, provided dlib
+itself can load.
 
 ## License
 

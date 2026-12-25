@@ -35,7 +35,11 @@ holds lower bounds for the CI matrix. CI exercises:
 
 - Python 3.12, 3.13 and 3.14 on Windows and Linux.
 - Minimum and current OpenCV/NumPy/Pydantic/SQLAlchemy/tomlkit combinations.
-- Headless installs with no Qt importable; GUI tests only in the GUI job.
+- Headless Linux jobs assert Qt is not importable and run non-GUI tests;
+  Windows `cpu-tests` runs the full suite (including offscreen GUI tests) and
+  `linux-gui` runs GUI tests with Qt libraries installed.
+- Lower-bound `constraints/min.txt` job on Python 3.12; recommended
+  `constraints/recommended.txt` on the Windows 3.12-3.14 matrix.
 - Optional InsightFace CPU smoke with the verified compact pack.
 
 Do not add unbounded upper limits to core libraries without a compatibility

@@ -22,7 +22,7 @@ Describe the observed behavior and what you expected instead.
 - Operating system and version:
 - Python version:
 - Camera source type (USB, RTSP, video file, synthetic):
-- Face backend shown in Diagnostics (`dlib_cnn`, `dlib_hog`, `none`, or unavailable):
+- Face backend shown in Diagnostics (`dlib_cnn`, `dlib_hog`, `insightface`, `none`, or unavailable):
 
 ## Diagnostics and logs
 

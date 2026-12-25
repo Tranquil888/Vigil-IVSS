@@ -28,8 +28,9 @@ themes.
   itself is not a substitute for those logs.
 - Tray notifications are supplied by the operating system and may vary by
   desktop environment.
-- The product is a desktop console with a minimum window size; a mobile
-  layout is not provided.
+- The Qt desktop console has a minimum window size. Mobile access is provided
+  by the responsive local web UI/PWA (`/live`, `/events`, `/playback`) rather
+  than the Qt window; automated mobile screen-reader testing is not part of CI.
 
 ## Reporting a barrier
 

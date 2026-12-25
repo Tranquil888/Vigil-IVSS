@@ -37,7 +37,7 @@ jobs:
           CAMERAS: ${{ inputs.cameras || '8' }}
           SECONDS: ${{ inputs.seconds || '3600' }}
         run: |
-          python tools/soak_test.py --cameras "$CAMERAS" --seconds "$SECONDS" --max-growth-pct 25 --output soak-report.json
+          python tools/soak_test.py --cameras "$CAMERAS" --seconds "$SECONDS" --max-growth-pct 5 --output soak-report.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

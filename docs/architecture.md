@@ -1,14 +1,20 @@
 # Architecture
 
-Vigil is one process with a small number of long-lived threads. There is no
-child process, no local server, and no IPC. A camera frame is a Python object
-that travels through queues; the display reads only the newest one.
+Vigil is primarily one Python process with long-lived worker threads and an
+embedded local web/API server. It does spawn optional/local child processes
+for stream-copy recording (system FFmpeg or the optional go2rtc restream
+sidecar) and exposes SQLite-backed state to local CLI clients. A camera frame
+is a Python object that travels through queues; the display reads only the
+newest one.
 
 The desktop shell and the headless `vigil serve` loop are two hosts for the
 same `AppContext`. The headless host owns no Qt objects: it installs SIGTERM
 and SIGINT handlers for graceful shutdown and SIGHUP for live config reload,
 then waits on events. `vigil` and its CLI commands live in `cli/` and never
-import PySide6; the desktop `gui` extra is optional.
+import PySide6; the desktop `gui` extra is optional. The web server, recording
+workers, storage manager, backup scheduler and notifier are owned by
+`AppContext` and start/stop with it; all of them degrade visibly when an
+optional dependency, model, provider or child binary is absent.
 
 ## Threads
 
@@ -20,14 +26,29 @@ import PySide6; the desktop `gui` extra is optional.
 | Capture supervisor | one per enabled camera | one video source, `LatestFrame`, sampling | inference, painting |
 | Motion worker | one per camera with motion enabled | background model, zone masks | inference, database writes |
 | Inference worker | 1 for all cameras | tracker, gallery decisions, snapshots, atomic backend activation | painting, database writes |
-| DB writer | 1 | every event insert | inference, painting |
-| Notifier | 1 | cooldowns, toast callbacks | inference, database writes |
+| Recording worker | one per enabled recorded camera | segment writer (`CameraRecorder`), FFmpeg/PyAV/OpenCV backend, optional child process | inference, painting |
+| Storage manager | 1 when recording/storage is active | retention/quota/free-space cleanup, orphan index sync, event flags | inference, painting |
+| Web/API server | 1 accept loop plus bounded request threads | local UI/API, auth/RBAC, MJPEG/SSE, media range serving | model calls on live path, painting |
+| Restream sidecar manager | 1 optional | loopback-only go2rtc lifecycle/config | inference, painting |
+| Backup scheduler | 1 when enabled | periodic SQLite backups and pruning | inference, painting |
+| DB writer | 1 | event/notification inserts and retention prune | inference, painting |
+| Notifier | 1 | cooldowns, channel dispatch, toast callbacks | inference, database writes |
 
 The notifier delivers toasts by emitting a Qt signal. `ToastBridge` in
 `gui/shell.py` queues that signal onto the GUI thread, so a worker never
 touches a widget. On a headless server there is no toast callback; the
 notifier records `status = "unavailable"`, `reason = "no_notification_channel"`
-and never pretends a desktop toast was shown.
+and never pretends a desktop toast was shown. Outbound channels (SMTP,
+webhook, MQTT, ntfy, Telegram) are disabled by default and make no network
+call while disabled.
+
+Recordings are written by independent per-camera recorder threads so a slow
+disk or a camera reconnect cannot stall capture or display. A recorder may
+spawn system FFmpeg for stream-copy segments (10 s default); if FFmpeg/PyAV is
+absent it falls back to OpenCV re-encode or reports an explicit unavailable
+status. The `StorageManager` thread owns retention, quotas, free-space
+emergency deletion and orphan reconciliation; it is never on the display or
+inference path.
 
 ## Data flow
 
@@ -40,12 +61,22 @@ camera -> CaptureSupervisor -+-> LatestFrame(1) ---------------> VideoTile timer
                                         |
                                         v
                                  InferenceWorker
+                                   -> optional object detector / person gate
                                    -> tracker
                                    -> quality gate
-                                   -> embedding + gallery
+                                   -> embedding + gallery + rules
                                    -> EventBus ------> DBWriterThread -> SQLite
-                                                \----> Notifier -> tray toast
+                                                \----> Notifier -> channels/toast
+                                                \----> StorageManager (segment flags)
+                                                \----> RecordingManager (motion/event gating)
                                                 \----> OverlayStore -> VideoTile
+                                                \----> Web SSE / metrics
+
+camera -> CameraRecorder (stream copy / fallback) -> cache -> recordings/<cam>/...
+                                                        \-> RecordingStore index -> StorageManager cleanup
+
+Browser/mobile -> WebServer -> auth/RBAC -> Reader (SQLite reads) / media ranges
+                                \--------> MJPEG / optional go2rtc WebRTC/MSE
 ```
 
 The capture supervisor publishes every frame to `LatestFrame`. It publishes
@@ -86,15 +117,20 @@ schema is created at startup by `storage.schema.create_schema`.
   `dedupe_key` values in one query, bulk-inserts simple events and
   notifications, and retries a failed batch record-by-record. Duplicate
   `dedupe_key` values are skipped before insert, and a unique index backs that
-  check.
-- `Reader` opens its own connection for the GUI. It never writes.
-- `PeopleStore` and `EmbeddingStore` are used by the GUI for short,
-  user-initiated transactions: create a person, add a photo, disable a
-  person, rebuild the gallery. These writes are small and cannot contend
-  with the event burst enough to matter. Event writes still go through the
-  single writer thread.
+  check. Snapshot retention unlinks only files contained under the snapshots
+  directory.
+- `Reader` opens its own connection for the web UI/API/diagnostics. It never
+  writes. Recording segment index reads also go through `RecordingStore`
+  connection-per-call queries and are bounded with default limits on web
+  list endpoints.
+- `PeopleStore`, `EmbeddingStore`, `AuthStore`, `AuditStore`, `ClusterStore`,
+  `RecordingStore` and the config/web handlers run short transactions from
+  their callers (people edits, login/session touch throttling, audit,
+  recording index inserts/deletes). SQLite WAL permits one writer at a time;
+  keep these transactions short and never put them on capture/display paths.
+  Event/notification inserts still go through the single writer thread.
 
-Tables:
+Tables (schema v6):
 
 | Table | Holds |
 |---|---|
@@ -103,12 +139,17 @@ Tables:
 | `person` | name, alias, role, notes, enable/notify/watchlist flags, threshold override, avatar path |
 | `role` | built-in and custom role records: slug, label, alert flag |
 | `person_image` | imported photo path, sha256, quality |
-| `embedding` | normalized vector blob, model id, dimension |
+| `embedding` | normalized vector blob, model id, dimension (optional encryption at rest) |
 | `tracklet` | one row per decided tracklet |
-| `event` | motion, known face, stranger, uncertain, camera online/offline |
+| `event` | motion, known face, stranger, uncertain, object/person/rule, camera online/offline |
 | `snapshot` | JPEG path and hash |
 | `unknown_cluster` | centroid, first and last seen, visit count |
-| `notification` | delivery channel, status, reason |
+| `notification` | delivery channel, status, reason, attempts, error, updated_at |
+| `recording_segment` | camera, path, start/end timestamps, size, codec, flags, lock/state |
+| `user` | local accounts, scrypt password hash, role, enabled, timestamps |
+| `session` | hashed session token, CSRF token, user, expiry, last seen |
+| `api_key` | hashed API key, prefix, role, scopes, expiry/revocation |
+| `audit_log` | timestamp, user, action, target, detail, IP |
 
 Embeddings are stored as little-endian float32 blobs and are never written to
 the developer log. The gallery is rebuilt from enabled people only, for the
@@ -131,9 +172,17 @@ reloads the gallery, resets open tracklets, and closes the old model session.
   missing or failed CUDA provider falls back to CPU and Diagnostics reports the
   provider actually used. No model is downloaded at run time.
 - A full inference queue drops old frames. The result is fewer observations,
-  not a slower display.
-- During shutdown the context stops capture first, then inference, the
-  notifier, and the writer. The event bus and overlays are closed last.
+  not a slower display. Recording/storage/web failures degrade visibly through
+  status/diagnostics and never block capture/display.
+- A missing optional recording tool/model/provider reports an explicit
+  `unavailable` / fallback status instead of pretending to work. Web threads
+  serve indexed media snapshots/ranges and never call live face models; clip
+  redaction uses a separate lazy offline backend when available and a fast
+  full-frame mosaic fallback if it cannot initialize.
+- During shutdown the context stops the web server, restream sidecar, backup
+  scheduler, cameras, inference, notifier, recordings, storage manager, clips
+  and DB writer in order, then closes the bus, overlays, backends, reader and
+  database.
 
 ## Configuration boundary
 
@@ -160,6 +209,7 @@ CLI `vigil secrets` manages that store.
 | display reads only the newest frame | `LatestFrame` capacity 1, tile timer |
 | inference consumes sampled copies | `FrameSampler`, `DropOldestQueue` |
 | no display-path dlib calls | GUI imports; `VideoTile` only reads overlays |
-| one DB writer | `DBWriterThread`, GUI writes limited to people edits |
+| event/notification inserts through one writer | `DBWriterThread` (other stores use short transactions) |
+| recording/storage/web never block display | independent worker threads, bounded queues, `LatestFrame`-only display reads |
 | secrets and vectors stay out of logs | `telemetry/redaction.py` |
 | thresholds are configurable | `config/models.py` and the Settings page |

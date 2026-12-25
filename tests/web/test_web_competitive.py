@@ -728,6 +728,58 @@ def test_review_regressions_header_secrets_and_last_admin(tmp_path):
         close_env(context, server)
 
 
+def test_review_security_headers_masking_transfer_encoding_and_setup_proxy(tmp_path):
+    kwargs = {
+        "notifications": {
+            "channels": [
+                {
+                    "id": "hook",
+                    "type": "webhook",
+                    "url": "https://example.test/hook",
+                    "headers": {"Cookie": "session=secret-cookie"},
+                }
+            ]
+        }
+    }
+    client, context, server, cfg, config_path = make_env(tmp_path, **kwargs)
+    try:
+        # Loopback setup is refused when proxy headers are present.
+        status, _, _ = client.get("/setup")
+        csrf = client.cookies.get("vigil_csrf")
+        status, _, _ = client.post(
+            "/setup",
+            form={
+                "_csrf": csrf,
+                "username": "admin",
+                "password": "password123",
+                "password_confirm": "password123",
+            },
+            headers={"X-Forwarded-For": "127.0.0.1"},
+        )
+        assert status == 403
+        assert context.auth_store.needs_setup()
+        csrf = setup_admin(client)
+        status, headers, body = client.get("/api/config")
+        assert status == 200
+        assert b"secret-cookie" not in body
+        assert b"secret-cookie" not in body.decode("utf-8").encode()
+        status, _, body = client.request(
+            "POST",
+            "/api/people",
+            body=b"{}",
+            headers={
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrf,
+                "Transfer-Encoding": "chunked",
+            },
+        )
+        assert status == 400
+        server_version = header_map(headers).get("server", "")
+        assert "Python" not in server_version
+    finally:
+        close_env(context, server)
+
+
 def test_cli_setup_wizard_face_opt_in_and_opt_out(tmp_path):
     def run(argv):
         out, err = io.StringIO(), io.StringIO()

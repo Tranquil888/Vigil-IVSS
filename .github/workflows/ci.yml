@@ -53,8 +53,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build headless image
-        run: docker build -t vigil:test .
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build headless image (linux/amd64)
+        run: docker buildx build --platform linux/amd64 -t vigil:test --load .
+      - name: Build headless image (linux/arm64)
+        run: docker buildx build --platform linux/arm64 -t vigil:arm64-test --load .
       - name: Smoke test container health endpoint
         run: |
           docker run -d --name vigil-smoke -p 127.0.0.1:8080:8080 -e VIGIL_CONFIG=/config/config.toml -e VIGIL_DATA_DIR=/data vigil:test
@@ -82,7 +86,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[gui,dev]"
+          python -m pip install -e ".[gui,dev]" -c constraints/recommended.txt
 
       - name: Run tests
         env:
@@ -93,6 +97,23 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -c "import vigil, vigil.config, vigil.core; print(vigil.__version__)"
+
+  minimum-deps:
+    runs-on: ubuntu-24.04
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install lower-bound core dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" -c constraints/min.txt
+      - name: Run non-GUI tests against minimum versions
+        run: python -m pytest -q --ignore=tests/gui
 
   insightface-cpu:
     runs-on: ${{ matrix.os }}
@@ -217,6 +238,7 @@ jobs:
         container:
           - "debian:trixie-slim"
           - "ubuntu:24.04"
+          - "ubuntu:26.04"
     container: ${{ matrix.container }}
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"

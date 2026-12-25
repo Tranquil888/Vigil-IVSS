@@ -79,7 +79,7 @@ def build_calibration_report(context) -> Dict[str, Any]:
         "warnings": warnings,
         "notes": [
             "Threshold defaults are calibrated guidance; recalibrate on your own gallery.",
-            "Use scripts/eval_recognition.py for leave-one-out evaluation and scripts/recognition_validation.py for held-out checks.",
+            "Use scripts/eval_recognition.py for leave-one-out evaluation and tools/recognition_validation.py for held-out checks.",
             "No embeddings or raw biometric vectors are included in this report.",
         ],
     }

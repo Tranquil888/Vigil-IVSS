@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 CHUNK_SIZE = 1 << 20
-USER_AGENT = "Vigil-insightface-fetch/2.3"
+USER_AGENT = "Vigil-insightface-fetch/3.2.0"
 MODEL_LICENSE_FILE = "MODEL.LICENSE.txt"
 MODEL_LICENSE_HOMEPAGE = "https://github.com/deepinsight/insightface/tree/master/model_zoo"
 MODEL_LICENSE_NOTICE = (

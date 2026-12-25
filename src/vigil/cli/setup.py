@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import getpass
+import os
 import sys
 from pathlib import Path
 
-from ..config.loader import default_config_path, load_config, save_config
+from ..config.loader import default_config_path, load_config, resolve_data_dir, save_config
 from ..paths import db_path
+from ..secrets import SecretStore
 from ..storage.audit import AuditStore
 from ..storage.auth import AuthStore
 from ..storage.db import Database
@@ -152,16 +154,32 @@ def run_setup(args) -> int:
     try:
         if target.exists():
             backup = target.with_suffix(target.suffix + ".bak")
-            backup.write_bytes(target.read_bytes())
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            temporary = backup.with_suffix(backup.suffix + ".tmp")
+            temporary.write_bytes(target.read_bytes())
+            from ..permissions import private_file
+
+            private_file(temporary, 0o600)
+            os.replace(str(temporary), str(backup))
         target.parent.mkdir(parents=True, exist_ok=True)
-        save_config(target, config)
+        save_config(
+            target,
+            config,
+            secrets=SecretStore(resolve_data_dir(config, root)),
+        )
     except Exception as err:
         print("Vigil: could not save config: %s" % err, file=sys.stderr)
         return 1
     print("Setup complete.")
     print("  config: %s" % target)
+    print("  data:   %s" % resolve_data_dir(config, root))
     print("  admin:  %s" % username)
     print("  face recognition: %s" % ("enabled (explicit opt-in)" if opt_in else "disabled"))
     if config.api.enabled:
         print("  web UI: http://%s" % config.api.listen)
+        print("Next: open the web UI, add a camera on the Cameras page, enable")
+        print("recording in Settings/TOML, then check Diagnostics or `vigil doctor --json`.")
+    else:
+        print("Next: add cameras with `vigil config set cameras ...` or the GUI,")
+        print("then run `vigil doctor --json`.")
     return 0

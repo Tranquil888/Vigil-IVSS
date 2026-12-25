@@ -21,6 +21,6 @@ Any workaround or simpler option you have tried.
 
 ## Scope
 
-- Platform: Windows / Linux headless / Linux desktop
+- Platform: Windows / Linux headless / Linux desktop / macOS (experimental)
 - Affects: UI / capture / recognition / storage / CLI / packaging
 - Compatibility or data migration concerns:

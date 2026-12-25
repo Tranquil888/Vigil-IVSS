@@ -20,8 +20,9 @@ more.
 biometric face embeddings of enrolled people and unknown visitors.
 **Lawful basis:** [legitimate interests / consent / legal obligation] — confirm
 with counsel.
-**Face recognition:** optional and off by default for new installs. Enabling
-requires an explicit administrator opt-in. You can request information,
+**Face recognition:** optional and off by default for new installs created by
+`vigil setup` or the example headless config. Enabling requires an explicit
+administrator opt-in. You can request information,
 export, correction or deletion of biometric data and linked events.
 **Sharing:** local-only unless you configure a notification channel. No cloud
 service or telemetry is used by Vigil.

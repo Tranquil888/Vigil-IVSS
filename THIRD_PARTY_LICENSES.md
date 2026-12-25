@@ -107,12 +107,19 @@ SOFTWARE.
 - Redistributed: no
 - Notice: Optional buffalo_s/buffalo_sc/buffalo_l packs are non-commercial research use only. Not redistributed; scripts/fetch_insightface.py requires explicit license acceptance and writes MODEL.LICENSE.txt into the pack.
 
-### object detector weights (optional)
+### nanodet_plus_m_1_5x_416.onnx
+
+- License: Apache-2.0 (OpenCV Zoo model directory; NanoDet)
+- Source: https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/object_detection_nanodet/object_detection_nanodet_2022nov.onnx
+- Redistributed: no
+- Notice: Audited permissive object detector (OpenCV Zoo object_detection_nanodet directory Apache-2.0; NanoDet weights/scripts Apache-2.0, RangiLyu/nanodet). Trained/evaluated on COCO 2017; review COCO dataset/image terms for your jurisdiction before commercial use. Pinned SHA256/size; user-fetched only, never bundled.
+
+### object detector weights (other optional)
 
 - License: Must be audited per model and dataset before download
 - Source: user-supplied / audited model manager entry
 - Redistributed: no
-- Notice: No object detector weights are bundled. AGPL/GPL detectors are not acceptable as default downloads without a license audit.
+- Notice: No other object detector weights are bundled. AGPL/GPL detectors are not acceptable as default downloads without a license audit.
 
 ## Common license texts
 

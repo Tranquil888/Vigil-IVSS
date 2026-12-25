@@ -97,6 +97,8 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, encoded: str) -> bool:
     try:
+        if len(str(password or "").encode("utf-8")) > 1024:
+            return False
         scheme, n, r, p, salt_hex, digest_hex = str(encoded).split("$")
         if scheme != "scrypt":
             return False
@@ -178,6 +180,8 @@ class AuthStore:
 
     def verify(self, username: str, password: str) -> Optional[Dict[str, Any]]:
         name = str(username or "").strip()
+        if len(str(password or "").encode("utf-8")) > 1024:
+            return None
         with self.engine.connect() as conn:
             row = conn.execute(
                 select(user_table).where(user_table.c.username == name)
@@ -253,6 +257,8 @@ class AuthStore:
     def set_role(self, user_id: int, role: str) -> None:
         role_value = self._validate_role(role)
         with self.engine.begin() as conn:
+            if role_value != "admin":
+                self._guard_last_admin(conn, int(user_id), removing=True)
             conn.execute(
                 update(user_table)
                 .where(user_table.c.id == int(user_id))
@@ -261,6 +267,8 @@ class AuthStore:
 
     def set_enabled(self, user_id: int, enabled: bool) -> None:
         with self.engine.begin() as conn:
+            if not enabled:
+                self._guard_last_admin(conn, int(user_id), removing=True)
             conn.execute(
                 update(user_table)
                 .where(user_table.c.id == int(user_id))
@@ -275,6 +283,7 @@ class AuthStore:
 
     def delete_user(self, user_id: int) -> None:
         with self.engine.begin() as conn:
+            self._guard_last_admin(conn, int(user_id), removing=True)
             conn.execute(
                 delete(user_table).where(user_table.c.id == int(user_id))
             )

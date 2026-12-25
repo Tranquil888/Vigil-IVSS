@@ -181,6 +181,22 @@ def test_validate_outbound_url_rejects_unsafe_or_malformed(url):
         validate_outbound_url(url)
 
 
+def test_notification_redirects_reject_downgrade_and_cross_origin():
+    import urllib.error
+    import urllib.request
+
+    handler = channels_mod.OutboundRedirectHandler()
+    for original, target in (
+        ("https://example.com/hook", "http://example.com/hook"),
+        ("https://example.com/hook", "https://evil.example/hook"),
+    ):
+        request = urllib.request.Request(
+            original, data=b"{}", headers={"Authorization": "Bearer secret"}
+        )
+        with pytest.raises(urllib.error.URLError):
+            handler.redirect_request(request, None, 302, "Found", {}, target)
+
+
 def test_validate_outbound_url_rejects_dns_resolving_to_metadata(monkeypatch):
     def fake_getaddrinfo(host, port, *args, **kwargs):
         return [

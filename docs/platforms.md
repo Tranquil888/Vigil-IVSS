@@ -4,11 +4,11 @@
 |---|---|---|---|
 | Windows 10/11 x64 | Primary desktop/server | `scripts/setup_env.ps1`, PyInstaller/Inno Setup | Qt desktop optional; headless `vigil serve` works. |
 | Linux x86_64 (Ubuntu 22.04/24.04/26.04, Debian 12/13) | Primary server | `deploy/install_linux.sh`, Docker | No Qt requirement; systemd unit or container. |
-| Linux arm64 (Ubuntu/Debian) | Supported server | Docker, pip/venv | CPU analysis performance must be verified per device; optional accelerators documented. |
+| Linux arm64 (Ubuntu/Debian) | Supported server | Docker, pip/venv | CPU analysis performance must be verified per device; optional accelerators documented. CI builds arm64 Docker and runs native headless tests. |
 | macOS 13+ Apple Silicon | Experimental / community | pip/venv, launchd | CoreML/VideoToolbox are optional provider targets; no parity claim without CI hardware. |
 | macOS Intel | Best effort | pip/venv | Not a release gate. |
 
-## UI and CLI parity notes (v3.0)
+## UI and CLI parity notes (v3.2)
 
 - The Qt desktop console covers live/events/people/cameras/roles/diagnostics and
   the original eight Settings sections. Config schema v2 sections (`api`,
@@ -16,10 +16,12 @@
   schedules, rules, licensing/compliance pages) are edited in the local web UI
   or `config.toml`/`vigil config`, not all in the Qt Settings form.
 - The headless web UI and CLI share `AppContext`, SQLite, vault and the same
-  validation/service layer as the desktop app. ONVIF endpoints, backup download,
-  clip export/redaction, DSR deletion and unknown-cluster review are available
-  in the web UI/API/CLI; some advanced operations (redaction toggle, full TOML
-  diff, API keys) are API/CLI-first by design.
+  validation/service layer as the desktop app. ONVIF discovery/profile/PTZ,
+  backup download and restore, clip export with redaction toggle, DSR deletion,
+  unknown-cluster review, user/role and API-key management are available in
+  the web UI/API/CLI. Full TOML diff/migrate/export/import remains CLI-first
+  (`vigil config ...`), and the Qt Settings form still edits the legacy eight
+  sections only.
 - Recording, notifications, ONVIF and object detection work without Qt; a
   missing optional dependency/model reports its status in Diagnostics and
   `vigil doctor --json` on every platform.
@@ -36,14 +38,53 @@
   `directml`/`dml`, `coreml`, `rocm` and `xnnpack`; unavailable providers fall
   back to CPU with an explicit note. CoreML is macOS-only and ROCm is
   Linux/AMD-only so they remain unverified on this Windows/NVIDIA host.
-- **Video decode:** auto-detect NVDEC, Intel QSV/VAAPI, AMD VAAPI, D3D11VA and
-  VideoToolbox where available; per-camera override; software fallback. The
-  actual decoder/backend is exposed in Diagnostics and `/api/diagnostics`.
-  Recording stream copy bypasses decode entirely.
+- **Video decode:** per-camera `hardware.decode` selection
+  (`auto/none/nvdec/qsv/vaapi/d3d11va/videotoolbox`) is passed to OpenCV
+  capture open parameters and reported honestly with requested/actual mode and
+  fallback reason in Diagnostics and `/api/diagnostics`; `ffmpeg -hwaccels` is
+  reported by doctor. Availability depends on the OpenCV build and platform
+  backend, so verify the reported actual mode on each host. Recording stream
+  copy bypasses decode entirely.
 - **Hardware sizing:** see [benchmarks.md](benchmarks.md) for measured
   reference hardware and [performance-review.md](performance-review.md) for
   current single-server measurements. Do not claim T3/T4 soak results until a
   24-hour run has been published.
+
+## macOS experimental launchd (community)
+
+`deploy/install_macos.sh` creates a venv and prints the `vigil setup`/`serve`
+commands. To run it as a user LaunchAgent after completing setup, create
+`~/Library/LaunchAgents/com.vigil.server.plist` (replace the paths/venv with
+your checkout) and load it with `launchctl`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.vigil.server</string>
+  <key>ProgramArguments</key><array>
+    <string>/path/to/vigil/.venv/bin/vigil</string>
+    <string>serve</string>
+    <string>--config</string>
+    <string>/Users/YOU/Library/Application Support/Vigil/config.toml</string>
+    <string>--data-dir</string>
+    <string>/Users/YOU/Library/Application Support/Vigil</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/tmp/vigil.out.log</string>
+  <key>StandardErrorPath</key><string>/tmp/vigil.err.log</string>
+</dict></plist>
+```
+
+```sh
+launchctl load ~/Library/LaunchAgents/com.vigil.server.plist
+launchctl list | grep com.vigil.server
+```
+
+This path is experimental and not covered by CI hardware tests; verify
+CoreML/VideoToolbox and camera behavior on your Mac before relying on it.
 
 ## Optional model providers
 

@@ -1,6 +1,6 @@
 # Developer guide and continuation runbook
 
-This is the working guide for developers continuing Vigil after v3.1.0. It
+This is the working guide for developers continuing Vigil after v3.2.0. It
 records how the code is laid out, which invariants must not regress, how to
 reproduce the verification matrix, how to run the remaining T1-T4 / physical
 hardware gates, and what is still open. User-facing install instructions remain
@@ -18,9 +18,10 @@ in [README](../README.MD), [linux-server.md](linux-server.md), and
   compatible enough to run the suite. Clean Python 3.12/3.14 runs are the
   supported check.
 - Current local baseline evidence (25 Dec 2026):
-  - legacy Python 3.9.23 env: 701 passed, 3 skipped (POSIX-only permission tests);
-  - clean Python 3.12.10 and 3.14.0 venvs: 689 passed, 15 skipped each
-    (optional dlib/InsightFace model tests skipped when absent).
+  - legacy Python 3.9.23 env: 705 passed, 3 skipped (POSIX-only permission tests);
+  - clean Python 3.12.10 and 3.14.0 venvs: 693 passed, 15 skipped each
+    (optional dlib/InsightFace model tests skipped when absent; paho-mqtt
+    installed for the real localhost MQTT socket test).
 
 ### Clean venv setup
 
@@ -80,7 +81,7 @@ downloaded weights/datasets and are ignored by Git; leave them untracked.
 | Storage | `storage/db.py`, `schema.py` (schema v6), `writer.py`, `reader.py`, `auth.py`, `audit.py`, `roles.py`, `clusters.py`, `snapshots.py` | Single DB writer for events/notifications; readers are read-only; DB writer batches/dedupes; private pre-migration backups. |
 | Web/API | `web/server.py`, `web/ui.py`, `web/static/*` | Stdlib threaded server, auth/CSRF/RBAC/audit, PWA, live MJPEG, timeline/scrub, events/people/cameras/settings/backups/diagnostics. |
 | Backups | `backup.py`, `cli/backup.py` | Create/list/verify/stage restore, SQLite backup API pre-restore safety copy (captures WAL), explicit next-start restore, periodic `BackupScheduler` with pruning. |
-| Notifications | `notify/channels.py`, `notify/rules.py`, tests under `tests/notify/` | SMTP/webhook/ntfy/Telegram/MQTT/HA discovery; localhost real-socket integration tests for SMTP and MQTT. |
+| Notifications | `notify/channels.py`, `notify/routing.py`, `notify/notifier.py`, tests under `tests/notify/` | SMTP/webhook/ntfy/Telegram/MQTT/HA discovery, rules/quiet hours/retries; localhost real-socket integration tests for SMTP and MQTT. |
 | ONVIF | `onvif/client.py`, `discovery.py`, `soap.py` | Digest SOAP, profiles/stream URI/PTZ, origin/redirect guards; virtual HTTP device test plus UI discovery/profile/PTZ controls. |
 | Diagnostics/models/licenses | `diagnostics.py`, `model_manager.py`, `licenses.py`, `calibration_report.py` | Provider/status reporting, hash-pinned model registry, SBOM/license bundle, calibration report. |
 | UI | `gui/`, `web/static/` | Qt Settings page notes schema-v2 edits go to web/TOML; web UI has no Node build step. |
@@ -99,17 +100,22 @@ Preserve these in every change; tests guard most of them:
    visibly; retention/emergency deletion runs on its own thread.
 4. **Only the DB writer thread writes events/notifications**; user-initiated
    people/role edits are short transactions through their stores.
-5. **All model calls stay in inference workers**; web/API threads only read
-   snapshots, DB, recording files, and exported clips.
+5. **Live model calls stay in inference workers**; web/API threads only read
+   snapshots, DB, recording files, and exported clips. Clip redaction uses a
+   separate lazy offline backend with a mosaic fallback; it never shares the
+   live inference lock.
 6. **Model/package/provider failures degrade visibly**: report actual provider,
    fallback reason, or unavailable state; never silently claim GPU/model use.
 7. **Secrets, passwords, tokens, embeddings, and biometric vectors never leak**
    to logs, API responses, diagnostics, or test artifacts. Redaction and
    embedding encryption stay enabled; vaults use DPAPI (Windows) / Fernet
    (POSIX).
-8. **Local-first constraints**: no cloud service, accounts, telemetry, paid
-   tiers, bundled model weights, or bundled NVIDIA CUDA DLLs by default.
-   Stream-copy recording avoids re-encoding; no GPL FFmpeg/libx264 packaging.
+8. **Local-first constraints**: no cloud service, cloud account, telemetry,
+   paid tiers, bundled model weights, or bundled NVIDIA CUDA DLLs by default.
+   Local web/API auth uses local accounts; outbound network only for configured
+   cameras/ONVIF devices, notification channels, web clients, optional go2rtc
+   loopback sidecar and explicit model fetches. Stream-copy recording avoids
+   re-encoding; no GPL FFmpeg/libx264 packaging.
 9. **Schema changes** must upgrade in place with a private pre-migration backup;
    staged backup restores apply on next startup before any DB connection.
 10. **Loopback-only sidecars**: go2rtc binds loopback only and is never a
@@ -137,7 +143,7 @@ node --check src\vigil\web\static\app.js
 node --check src\vigil\web\static\sw.js
 ```
 
-Focused checks used during v3.1.0 work:
+Focused checks used during v3.1/v3.2 work:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q tests/test_competitive_completion.py `
@@ -214,11 +220,14 @@ provider, update `analysis/ort_runtime.py`, `analysis/objects.py`,
 
 ## 6. Docker (local and CI)
 
-Local Docker Desktop is now working on the current host (verified 25 Dec 2026:
-Docker 26.0.0, containerized Linux engine). **Do not restart/kill Docker
-Desktop or WSL to “fix” a transient issue unless you have checked it is safe;
-that can wedge the WSL backend.** Use the existing daemon read-only/container
-commands only:
+Local Docker Desktop was verified on the current host during 3.1.0 (25 Dec
+2026: Docker 26.0.0, containerized Linux engine). During the final 3.2.0
+release pass the daemon was unreachable (`Internal Server Error` on the named
+pipe / backend `no connected NIC`), so treat local Docker as unverified until
+`docker info` works again; the GitHub Actions buildx job remains the CI
+verification path. **Do not restart/kill Docker Desktop or WSL to "fix" a
+transient issue unless you have checked it is safe; that can wedge the WSL
+backend.** Use the existing daemon read-only/container commands only:
 
 ```powershell
 docker info --format '{{.ServerVersion}} {{.OperatingSystem}} {{.OSType}}'
@@ -231,42 +240,47 @@ docker inspect --format 'user={{.Config.User}} health={{.State.Health.Status}}' 
 docker rm -f vigil-local-smoke
 ```
 
-Expected Health: `{"ok":true,"version":"3.1.0"}`; container user is
+Expected Health: `{"ok":true,"version":"3.2.0"}`; container user is
 `vigil` (`uid=10001`). Do not leave smoke containers running.
 
 If Docker Desktop's WSL backend is unhealthy, capture the exact error before
 touching anything; do not run `wsl --shutdown` blindly. The same Dockerfile and
 health check run in the `docker-build` GitHub Actions job on
-`ubuntu-latest`. CI arm64 jobs test native headless installs/tests, not an
-arm64 Docker image build; add a buildx/multi-arch build if that claim is
-needed.
+`ubuntu-latest` with buildx/QEMU, building both `linux/amd64` and
+`linux/arm64` images (the health smoke runs on amd64). Local verification above
+is amd64 unless an arm64 runner was used.
 
 ## 7. CI, release and packaging
 
 - Workflows: `.github/workflows/ci.yml` (push to `main`, `master`, `feat/**`,
-  and pull requests; jobs: security-licenses, docker-build, cpu-tests
-  Windows 3.12/3.13/3.14, insightface-cpu Windows/Linux 3.12-3.14,
-  linux-headless Debian/Ubuntu x64/arm64, linux-gui, linux-dlib) and
+  and pull requests; jobs: security-licenses, docker-build amd64+arm64 via
+  buildx/QEMU, cpu-tests Windows 3.12/3.13/3.14 with
+  `constraints/recommended.txt`, minimum-deps lower-bound job,
+  insightface-cpu Windows/Linux 3.12-3.14, linux-headless Debian 13/Ubuntu
+  24.04/26.04 x64/arm64, linux-gui, linux-dlib) and
   `.github/workflows/soak.yml` (manual/scheduled synthetic soak; use a
-  self-hosted runner and raise timeout for a full 24 h run).
+  self-hosted runner for a full 24 h run; timeout is already 1500 min and
+  growth gate is 5%).
 - Security job: license bundle check, SBOM generation, and
   `pip-audit --strict -r requirements-audit.txt` where editable/local `vigil`
-  is excluded.
+  is excluded. `minimum-deps` installs `constraints/min.txt`.
 - Version bump: `pyproject.toml`, `src/vigil/__init__.py`, README badge/text,
-  `CHANGELOG.md`, docs. Current version floor is Python 3.12+.
-- Windows artifacts (verified v3.1.0):
+  `CHANGELOG.md`, `packaging/vigil.iss`, `scripts/build_portable.ps1`,
+  `scripts/build_installer.ps1`, `docs/packaging.md` defaults, `docs/`.
+  Current version floor is Python 3.12+.
+- Windows artifacts (verified v3.2.0):
   - clean Python 3.12 venv `pip install -e ".[gui,dev]" -c constraints/recommended.txt`
     plus `onnxruntime` (CPU); `scripts/build_cpu.ps1 -Clean -Python <venv python>`;
-  - `scripts/build_portable.ps1 -Version 3.1.0 -Force` → `dist\Vigil-portable-3.1.0.zip` + `.sha256`;
+  - `scripts/build_portable.ps1 -Version 3.2.0 -Force` -> `dist\Vigil-portable-3.2.0.zip` (133.6 MB, SHA256 `3F0DA4546C2090770E8B6386092F499059674E329A83589BA3019886D85DA231`) + `.sha256`;
   - Inno Setup 6 (`C:\Users\<user>\AppData\Local\Programs\Inno Setup 6\ISCC.exe`):
-    `scripts/build_installer.ps1 -Version 3.1.0` → `dist\installer\Vigil-3.1.0-setup.exe` + `.sha256`;
+    `scripts/build_installer.ps1 -Version 3.2.0` -> `dist\installer\Vigil-3.2.0-setup.exe` (88.7 MB, SHA256 `E72644A3E6EA9060A69EB62AB335D0097E7B69881DD2931FEBF95D561C6D1DC8`) + `.sha256`;
   - `scripts/release_check.ps1 -BundlePath dist\Vigil -Seconds 8` must pass
     executable/size/zip/installer/start/stderr/log checks.
   - Bundles built without dlib/CUDA DLLs are CPU/motion/ONNX; never add model
     weights or NVIDIA DLLs automatically. `VIGIL_BUNDLE_CUDA=1` requires
     NVIDIA-signed DLLs and legal redistribution clearance.
 - Release flow: commit → push branch/master → wait for all CI jobs green →
-  annotated tag (`v3.1.0` currently at `f25b865`) → force/push only when
+  annotated tag (`v3.2.0` points at the release commit; verify with `git rev-parse v3.2.0`) -> force/push only when
   updating a release intentionally → GitHub release with portable/installer/
   `.sha256`/SBOM assets. The release notes must keep the non-claims list below.
 
@@ -274,7 +288,7 @@ needed.
 
 These are **verification/external gates**, not hidden P0 software paths. Record
 new evidence in [benchmarks.md](benchmarks.md) and update
-[competitive-plan.md](competitive-plan.md) §13.5; do not claim a gate passed
+[competitive-plan.md](competitive-plan.md) 13.5-13.7; do not claim a gate passed
 until the raw report/artifact exists.
 
 1. **T1 1-hour run (8 cameras, 4MP H.264 15 FPS + 5 FPS face analysis)**
@@ -302,7 +316,7 @@ until the raw report/artifact exists.
      VideoToolbox decode on macOS; ROCm on Linux/AMD. CPU/CUDA/DirectML/
      OpenVINO-CPU already pass; CoreML/ROCm are untested on this host.
 6. **Windows clean-VM installer and signing**
-   - Install `Vigil-3.1.0-setup.exe` in a clean VM, verify startup/health/
+   - Install `Vigil-3.2.0-setup.exe` in a clean VM, verify startup/health/
      uninstall, then pursue code signing/SignPath. Current installer is
      unsigned; `release_check.ps1` passed locally.
 7. **Optional P1 liveness model**
@@ -317,11 +331,14 @@ until the raw report/artifact exists.
 9. **P1/P2 backlog (after P0 evidence)**
    - ONVIF PullPoint events/autotracking, TOTP/2FA, multi-camera synchronized
      playback scrub, polygon rule editor, real SMTP TLS/HA deployment,
-     arm64 Docker image build, optional semantic search/LPR/audio.
+     optional semantic search/LPR/audio (CI now builds arm64 Docker; local
+     arm64 hardware verification remains external).
 10. **Local artifact housekeeping**
     - `dist/` and `build/` are ignored build outputs; release assets live on
-      GitHub. Keep the untracked local `docs/market-analysis-and-roadmap.md`
-      untouched unless the owner adds it intentionally.
+      GitHub. `docs/market-analysis-and-roadmap.md` is now labeled as the
+      historical 2.3.0 baseline; keep provenance but do not use it as current
+      product status. The current plan is `docs/competitive-plan.md`; reviews
+      are `docs/security-review.md` and `docs/performance-review.md`.
 
 ## 9. Useful references
 

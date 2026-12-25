@@ -94,7 +94,7 @@ _COMPONENTS: List[Dict[str, Any]] = [
         "Apache-2.0 (OpenCV) plus LGPL-2.1 FFmpeg in wheels",
         "https://github.com/opencv/opencv-python",
         "Capture, image processing and OpenCV fallback recording",
-        requirement=">=4.9,<5",
+        requirement=">=4.9,<6",
         distribution="bundled wheel",
         notice=(
             "OpenCV wheels include an FFmpeg build under LGPL-2.1; keep the "
@@ -305,12 +305,25 @@ _MODELS: List[Dict[str, Any]] = [
         "redistributed": False,
     },
     {
-        "file": "object detector weights (optional)",
+        "file": "nanodet_plus_m_1_5x_416.onnx",
+        "source": "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/object_detection_nanodet/object_detection_nanodet_2022nov.onnx",
+        "license": "Apache-2.0 (OpenCV Zoo model directory; NanoDet)",
+        "notice": (
+            "Audited permissive object detector (OpenCV Zoo object_detection_"
+            "nanodet directory Apache-2.0; NanoDet weights/scripts Apache-2.0, "
+            "RangiLyu/nanodet). Trained/evaluated on COCO 2017; review COCO "
+            "dataset/image terms for your jurisdiction before commercial use. "
+            "Pinned SHA256/size; user-fetched only, never bundled."
+        ),
+        "redistributed": False,
+    },
+    {
+        "file": "object detector weights (other optional)",
         "source": "user-supplied / audited model manager entry",
         "license": "Must be audited per model and dataset before download",
         "notice": (
-            "No object detector weights are bundled. AGPL/GPL detectors are "
-            "not acceptable as default downloads without a license audit."
+            "No other object detector weights are bundled. AGPL/GPL detectors "
+            "are not acceptable as default downloads without a license audit."
         ),
         "redistributed": False,
     },

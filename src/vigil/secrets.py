@@ -21,6 +21,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Dict, Optional
 from urllib.parse import parse_qsl, urlsplit
@@ -233,8 +234,13 @@ class SecretStore:
             raise SecretError("DPAPI secrets are only available on Windows")
         self._entries: Dict[str, str] = {}
         self._loaded = False
+        self._lock = threading.RLock()
 
     def _load(self) -> None:
+        with self._lock:
+            self._load_locked()
+
+    def _load_locked(self) -> None:
         if self._loaded:
             return
         if not self.path.exists():
@@ -265,6 +271,10 @@ class SecretStore:
         self._loaded = True
 
     def _save(self) -> None:
+        with self._lock:
+            self._save_locked()
+
+    def _save_locked(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         _chmod(self.root, 0o700)
         _require_private(self.root, "secret store directory")
@@ -304,14 +314,16 @@ class SecretStore:
         return _fernet(self.key_path).decrypt(payload)
 
     def set(self, key: str, value: str) -> None:
-        self._load()
-        sealed = self._encrypt(str(value).encode("utf-8"))
-        self._entries[str(key)] = base64.b64encode(sealed).decode("ascii")
-        self._save()
+        with self._lock:
+            self._load_locked()
+            sealed = self._encrypt(str(value).encode("utf-8"))
+            self._entries[str(key)] = base64.b64encode(sealed).decode("ascii")
+            self._save_locked()
 
     def get(self, key: str) -> Optional[str]:
-        self._load()
-        sealed = self._entries.get(str(key))
+        with self._lock:
+            self._load_locked()
+            sealed = self._entries.get(str(key))
         if sealed is None:
             return None
         try:
@@ -322,15 +334,17 @@ class SecretStore:
             raise SecretError("cannot decrypt the secret for %s: %s" % (key, err))
 
     def delete(self, key: str) -> bool:
-        self._load()
-        if self._entries.pop(str(key), None) is None:
-            return False
-        self._save()
-        return True
+        with self._lock:
+            self._load_locked()
+            if self._entries.pop(str(key), None) is None:
+                return False
+            self._save_locked()
+            return True
 
     def keys(self) -> list:
-        self._load()
-        return sorted(self._entries)
+        with self._lock:
+            self._load_locked()
+            return sorted(self._entries)
 
 
 CHANNEL_SECRET_FIELDS = (
@@ -356,6 +370,30 @@ def _channel_header_key(index: int, channel, header_name: str) -> str:
     return "channel:%s:header:%s" % (identity, header_name)
 
 
+def _profile_channel_key(profile_name: str, index: int, channel_name: str, field_name: str) -> str:
+    identity = channel_name or ("channel-%d" % (index + 1))
+    return "profile:%s:channel:%s:%s" % (profile_name, identity, field_name)
+
+
+def _profile_channel_header_key(profile_name: str, index: int, channel_name: str, header_name: str) -> str:
+    identity = channel_name or ("channel-%d" % (index + 1))
+    return "profile:%s:channel:%s:header:%s" % (profile_name, identity, header_name)
+
+
+def _profile_channels(config: VigilConfig):
+    """Yield (profile_name, index, channel_dict) for profile notification overrides."""
+    for profile_name, profile in sorted((config.profiles or {}).items()):
+        section = getattr(profile, "notifications", None)
+        if not isinstance(section, dict):
+            continue
+        channels = section.get("channels")
+        if not isinstance(channels, list):
+            continue
+        for index, channel in enumerate(channels):
+            if isinstance(channel, dict):
+                yield profile_name, index, channel
+
+
 def _sensitive_header(name: str) -> bool:
     lowered = str(name or "").lower()
     return any(token in lowered for token in _SENSITIVE_HEADER_HINTS)
@@ -364,8 +402,10 @@ def _sensitive_header(name: str) -> bool:
 def resolve_camera_sources(config: VigilConfig, store: SecretStore) -> int:
     """Replace ``vault`` sources with their decrypted value, in place.
 
-    Also resolves vault references in notification-channel secret fields. The
-    return value counts resolved camera sources for backwards compatibility.
+    Also resolves vault references in notification-channel secret fields. Only
+    the channel-scoped key generated for that exact channel/field is accepted,
+    so a channel cannot reference camera credentials or unrelated vault keys.
+    The return value counts resolved camera sources for backwards compatibility.
     """
     resolved = 0
     for camera in config.cameras:
@@ -386,6 +426,14 @@ def resolve_camera_sources(config: VigilConfig, store: SecretStore) -> int:
             if not isinstance(value, str) or not value.startswith(CHANNEL_VAULT_PREFIX):
                 continue
             key = value[len(CHANNEL_VAULT_PREFIX) :]
+            expected = _channel_key(index, channel, field_name)
+            if key != expected:
+                log.warning(
+                    "rejected out-of-scope vault reference for channel %s",
+                    channel.id or index,
+                    extra={"event": "secrets.invalid_channel_reference"},
+                )
+                continue
             secret = store.get(key)
             if not secret:
                 log.warning(
@@ -402,6 +450,14 @@ def resolve_camera_sources(config: VigilConfig, store: SecretStore) -> int:
             ):
                 continue
             key = header_value[len(CHANNEL_VAULT_PREFIX) :]
+            expected = _channel_header_key(index, channel, header_name)
+            if key != expected:
+                log.warning(
+                    "rejected out-of-scope vault reference for channel %s header",
+                    channel.id or index,
+                    extra={"event": "secrets.invalid_channel_reference"},
+                )
+                continue
             secret = store.get(key)
             if not secret:
                 log.warning(
@@ -411,6 +467,43 @@ def resolve_camera_sources(config: VigilConfig, store: SecretStore) -> int:
                 )
                 continue
             headers[header_name] = secret
+    for profile_name, index, channel in _profile_channels(config):
+        channel_name = str(channel.get("id") or "")
+        for field_name in CHANNEL_SECRET_FIELDS:
+            value = channel.get(field_name, "")
+            if not isinstance(value, str) or not value.startswith(CHANNEL_VAULT_PREFIX):
+                continue
+            key = value[len(CHANNEL_VAULT_PREFIX) :]
+            expected = _profile_channel_key(profile_name, index, channel_name, field_name)
+            if key != expected:
+                log.warning(
+                    "rejected out-of-scope vault reference in profile %s",
+                    profile_name,
+                    extra={"event": "secrets.invalid_channel_reference"},
+                )
+                continue
+            secret = store.get(key)
+            if secret:
+                channel[field_name] = secret
+        headers = channel.get("headers")
+        if isinstance(headers, dict):
+            for header_name, header_value in list(headers.items()):
+                if not isinstance(header_value, str) or not header_value.startswith(
+                    CHANNEL_VAULT_PREFIX
+                ):
+                    continue
+                key = header_value[len(CHANNEL_VAULT_PREFIX) :]
+                expected = _profile_channel_header_key(profile_name, index, channel_name, header_name)
+                if key != expected:
+                    log.warning(
+                        "rejected out-of-scope vault reference in profile %s",
+                        profile_name,
+                        extra={"event": "secrets.invalid_channel_reference"},
+                    )
+                    continue
+                secret = store.get(key)
+                if secret:
+                    headers[header_name] = secret
     return resolved
 
 
@@ -427,6 +520,22 @@ def unresolved_channel_secrets(config: VigilConfig) -> list:
                 CHANNEL_VAULT_PREFIX
             ):
                 missing.append("%s.header.%s" % (label, header_name))
+    for profile_name, index, channel in _profile_channels(config):
+        label = "profile.%s.%s" % (
+            profile_name,
+            channel.get("id") or ("channel-%d" % (index + 1)),
+        )
+        for field_name in CHANNEL_SECRET_FIELDS:
+            value = channel.get(field_name, "")
+            if isinstance(value, str) and value.startswith(CHANNEL_VAULT_PREFIX):
+                missing.append("%s.%s" % (label, field_name))
+        headers = channel.get("headers")
+        if isinstance(headers, dict):
+            for header_name, header_value in headers.items():
+                if isinstance(header_value, str) and header_value.startswith(
+                    CHANNEL_VAULT_PREFIX
+                ):
+                    missing.append("%s.header.%s" % (label, header_name))
     return missing
 
 
@@ -443,10 +552,24 @@ def clear_unresolved_channel_secrets(config: VigilConfig) -> list:
                 CHANNEL_VAULT_PREFIX
             ):
                 headers[header_name] = ""
+    for _profile_name, _index, channel in _profile_channels(config):
+        for field_name in CHANNEL_SECRET_FIELDS:
+            value = channel.get(field_name, "")
+            if isinstance(value, str) and value.startswith(CHANNEL_VAULT_PREFIX):
+                channel[field_name] = ""
+        headers = channel.get("headers")
+        if isinstance(headers, dict):
+            for header_name, header_value in list(headers.items()):
+                if isinstance(header_value, str) and header_value.startswith(
+                    CHANNEL_VAULT_PREFIX
+                ):
+                    headers[header_name] = ""
     return missing
 
 
-def protect_channel_secrets(config: VigilConfig, store: SecretStore) -> int:
+def protect_channel_secrets(
+    config: VigilConfig, store: Optional[SecretStore], *, persist: bool = True
+) -> int:
     protected = 0
     for index, channel in enumerate(config.notifications.channels):
         for field_name in CHANNEL_SECRET_FIELDS:
@@ -456,7 +579,8 @@ def protect_channel_secrets(config: VigilConfig, store: SecretStore) -> int:
             if value.startswith(CHANNEL_VAULT_PREFIX) or value == "***":
                 continue
             key = _channel_key(index, channel, field_name)
-            store.set(key, value)
+            if persist and store is not None:
+                store.set(key, value)
             setattr(channel, field_name, CHANNEL_VAULT_PREFIX + key)
             protected += 1
         headers = channel.headers or {}
@@ -466,13 +590,41 @@ def protect_channel_secrets(config: VigilConfig, store: SecretStore) -> int:
             if not header_value or header_value.startswith(CHANNEL_VAULT_PREFIX):
                 continue
             key = _channel_header_key(index, channel, header_name)
-            store.set(key, header_value)
+            if persist and store is not None:
+                store.set(key, header_value)
             headers[header_name] = CHANNEL_VAULT_PREFIX + key
             protected += 1
+    for profile_name, index, channel in _profile_channels(config):
+        channel_name = str(channel.get("id") or "")
+        for field_name in CHANNEL_SECRET_FIELDS:
+            value = channel.get(field_name, "")
+            if not value or not isinstance(value, str):
+                continue
+            if value.startswith(CHANNEL_VAULT_PREFIX) or value == "***":
+                continue
+            key = _profile_channel_key(profile_name, index, channel_name, field_name)
+            if persist and store is not None:
+                store.set(key, value)
+            channel[field_name] = CHANNEL_VAULT_PREFIX + key
+            protected += 1
+        headers = channel.get("headers")
+        if isinstance(headers, dict):
+            for header_name, header_value in list(headers.items()):
+                if not isinstance(header_value, str) or not _sensitive_header(header_name):
+                    continue
+                if not header_value or header_value.startswith(CHANNEL_VAULT_PREFIX):
+                    continue
+                key = _profile_channel_header_key(profile_name, index, channel_name, header_name)
+                if persist and store is not None:
+                    store.set(key, header_value)
+                headers[header_name] = CHANNEL_VAULT_PREFIX + key
+                protected += 1
     return protected
 
 
-def protect_camera_sources(config: VigilConfig, store: SecretStore) -> int:
+def protect_camera_sources(
+    config: VigilConfig, store: Optional[SecretStore], *, persist: bool = True
+) -> int:
     """Encrypt credential-bearing sources and replace them with ``vault``."""
     protected = 0
     for camera in config.cameras:
@@ -480,19 +632,29 @@ def protect_camera_sources(config: VigilConfig, store: SecretStore) -> int:
         if source == VAULT_SOURCE:
             continue
         if has_credentials(source):
-            store.set(camera.id, source)
+            if persist and store is not None:
+                store.set(camera.id, source)
             camera.source = VAULT_SOURCE
             protected += 1
-        elif store.get(camera.id) is not None:
+        elif persist and store is not None and store.get(camera.id) is not None:
             # The operator replaced an encrypted source with a plain one, so
             # the old secret must not outlive it.
             store.delete(camera.id)
     return protected
 
 
-def protected_config(config: VigilConfig, store: SecretStore) -> VigilConfig:
-    """A deep copy safe to serialize, with every secret moved to the store."""
+def protected_config(
+    config: VigilConfig,
+    store: Optional[SecretStore],
+    *,
+    persist: bool = True,
+) -> VigilConfig:
+    """A deep copy safe to serialize, with every secret moved to the store.
+
+    With ``persist=False`` the transformation is read-only and never mutates
+    the vault; use it for display/diff/validation views.
+    """
     copy = config.model_copy(deep=True)
-    protect_camera_sources(copy, store)
-    protect_channel_secrets(copy, store)
+    protect_camera_sources(copy, store, persist=persist)
+    protect_channel_secrets(copy, store, persist=persist)
     return copy

@@ -6,9 +6,9 @@ used as in the desktop application; only the host changes. The CLI manages
 configuration validation, encrypted camera secrets, people, events, and the
 service lifecycle.
 
-## Compatibility (25 December 2026, Vigil 3.0)
+## Compatibility (25 December 2026, Vigil 3.2.0)
 
-Vigil 3.0 requires Python 3.12-3.14. The native systemd installer selects
+Vigil 3.2.0 requires Python 3.12-3.14. The native systemd installer selects
 `python3.14`/`python3.13`/`python3.12` when available and refuses an older
 interpreter with a clear message; the Docker image always ships Python 3.12
 regardless of host distribution.
@@ -23,7 +23,7 @@ regardless of host distribution.
 
 Base/server dependencies are `opencv-python-headless>=4.9,<6`, `numpy>=1.26,<3`
 (NumPy 2.x on Python 3.13+), `pydantic>=2.7`, `SQLAlchemy>=2.0`,
-`tomlkit>=0.12`, `psutil>=5.9`, and `cryptography>=42`. PySide6 is only in the
+`tomlkit>=0.12`, `psutil>=5.9`, and `cryptography>=50,<52`. PySide6 is only in the
 `gui` extra; the local web/API uses the Python standard library. The optional
 `record` extra adds PyAV on Python 3.12+, with system FFmpeg and an OpenCV
 fallback available at runtime.
@@ -78,6 +78,10 @@ downloader as `vigil`, and keeps `/opt/vigil` root-owned and non-writable by
 the service. The service unit
 applies `UMask=0077`, empty capability bounding sets, and kernel/control-group
 protections. See `SECURITY.md` for the security model and reporting process.
+
+The installed example configuration enables the loopback web UI but keeps
+`[face] detector = "none"` (biometric processing off) until you explicitly
+choose a backend after reviewing [docs/compliance](compliance/README.md).
 
 ```sh
 sudo nano /etc/vigil/config.toml

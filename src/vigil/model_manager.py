@@ -6,13 +6,16 @@ import hashlib
 import os
 import shutil
 import tempfile
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from . import __version__
 from .config.models import DetectionConfig, FaceConfig, VigilConfig
 
-USER_AGENT = "Vigil-model-manager/2.3"
+USER_AGENT = "Vigil-model-manager/%s" % __version__
 MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
 
 
@@ -106,7 +109,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
             "for your jurisdiction before commercial use. User-fetched only."
         ),
         "audit_required": False,
-        "fetch_command": "scripts/fetch_objects.py --model nanodet_plus_m_1_5x_416 --url <url> --sha256 <hash> --accept-license",
+        "fetch_command": "scripts/fetch_objects.py --model nanodet_plus_m_1_5x_416 --accept-license",
     },
     "ssd_mobilenet_v2": {
         "kind": "object",
@@ -193,8 +196,14 @@ def verify_model(name: str, models_dir: Path) -> Dict[str, Any]:
     if not path.is_file():
         return {"ok": False, "reason": "model file is missing", "path": str(path)}
     expected = str(entry.get("sha256") or "")
+    if not expected or not int(entry.get("size_bytes") or 0):
+        return {
+            "ok": False,
+            "reason": "model has no pinned SHA256/size; audit it before trusting",
+            "path": str(path),
+        }
     actual = _sha256(path)
-    if expected and actual.lower() != expected.lower():
+    if actual.lower() != expected.lower():
         return {
             "ok": False,
             "reason": "SHA256 mismatch",
@@ -214,12 +223,21 @@ def verify_model(name: str, models_dir: Path) -> Dict[str, Any]:
     return {"ok": True, "reason": "verified", "path": str(path), "sha256": actual}
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not str(target).lower().startswith("https://"):
+            raise urllib.error.URLError("refusing a non-HTTPS redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _default_download(url: str, target: Path) -> None:
     if not str(url).lower().startswith("https://"):
         raise ModelError("refusing a non-HTTPS model download")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with opener.open(request, timeout=60) as response:
             expected = response.headers.get("Content-Length")
             if expected and expected.isdigit() and int(expected) > MAX_DOWNLOAD_BYTES:
                 raise ModelError("model download exceeds the size limit")

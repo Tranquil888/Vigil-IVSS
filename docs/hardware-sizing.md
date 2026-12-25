@@ -15,9 +15,9 @@ Examples (video only, decimal GB):
 | 16 | 4 Mbps | 14 | 9,677 GB (9.7 TB) |
 | 32 | 2 Mbps | 7 | 4,838 GB (4.8 TB) |
 
-Note: `docs/competitive-plan.md` quoted "4 cameras 2 Mbps continuous 30 days
-~650 GB"; that figure is actually for one camera (648 GB decimal). The
-calculator above is authoritative; verify against measured segment sizes.
+Note: an earlier draft of `docs/competitive-plan.md` quoted ~650 GB for 4
+cameras; that figure is for one camera (648 GB decimal). The current plan and
+the calculator above are authoritative; verify against measured segment sizes.
 
 Use `tools/disk_calculator.py` or `vigil sizing --cameras 4 --bitrate-mbps 2
 --days 30 --json`, or `GET /api/sizing?cameras=4&bitrate_mbps=2&days=30`.

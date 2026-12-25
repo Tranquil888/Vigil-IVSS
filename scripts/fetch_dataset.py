@@ -25,12 +25,29 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional
 
 CHUNK_SIZE = 1 << 20
-USER_AGENT = "Vigil-dataset-fetch/2.3"
+USER_AGENT = "Vigil-dataset-fetch/3.2.0"
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not str(target).lower().startswith("https://"):
+            raise OSError("refusing a non-HTTPS redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_url(request):
+    return urllib.request.build_opener(_HttpsOnlyRedirectHandler()).open(
+        request, timeout=60
+    )
+
+
 MAX_FILE_BYTES = 512 * 1024 * 1024
 API_ROOT = "https://huggingface.co/api/datasets"
 FILE_ROOT = "https://huggingface.co/datasets"
@@ -121,7 +138,7 @@ def fetch_json(url: str) -> list:
             raise OSError("API response is too large")
         return json.loads(result.stdout.decode("utf-8"))
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with _open_url(request) as response:
         payload = response.read(32 * 1024 * 1024 + 1)
         if len(payload) > 32 * 1024 * 1024:
             raise OSError("API response is too large")
@@ -249,7 +266,7 @@ def _download_curl(url: str, partial: Path, attempts: int) -> None:
 
 def _download_urllib(url: str, partial: Path) -> None:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with _open_url(request) as response:
         expected = response.headers.get("Content-Length")
         total = int(expected) if expected and expected.isdigit() else 0
         if total > MAX_FILE_BYTES:

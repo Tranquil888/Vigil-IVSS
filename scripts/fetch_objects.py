@@ -1,10 +1,13 @@
 """License- and hash-gated object detector download.
 
-No object weights are bundled or downloaded by default. After auditing the
-model and training-data licenses, pass an HTTPS URL and its SHA256 explicitly:
+No object weights are bundled or downloaded by default. The audited permissive
+NanoDet entry uses the URL and SHA256 pinned in the model registry:
 
-    python scripts/fetch_objects.py --dest models --url https://... \
-        --sha256 <64 hex> --accept-license
+    python scripts/fetch_objects.py --dest models \
+        --model nanodet_plus_m_1_5x_416 --accept-license
+
+For an un-audited entry, pass an HTTPS URL and its SHA256 explicitly after
+reviewing the model and training-data licenses.
 """
 
 from __future__ import annotations
@@ -24,9 +27,9 @@ from vigil.model_manager import ModelError, ModelLicenseError, fetch_model  # no
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dest", default="models")
-    parser.add_argument("--model", default="ssd_mobilenet_v2")
-    parser.add_argument("--url", required=True)
-    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--model", default="nanodet_plus_m_1_5x_416")
+    parser.add_argument("--url", default="")
+    parser.add_argument("--sha256", default="")
     parser.add_argument("--accept-license", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -34,8 +37,8 @@ def main(argv=None) -> int:
             args.model,
             Path(args.dest),
             accept_license=bool(args.accept_license),
-            url=args.url,
-            sha256=args.sha256,
+            url=args.url or None,
+            sha256=args.sha256 or None,
         )
     except ModelLicenseError as err:
         print("Vigil: %s" % err, file=sys.stderr)

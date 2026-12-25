@@ -255,7 +255,8 @@ real camera/video validation, and multi-stream performance on an RTX 3050 8 GB.
   closed-form 5-point similarity warp in NumPy/OpenCV (verified identical to
   InsightFace `norm_crop`).
 - **Provider fallback and honest status:** `auto` prefers
-  `CUDAExecutionProvider`; `cpu`, `cuda`, and `cuda:N` are supported. The
+  `CUDAExecutionProvider`; `cpu`, `cuda`, `cuda:N`, `openvino`, `directml`/
+  `dml`, `coreml`, `rocm` and `xnnpack` are validated in config. The
   backend instantiates sessions, then inspects the providers each session
   actually received; if CUDA requested but failed, it runs on CPU and reports
   CPU plus the fallback note in Diagnostics.
@@ -304,8 +305,9 @@ ONNX Runtime GPU 1.19.2).
 
 ### Residual limits
 
-- One inference worker serializes all cameras and faces per frame; there is no
-  batched multi-face embedding path yet. Single-face frames have large
+- One inference worker serializes all cameras and faces per frame; the
+  batched multi-face embedding path exists (`embed_batch`, added in 3.0) but
+  still runs on the single inference worker. Single-face frames have large
   headroom on the RTX 3050, while many faces per frame or CPU-only systems
   will lower the stream estimate.
 - Threshold defaults are calibrated on ChokePoint and the local captured sets;
@@ -321,9 +323,54 @@ ONNX Runtime GPU 1.19.2).
 
 ```powershell
 $models = "$env:LOCALAPPDATA\Vigil\models"
-.\dlib-env\Scripts\python.exe -m pytest -q
-.\dlib-env\Scripts\python.exe tools\recognition_benchmark.py --backend all --video-dir data\live-videos --frames 80 --stride 10 --models $models --json
-.\dlib-env\Scripts\python.exe tools\four_camera_probe.py --video-dir data\latency-1080p --detector insightface --insightface-model buffalo_s --seconds 10 --json
-.\dlib-env\Scripts\python.exe scripts\eval_recognition.py --detector insightface --insightface-model buffalo_s --dataset data\chokepoint\faces --models $models --limit-per-person 12 --gallery-score min --require-cnn --json
-.\dlib-env\Scripts\python.exe tools\recognition_validation.py --backend insightface --insightface-model buffalo_s --models $models --json
+# Use a supported Python 3.12-3.14 venv on modern releases; dlib-env was the
+# historical local GPU/dlib environment used for the 2026-12-24 numbers.
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe tools\recognition_benchmark.py --backend all --video-dir data\live-videos --frames 80 --stride 10 --models $models --json
+.\.venv\Scripts\python.exe tools\four_camera_probe.py --video-dir data\latency-1080p --detector insightface --insightface-model buffalo_s --seconds 10 --json
+.\.venv\Scripts\python.exe scripts\eval_recognition.py --detector insightface --insightface-model buffalo_s --dataset data\chokepoint\faces --models $models --limit-per-person 12 --gallery-score min --require-cnn --json
+.\.venv\Scripts\python.exe tools\recognition_validation.py --backend insightface --insightface-model buffalo_s --models $models --json
 ```
+
+## Final performance and optimization review (25 December 2026, shipped in v3.2.0)
+
+Scope: hot paths, recording/storage cleanup, recording interval queries,
+web streaming/API sizing, capture lifecycle, quality/object preprocessing,
+config resolution, gallery updates, metrics and benchmark coverage. A
+read-only review produced P0-P3 findings; the following were fixed in this
+pass (remaining items are listed below so they are not lost):
+
+| Finding | Fix |
+|---|---|
+| P0: clip redaction shared the live face backend, blurred whole frames with 51x51 Gaussian on every frame and leaked `VideoCapture` on errors. | Clip redaction now uses a separate lazy offline backend (when the host backend is not injected), bounded to 2 concurrent exports, releases capture/writer in `finally`, uses a fast mosaic fallback only when detection fails/unavailable, and returns **no** full-frame blur when the detector finds no faces. |
+| P0: recording cleanup loaded every segment, used `rglob` sorted over the whole tree, re-resolved config per row and ran `SUM` on every quota deletion (O(N²)). | Orphan sync streams `segments_page`; orphan discovery iterates `rglob` without materializing/sorting; retention caches per-camera effective config per cleanup run; quota/free-space enforce batches of 100 oldest rows and compute total bytes once (subtracting freed bytes). |
+| P0: interval queries (`camera_id + end_ts >= start + start_ts <= end`) scanned archive history via the `(camera_id, start_ts)` index. | Added `ix_recording_segment_camera_end (camera_id, end_ts, start_ts)`; `create_schema`/`_ensure_indexes` adds it on existing databases. |
+| P1: recording managers subscribed to bus activity even in continuous mode and never unsubscribed. | Activity bus subscription is enabled only for motion/event gated recording, cleared on mode change, and removed on stop; re-added on start. |
+| P1: SSE subscription leaked on HEAD/error paths; MJPEG encoded/sent unchanged frames and cached JPEGs by `id(image)`. | SSE subscribes inside the stream callback (HEAD never subscribes); MJPEG caches by frame identity (not object id), skips unchanged frames and only holds the last frame reference per camera. |
+| P1: `/api/recordings` returned the entire archive by default. | Defaults to the newest 500 segments (max 2000, `limit` query supported). |
+| P1: snapshots read the full JPEG into memory; static assets re-read disk with `no-store`. | Snapshot responses stream via the file response; static files are cached by mtime and served with `public, max-age=3600` (service worker `no-cache`). |
+| P2: capture set OpenCV timeouts after open, did not close a failed source, published a frame after stop, and grew `state_history` unbounded. | OpenCV open params include open/read timeout; failed open closes the source; stop is checked after read before publish; `state_history` is capped at 128 entries. |
+| P2: quality gate computed grayscale/Laplacian before checking minimum face size/backend capability. | Capability and geometric `min_face_px_embed` checks happen before `assess_quality`. |
+| P1/P2: notifier single-thread blocking, snapshot encode on inference thread, single shared inference queue fairness, per-frame Pydantic resolution, gallery full rebuild per photo, metrics repeated aggregates, benchmark coverage. | Not changed in this pass; documented as residual scaling limits below. |
+
+### Remaining performance limits (honest)
+
+- The notifier processes channels sequentially on one thread; a slow channel
+  can delay later alerts/toasts up to its timeout/retries. Per-channel worker
+  queues are the next improvement for high alert volume.
+- Snapshot JPEG encode/hash/write still runs on the inference thread when a
+  tracklet closes; a bounded snapshot writer is the next improvement for
+  many-face frames.
+- One inference worker serves one shared drop-oldest queue; preroll bursts can
+  evict other cameras' pending frames. Per-camera queues/round-robin are a
+  larger architectural change, not a regression from this pass.
+- Config resolution rebuilds effective section models per frame/per tracklet;
+  gallery rebuild on photo enrollment re-reads all embeddings. Fine for the
+  1-16 camera typical site; cache/incremental update is recommended at
+  64+ cameras or large galleries.
+- `/api/metrics` still performs aggregate counts/sums per scrape; cache stats
+  with a short TTL when scraping large archives frequently.
+- Benchmark tools cover core hot paths, synthetic recording/soak and
+  recognition validation, not HTTP load, clip export throughput or storage
+  cleanup at archive scale; add those benchmarks before making 64-128 camera
+  performance claims.

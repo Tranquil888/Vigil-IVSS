@@ -447,12 +447,29 @@ def cmd_people_export(config, data_path, args) -> int:
         text = json.dumps(payload, indent=2, default=str)
         output = getattr(args, "output", None)
         if output:
+            import os
+            import tempfile
+
             target = Path(output)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text + "\n", encoding="utf-8")
             from ..permissions import private_file
 
-            private_file(target, 0o600)
+            handle, temp_name = tempfile.mkstemp(
+                prefix=target.name + ".", suffix=".tmp", dir=str(target.parent)
+            )
+            temporary = Path(temp_name)
+            try:
+                with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                    stream.write(text + "\n")
+                private_file(temporary, 0o600)
+                os.replace(str(temporary), str(target))
+                private_file(target, 0o600)
+            finally:
+                if temporary.exists():
+                    try:
+                        temporary.unlink()
+                    except OSError:
+                        pass
             print("Exported person %d to %s." % (args.person_id, output))
         elif getattr(args, "json", False):
             print(text)

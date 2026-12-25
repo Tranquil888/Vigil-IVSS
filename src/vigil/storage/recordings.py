@@ -413,19 +413,24 @@ class StorageManager(threading.Thread):
     def _sync_orphans(self) -> Tuple[int, int]:
         missing = 0
         registered = 0
-        rows = self.store.segments()
         known = set()
-        for row in rows:
-            relative = str(row.get("path") or "")
-            path = self._resolve(relative)
-            if path is None or not path.is_file():
-                if self.store.delete(int(row["id"])) is not None:
-                    missing += 1
-                continue
-            known.add(path)
+        after_id = 0
+        while True:
+            page = self.store.segments_page(after_id, 1000)
+            if not page:
+                break
+            after_id = max(int(row["id"]) for row in page)
+            for row in page:
+                relative = str(row.get("path") or "")
+                path = self._resolve(relative)
+                if path is None or not path.is_file():
+                    if self.store.delete(int(row["id"])) is not None:
+                        missing += 1
+                    continue
+                known.add(path)
         if self.root.is_dir():
             try:
-                candidates = sorted(self.root.rglob("*.mp4"))
+                candidates = self.root.rglob("*.mp4")
             except OSError:
                 candidates = []
             for path in candidates:
@@ -459,15 +464,26 @@ class StorageManager(threading.Thread):
                 registered += 1
         return missing, registered
 
-    def _retention_days(self, row: Dict[str, Any], now: float = 0.0) -> float:
+    def _retention_days(
+        self,
+        row: Dict[str, Any],
+        now: float = 0.0,
+        cache: Optional[Dict[str, Any]] = None,
+    ) -> float:
         current = self.config
         full = self._full_config
         if full is not None:
-            try:
-                camera = full.camera(str(row.get("camera_id") or ""))
-                current = full.record_for(camera, now)
-            except Exception:
-                current = self.config
+            camera_id = str(row.get("camera_id") or "")
+            if cache is not None and camera_id in cache:
+                current = cache[camera_id]
+            else:
+                try:
+                    camera = full.camera(camera_id)
+                    current = full.record_for(camera, now)
+                except Exception:
+                    current = self.config
+                if cache is not None:
+                    cache[camera_id] = current
         if int(row.get("has_event") or 0):
             return max(
                 float(getattr(current, "event_days", 0.0)),
@@ -502,6 +518,7 @@ class StorageManager(threading.Thread):
             # pages so millions of 64-camera segments do not load into RAM at
             # once.
             after_id = 0
+            retention_cache: Dict[str, Any] = {}
             while True:
                 page = self.store.segments_page(after_id, 500)
                 if not page:
@@ -510,7 +527,7 @@ class StorageManager(threading.Thread):
                 for row in page:
                     if int(row.get("locked") or 0):
                         continue
-                    days = self._retention_days(row, stamp)
+                    days = self._retention_days(row, stamp, retention_cache)
                     if days > 0 and float(row.get("end_ts") or 0.0) >= stamp - days * 86400.0:
                         continue
                     freed = self._delete_row(row)
@@ -523,18 +540,27 @@ class StorageManager(threading.Thread):
             max_gb = float(getattr(self.config, "max_size_gb", 0.0) or 0.0)
             if max_gb > 0:
                 limit = int(max_gb * GB)
+                total = self.store.total_bytes()
                 guard = 0
-                while self.store.total_bytes() > limit and guard < 100000:
+                while total > limit and guard < 1000:
                     guard += 1
-                    oldest = self.store.oldest(limit=1, unlocked_only=True)
-                    if not oldest:
+                    batch = self.store.oldest(limit=100, unlocked_only=True)
+                    if not batch:
                         break
-                    freed = self._delete_row(oldest[0])
-                    if freed is None:
-                        result["errors"] += 1
+                    progressed = False
+                    for row in batch:
+                        if total <= limit:
+                            break
+                        freed = self._delete_row(row)
+                        if freed is None:
+                            result["errors"] += 1
+                            continue
+                        total = max(0, total - freed)
+                        progressed = True
+                        result["deleted_quota"] += 1
+                        result["deleted_bytes"] += freed
+                    if not progressed:
                         break
-                    result["deleted_quota"] += 1
-                    result["deleted_bytes"] += freed
 
             free_result = self._enforce_free_space()
             result["deleted_free_space"] += free_result.get("deleted_free_space", 0)
@@ -560,18 +586,25 @@ class StorageManager(threading.Thread):
         needed = int(min_free_gb * GB)
         freed_total = 0
         guard = 0
-        while int(free) + freed_total < needed and guard < 100000:
+        while int(free) + freed_total < needed and guard < 1000:
             guard += 1
-            oldest = self.store.oldest(limit=1, unlocked_only=True)
-            if not oldest:
+            batch = self.store.oldest(limit=100, unlocked_only=True)
+            if not batch:
                 break
-            freed = self._delete_row(oldest[0])
-            if freed is None:
-                result["errors"] += 1
+            progressed = False
+            for row in batch:
+                if int(free) + freed_total >= needed:
+                    break
+                freed = self._delete_row(row)
+                if freed is None:
+                    result["errors"] += 1
+                    continue
+                progressed = True
+                freed_total += freed
+                result["deleted_free_space"] += 1
+                result["bytes"] += freed
+            if not progressed:
                 break
-            freed_total += freed
-            result["deleted_free_space"] += 1
-            result["bytes"] += freed
         return result
 
     def stats(self) -> Dict[str, Any]:

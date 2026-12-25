@@ -237,6 +237,7 @@ recording_segment = Table(
     Column("state", String(32), nullable=False, default="ready"),
     Column("created_at", Float, nullable=False),
     Index("ix_recording_segment_camera_start", "camera_id", "start_ts"),
+    Index("ix_recording_segment_camera_end", "camera_id", "end_ts", "start_ts"),
     Index("ix_recording_segment_start", "start_ts"),
     Index("ix_recording_segment_path", "path", unique=True),
 )

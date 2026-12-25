@@ -18,12 +18,13 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import List, NamedTuple, Optional
 
 CHUNK_SIZE = 1 << 20
-USER_AGENT = "Vigil-model-fetch/2.3"
+USER_AGENT = "Vigil-model-fetch/3.2.0"
 MAX_ARCHIVE_BYTES = 80 * 1024 * 1024
 LEGACY_SHAPE_MODEL = "shape_predictor_68_face_landmarks.dat"
 
@@ -130,9 +131,18 @@ def _download_curl(url: str, target: Path) -> bool:
     )
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not str(target).lower().startswith("https://"):
+            raise OSError("refusing a non-HTTPS redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _download_urllib(url: str, target: Path) -> None:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+    with opener.open(request, timeout=60) as response:
         expected = response.headers.get("Content-Length")
         total = int(expected) if expected and expected.isdigit() else 0
         if total > MAX_ARCHIVE_BYTES:

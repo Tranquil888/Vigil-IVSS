@@ -17,7 +17,7 @@ or `~/.local/share/vigil` on Linux):
   schedule and deletion procedure. Encrypt or restrict access.
 
 Use the most restrictive retention that meets the purpose. Review `vigil
-doctor --json`, `GET /api/diagnostics`, storage stats and `/api/records`
+doctor --json`, `GET /api/diagnostics`, storage stats and `/api/recordings`
 periodically. For individual deletion use `vigil people delete ID
 --delete-events --delete-snapshots --yes` or the web People/Audit flow; for
 bulk erasure use `vigil events delete --camera/--person/--before --yes` and

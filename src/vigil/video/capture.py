@@ -226,6 +226,8 @@ class CameraSupervisor(threading.Thread):
             return
         self.state = state
         self.state_history.append(state)
+        if len(self.state_history) > 128:
+            del self.state_history[:-128]
         log.debug(
             "camera state changed",
             extra={"event": "camera.state", "camera_id": self.camera.id, "detail": state.value},
@@ -248,6 +250,10 @@ class CameraSupervisor(threading.Thread):
                 )
 
             if not opened:
+                try:
+                    source.close()
+                except Exception:
+                    pass
                 if self._offline.failure(self._clock()):
                     self._publish_offline()
                 self._set_state(CameraState.BACKOFF)
@@ -290,6 +296,8 @@ class CameraSupervisor(threading.Thread):
                             break
                         continue
                     last_frame = now
+                    if self._stop_event.is_set():
+                        break
                     if self._offline.frame(now):
                         self._publish_online(now)
                     self._publish(image, now)

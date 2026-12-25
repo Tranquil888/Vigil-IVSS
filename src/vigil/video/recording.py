@@ -756,7 +756,8 @@ class RecordingManager:
         self.config = config
         self.data_path = Path(data_path)
         self._bus = bus
-        self._queue = bus.subscribe(1024) if bus is not None else None
+        self._queue = None
+        self._activity_needed = False
         self._activity_lock = threading.Lock()
         self._activity = {}
         self._own_engine = None
@@ -771,6 +772,17 @@ class RecordingManager:
         self._recorders: List[CameraRecorder] = []
         self._running = False
         self._build()
+
+    def _sync_activity_subscription(self, active: bool) -> None:
+        if self._bus is None:
+            return
+        if active and self._queue is None:
+            self._queue = self._bus.subscribe(1024)
+        elif not active and self._queue is not None:
+            self._bus.unsubscribe(self._queue)
+            self._queue = None
+            with self._activity_lock:
+                self._activity.clear()
 
     @property
     def recordings_root(self) -> Path:
@@ -816,6 +828,7 @@ class RecordingManager:
 
     def _build(self) -> None:
         self._recorders = []
+        needs_activity = False
         factory = self._recorder_factory or CameraRecorder
         for camera in self.config.cameras:
             if not camera.enabled:
@@ -832,6 +845,7 @@ class RecordingManager:
                 continue
             gate = None
             if effective.mode in ("motion", "event"):
+                needs_activity = True
                 gate = lambda cid=camera.id, mode=effective.mode: self._should_record(cid, mode)
             self._recorders.append(
                 factory(
@@ -845,6 +859,8 @@ class RecordingManager:
                     gate=gate,
                 )
             )
+        self._activity_needed = needs_activity
+        self._sync_activity_subscription(needs_activity and self._running)
 
     def _on_segment(self, info: SegmentInfo) -> None:
         self.store.add(
@@ -868,6 +884,7 @@ class RecordingManager:
 
     def start(self) -> "RecordingManager":
         self._running = True
+        self._sync_activity_subscription(self._activity_needed)
         for recorder in list(self._recorders):
             if not recorder.is_alive() and recorder.ident is None:
                 try:
@@ -881,6 +898,7 @@ class RecordingManager:
 
     def stop(self, timeout: float = 5.0) -> None:
         self._running = False
+        self._sync_activity_subscription(False)
         if not self._recorders:
             return
         deadline = time.monotonic() + max(0.1, float(timeout))

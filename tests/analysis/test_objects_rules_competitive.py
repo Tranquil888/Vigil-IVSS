@@ -171,9 +171,10 @@ def test_model_manager_list_verify_fetch_and_remove(tmp_path):
     model_file.write_bytes(payload)
     digest = hashlib.sha256(payload).hexdigest()
     result = verify_model("ssd_mobilenet_v2", tmp_path)
-    # The registry has no pinned hash until audit, but file existence is still
-    # checked; verify requires a size/hash only when configured.
-    assert result["ok"] is True
+    # The registry has no pinned hash/size until audit, so verification must
+    # refuse to claim the file is trusted.
+    assert result["ok"] is False
+    assert "pinned" in result["reason"].lower()
 
     # Fetch requires explicit license acceptance and an audited URL/hash.
     with pytest.raises(ModelLicenseError):

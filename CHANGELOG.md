@@ -1,15 +1,91 @@
 # Changelog
 
-## 3.1.0 (2026-12-25)
+## 3.2.0 (2026-12-25)
 
-P0 software-completion update after the 3.0.0 NVR/API milestone. Validation
-now includes clean Python 3.12/3.14 suites, CPU/CUDA/OpenVINO/DirectML ONNX
-inference, real NanoDet and InsightFace model packs, real localhost MQTT/SMTP
-sockets, a real go2rtc binary, synthetic 8-camera soak and 32/64/128-camera
-smokes, a GitHub Actions Docker build/healthcheck, and a built Windows
-portable/installer pair. Certified 1-hour 4MP/T1, 24-hour T3/T4 soak, physical
-ONVIF hardware, macOS/CoreML, and legal review remain external gates. See
-`docs/competitive-plan.md` section 13.5.
+Security-hardening, usability and release-maintenance update built on the
+3.1.0 P0 completion milestone. No core P0 feature was removed; the
+compatibility floor remains Python 3.12-3.14, schema v6 and config schema 2,
+so existing 3.1.0/3.0/2.3 configuration and databases upgrade in place with a
+pre-migration backup.
+
+### Security
+
+- Notification-channel vault references are channel/profile-scoped; a channel
+  can no longer resolve camera credentials or the embedding encryption key.
+- Cookie headers and profile-scoped channel secrets are masked and vaulted;
+  config GET/TOML rendering is read-only on the vault; `SecretStore` is locked;
+  changing a channel destination requires re-entering masked secrets; URL
+  query/userinfo secrets are redacted in config views.
+- Login limiter pruning no longer resets all counters under many usernames;
+  password inputs are capped at 1024 bytes; added a per-IP failure budget.
+- HTTP rejects unsupported `Transfer-Encoding`, closes connections on
+  framing/body errors, adds a 30 s handler timeout and 256-worker cap, hides
+  the Python server version suffix, and sets Secure cookies/HSTS behind TLS or
+  trusted proxy HTTPS.
+- Notification redirects must stay same-origin and HTTPS; model/dataset
+  downloads use HTTPS-only redirect handlers; proxy-aware first-run setup
+  refuses proxy headers/`trust_proxy` and requires `api.setup_token`.
+- Backup validation requires core tables and a valid schema version; snapshot
+  retention and deletion are confined to the snapshots root; last-admin
+  invariant is enforced in the database transaction; scoped API keys cannot
+  create keys, manage administrators or change auth/API exposure config.
+- ONVIF discovery/profiles, camera tests and backup download are audited; CLI
+  config set/unset routes through the vault-aware save path; JSON-quoted
+  secrets are redacted; model verification refuses unpinned registry entries.
+
+### Performance and reliability
+
+- Clip redaction uses a separate lazy offline backend (never the live
+  inference lock), a fast mosaic fallback, bounded concurrency (2) and proper
+  capture/writer cleanup; no full-frame Gaussian blur on face-free frames.
+- Added a recording interval index `(camera_id, end_ts, start_ts)`; storage
+  orphan sync streams pages, retention caches per-camera config, and
+  quota/free-space deletion batches oldest rows with one total-bytes compute.
+- Recording managers subscribe to bus activity only for motion/event modes and
+  unsubscribe on stop; SSE HEAD subscriptions no longer leak; MJPEG caches by
+  frame identity and skips unchanged frames; `/api/recordings` defaults to the
+  newest 500 segments; snapshots stream from disk; static assets cache bytes
+  and cache headers.
+- Capture passes OpenCV open/read timeout parameters, closes failed sources,
+  checks stop after read and bounds `state_history`; quality gating skips
+  Laplacian work for too-small/non-embedding faces.
+
+### Usability and documentation
+
+- `vigil setup` stores secrets in the same `--data-dir` root as the database
+  and prints concrete next steps (web UI URL, camera/recording/doctor).
+- New `docs/real-world-usage.md`: setup-to-exploitation playbooks for Windows
+  desktop, headless Linux, systemd and Docker, configuration/secrets/backup
+  runbooks, honest market-segment fit (home/small office/clinic/retail/etc.)
+  and explicit non-claims.
+- New `docs/notifications.md` (channels, routing, quiet hours, Home Assistant
+  example, URL safety) and `docs/security-review.md`.
+- Architecture (threads/processes/schema v6), platform/macOS launchd,
+  supported-version table, local-first/network claims, example-config face
+  opt-in, packaging defaults 3.2.0, licence bundle (NanoDet notice + 7 model
+  notices), issue templates and historical baseline labels aligned.
+- CI builds linux/amd64 + linux/arm64 Docker images with buildx/QEMU, adds a
+  minimum-constraint dependency job and Ubuntu 26.04 arm64 container coverage.
+- Added `docs/releases/3.2.0.md` release notes and updated comparison/honesty
+  material; zero broken relative Markdown links.
+
+### Verification
+
+- Legacy Python 3.9.23: 705 passed, 3 skipped; clean Python 3.12 and 3.14:
+  693 passed, 15 skipped each (paho-mqtt installed for real MQTT socket test).
+- ChokePoint re-validation with default `buffalo_s` and dlib CNN: InsightFace
+  P1E 298/300, 100% top-1, EER 1.17% @ 1.06; P1L 300/300, 100% top-1, EER 0%
+  @ 0.99; held-out video 155/155 known correct, 0/145 unknown as known (9
+  uncertain), 0/63 live unknowns as known, 10 zero-drop streams at 5 FPS.
+- 8-camera 60 s synthetic soak passed (208 segments, 0 gap, 0 errors, steady
+  RSS -1.12%); core benchmark within budget; license check 18 components /
+  7 model notices; SBOM regenerated; `pip-audit --strict` clean; JS syntax OK.
+- Windows 3.2.0 bundle/portable zip/installer rebuilt and checked with
+  `scripts/release_check.ps1`; Docker daemon was unavailable on the final
+  host (see `docs/competitive-plan.md` §13.7); external hardware/soak/legal
+  gates remain as recorded.
+
+## 3.1.0 (2026-12-25)
 
 ### Added
 

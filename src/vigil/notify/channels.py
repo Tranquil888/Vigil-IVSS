@@ -168,7 +168,7 @@ def validate_outbound_url(url: str, allow_private: bool = True) -> str:
 
 
 class OutboundRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Reject redirects that point at private metadata or non-http schemes."""
+    """Reject unsafe, downgrading or cross-origin redirects."""
 
     def __init__(self, allow_private: bool = True) -> None:
         self._allow_private = allow_private
@@ -177,6 +177,15 @@ class OutboundRedirectHandler(urllib.request.HTTPRedirectHandler):
         try:
             target = urllib.parse.urljoin(req.full_url, newurl)
             validate_outbound_url(target, allow_private=self._allow_private)
+            before = urllib.parse.urlsplit(req.full_url)
+            after = urllib.parse.urlsplit(target)
+            if before.scheme.lower() == "https" and after.scheme.lower() != "https":
+                raise ChannelError("https_downgrade_redirect")
+            if (before.scheme.lower(), before.netloc.lower()) != (
+                after.scheme.lower(),
+                after.netloc.lower(),
+            ):
+                raise ChannelError("cross_origin_redirect")
         except (ChannelError, ValueError) as err:
             raise urllib.error.URLError("unsafe_redirect: %s" % err)
         return super().redirect_request(req, fp, code, msg, headers, newurl)

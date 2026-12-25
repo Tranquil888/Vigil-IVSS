@@ -16,6 +16,7 @@ from vigil.secrets import (
     has_credentials,
     protect_camera_sources,
     resolve_camera_sources,
+    unresolved_channel_secrets,
 )
 
 RTSP = "rtsp://operator:s3cret@10.0.0.5/stream1"
@@ -132,6 +133,31 @@ def test_save_config_creates_a_store_when_none_is_given(tmp_path):
     assert "s3cret" not in text
     assert (tmp_path / "data" / "secrets.json").exists()
     assert SecretStore(tmp_path / "data").get("front") == RTSP
+
+
+def test_channel_vault_references_are_channel_scoped(tmp_path):
+    store = SecretStore(tmp_path)
+    store.set("front", RTSP)
+    store.set("channel:hook:secret", "hook-secret")
+    config = VigilConfig(
+        notifications={
+            "channels": [
+                {
+                    "id": "hook",
+                    "type": "webhook",
+                    "url": "https://example.test/hook",
+                    "secret": "vault:channel:hook:secret",
+                    "headers": {"X-Leak": "vault:front"},
+                }
+            ]
+        }
+    )
+    resolve_camera_sources(config, store)
+    channel = config.notifications.channels[0]
+    assert channel.secret == "hook-secret"
+    # A channel cannot resolve camera credentials or the embedding key.
+    assert channel.headers["X-Leak"] == "vault:front"
+    assert "hook.header.X-Leak" in unresolved_channel_secrets(config)
 
 
 def test_a_saved_vault_config_loads_and_resolves(tmp_path):

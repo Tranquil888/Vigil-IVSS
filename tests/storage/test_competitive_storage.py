@@ -171,6 +171,7 @@ def test_auth_expired_and_disabled_sessions(engine):
     session = store.create_session(user_id, ttl_s=10)
     clock[0] = 1011.0
     assert store.session(session["token"]) is None
+    store.create_user("admin2", "password123", "admin")
     session2 = store.create_session(user_id, ttl_s=100)
     store.set_enabled(user_id, False)
     assert store.verify("admin", "password123") is None

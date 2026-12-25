@@ -7,7 +7,7 @@ stays the default so existing installs do not change behaviour. Select it in
 
 ```toml
 [inference]
-device = "auto"              # auto | cpu | cuda | cuda:N
+device = "auto"              # auto | cpu | cuda | cuda:N | openvino | directml | dml | coreml | rocm | xnnpack
 
 [face]
 detector = "insightface"     # dlib_cnn | dlib_hog | insightface | none
@@ -211,14 +211,14 @@ ONNX Runtime GPU 1.19.2. Reproduce with:
 
 ```powershell
 $models = "$env:LOCALAPPDATA\Vigil\models"
-.\dlib-env\Scripts\python.exe scripts\eval_recognition.py `
+.\.venv\Scripts\python.exe scripts\eval_recognition.py `
     --detector insightface --insightface-model buffalo_s `
     --dataset data\chokepoint\faces --models $models `
     --limit-per-person 12 --gallery-score min --require-cnn --json
-.\dlib-env\Scripts\python.exe tools\recognition_benchmark.py `
+.\.venv\Scripts\python.exe tools\recognition_benchmark.py `
     --backend all --video-dir data\live-videos --frames 80 --stride 10 `
     --models $models --json
-.\dlib-env\Scripts\python.exe tools\four_camera_probe.py `
+.\.venv\Scripts\python.exe tools\four_camera_probe.py `
     --video-dir data\latency-1080p --detector insightface `
     --insightface-model buffalo_s --seconds 10 --json
 ```
@@ -291,7 +291,7 @@ for the two active sessions.
 `tools/recognition_validation.py` tests three failure modes on real data:
 
 ```powershell
-.\dlib-env\Scripts\python.exe tools\recognition_validation.py `
+.\.venv\Scripts\python.exe tools\recognition_validation.py `
     --backend insightface --insightface-model buffalo_s `
     --models "$env:LOCALAPPDATA\Vigil\models" --json
 ```
@@ -351,7 +351,12 @@ ran 4 x 5 FPS with 0 drops and unchanged display latency.
   gallery and camera angles (see [Calibration](calibration.md)). The captured
   set suggests a known threshold around 1.05-1.10 can be appropriate for some
   cameras, while ChokePoint favors 1.00-1.04.
-- No anti-spoofing/liveness, age-invariant training, or cross-camera face
-  clustering is provided. The `buffalo_*` model weights are distributed by
-  InsightFace for non-commercial research use; check the model license before
-  commercial deployment. Vigil's own code remains MIT-licensed.
+- An optional passive-liveness hook exists (`liveness.enabled`, default off)
+  and reports an explicit unavailable status when no audited model is
+  configured. No liveness model weights are bundled or validated, so no
+  spoof-rejection accuracy claim is made. Age-invariant training and
+  cross-camera face clustering are not provided. Batched multi-face embedding
+  (`embed_batch`) is implemented and used by the pipeline. The `buffalo_*`
+  model weights are distributed by InsightFace for non-commercial research
+  use; check the model license before commercial deployment. Vigil's own code
+  remains MIT-licensed.

@@ -1,18 +1,23 @@
-# Vigil configuration. Copy to %APPDATA%\Vigil\config.toml and edit.
-# Values here are the shipped defaults. Every setting can also be changed in
-# the Settings page, which writes this file back without dropping comments.
+# Vigil example configuration. Copy to %APPDATA%\Vigil\config.toml (or
+# /etc/vigil/config.toml on Linux) and edit. The local web UI is enabled so a
+# fresh headless install is reachable; face recognition stays off until you
+# explicitly enable it after reviewing docs/compliance/.
+# Every setting can also be changed in the web Settings page, which writes
+# this file back without dropping comments.
 
 schema = 2
 
 [api]
 # Local web UI and REST API. Loopback-only by default; put TLS or a reverse
-# proxy in front before exposing it to a LAN.
+# proxy in front before exposing it to a LAN. `vigil setup` enables this on
+# desktop installs; the Python model default is disabled.
 enabled = true
 listen = "127.0.0.1:8080"
 tls_cert = ""
 tls_key = ""
 setup_token = ""
 trust_proxy = false
+max_body_bytes = 16777216
 
 [auth]
 enabled = true
@@ -27,15 +32,16 @@ log_level = "INFO"
 start_minimized = false
 
 [inference]
-device = "auto"         # auto | cpu | cuda:0
+device = "auto"         # auto | cpu | cuda | cuda:N | openvino | directml | dml | coreml | rocm | xnnpack
 analysis_fps = 5        # face analysis rate per camera
 queue_size = 4          # sampled frames waiting for inference; oldest is dropped
 max_frame_age_s = 2     # ignore frames older than this
 
 [face]
-# InsightFace model weights are for non-commercial research use only; see
+# Biometric face recognition is off in this example until you opt in. InsightFace
+# model weights are for non-commercial research use only; see
 # docs/insightface.md. dlib model files have their own terms.
-detector = "dlib_cnn"   # dlib_cnn | dlib_hog | insightface | none
+detector = "none"       # dlib_cnn | dlib_hog | insightface | none
 # Thresholds used when an InsightFace model is active (distances, 0..2).
 insightface_model = "buffalo_s" # buffalo_s | buffalo_sc | buffalo_l
 insightface_det_size = 640      # SCRFD input side; rounded to a multiple of 32
@@ -115,6 +121,7 @@ max_size_gb = 0          # 0 = unlimited
 min_free_gb = 10
 pre_capture_s = 5
 post_capture_s = 10
+cleanup_interval_s = 3600
 rtsp_transport = "tcp"
 
 [hardware]
@@ -137,6 +144,7 @@ input_size = 416
 objects = ["person", "car", "truck", "bicycle"]
 person_gate_faces = false
 min_score = 0.5
+nms_iou = 0.45
 event_cooldown_s = 5
 
 [notifications]

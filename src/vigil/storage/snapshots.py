@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 import cv2
 
 from ..permissions import private_dir, private_file
+from .recordings import resolve_under
 
 
 class SnapshotStore:
@@ -45,7 +46,10 @@ class SnapshotStore:
         }
 
     def remove(self, path: str) -> None:
+        resolved = resolve_under(self.directory, str(path))
+        if resolved is None:
+            return
         try:
-            Path(path).unlink()
+            resolved.unlink()
         except FileNotFoundError:
             pass

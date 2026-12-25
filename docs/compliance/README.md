@@ -9,8 +9,8 @@ data. Verify the current EU AI Act Regulation (EU) 2024/1689 consolidated text
 Vigil is local-first: no cloud service, no telemetry, no model calls to a
 remote service. Deployers remain responsible for lawful basis, notices,
 access controls, retention and data-subject requests. Face recognition is off
-by default for new installs created by `vigil setup` and requires an explicit
-opt-in confirmation.
+by default for new installs created by `vigil setup` or the example headless
+config, and requires an explicit opt-in confirmation.
 
 ## Use boundary
 

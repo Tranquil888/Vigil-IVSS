@@ -74,11 +74,20 @@ class OpenCVSource(FrameSource):
             params = acceleration_open_params(self.hw_accel)
         except Exception:
             hardware_acceleration_status = None
+        timeout_params = []
+        if int(self.open_timeout_ms) > 0:
+            timeout_params = [
+                int(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC),
+                int(self.open_timeout_ms),
+                int(cv2.CAP_PROP_READ_TIMEOUT_MSEC),
+                int(self.open_timeout_ms),
+            ]
+        open_params = list(params) + timeout_params
         try:
-            if params:
+            if open_params:
                 try:
                     capture = cv2.VideoCapture(
-                        self._target(), self._backend(), params
+                        self._target(), self._backend(), open_params
                     )
                 except TypeError:
                     capture = cv2.VideoCapture(self._target(), self._backend())

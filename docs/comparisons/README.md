@@ -2,8 +2,8 @@
 
 Free/open-source and local-first NVR comparison. Verify vendor features,
 licensing and pricing at publication time; this table is not marketing copy.
-Data points come from `docs/competitive-plan.md` and
-`docs/market-analysis-and-roadmap.md` research (December 2026).
+Data points come from `docs/competitive-plan.md` and public vendor research
+(December 2026).
 
 | Capability | Vigil (this plan work) | Frigate 0.18 | Blue Iris 6.1.9.5 | Nx Witness | Synology Surveillance Station | ZoneMinder |
 |---|---|---|---|---|---|---|
@@ -16,7 +16,7 @@ Data points come from `docs/competitive-plan.md` and
 | Auth/RBAC/audit | First-run admin, scrypt, sessions/CSRF, admin/operator/viewer, API keys, audit | Auth/RBAC | User roles | Roles/LDAP etc | Roles | Users/groups |
 | ONVIF discovery/PTZ | WS-Discovery, profiles, RTSP resolve, PTZ basics | ONVIF/PTZ | ONVIF/PTZ | Broad ONVIF/PTZ | ONVIF/PTZ | ONVIF |
 | Object detection | Optional license-gated ONNX + person gate + zones/rules | Broad detector/hardware matrix | Built-in AI/OpenVINO/TensorRT | Analytics/integrations | Analytics | External |
-| Hardware decode/accelerators | Provider/decode status; CUDA/OpenVINO/etc via ONNX Runtime; stream-copy recording | Broad accel matrix | QSV/NVENC/DXVA/D3D12 | Broad | NAS-specific | Varies |
+| Hardware decode/accelerators | Per-camera decode selection/reporting (auto/none/nvdec/qsv/vaapi/d3d11va/videotoolbox via OpenCV with honest fallback); CUDA/OpenVINO/DirectML/CoreML/ROCm/XNNPACK via ONNX Runtime; stream-copy recording bypasses decode | Broad accel matrix | QSV/NVENC/DXVA/D3D12 | Broad | NAS-specific | Varies |
 | Notifications | SMTP, webhook HMAC, MQTT (optional), ntfy, Telegram, rules/quiet hours, delivery log | MQTT/HA/webhooks | Email/MQTT/push | Integrations | Email/push | Email/webhooks |
 | Scale claim | 64-128 target requires soak; honest benchmark harness | Mature multi-camera scale | 128 cameras | Large deployments | NAS channel limits | Varies |
 | Privacy/compliance tooling | Face opt-in, DSR export/delete, audit, retention guidance, compliance templates, redaction export | Limited | Limited | Enterprise features | Limited | Limited |

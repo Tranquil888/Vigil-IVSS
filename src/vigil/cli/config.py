@@ -219,14 +219,18 @@ def cmd_config_set(args) -> int:
         raw = _raw_main(target)
         value = _parse_env_scalar(args.value)
         _set_dotted(raw, str(args.key), value)
-        _validate_raw(target, raw)
-        document = _document_for(target)
-        _set_table_value(document, str(args.key), value)
-        _write_document(target, document)
+        config = _validate_raw(target, raw)
+        store = SecretStore(data_dir(config, _data_path(args)))
+        save_config(target, config, secrets=store)
     except Exception as err:
         print("Vigil: could not set %s: %s" % (args.key, err), file=sys.stderr)
         return 2
-    print("Set %s = %s" % (args.key, json.dumps(value, default=str)))
+    from ..telemetry.redaction import redact_text
+
+    print(
+        "Set %s = %s"
+        % (args.key, redact_text(json.dumps(value, default=str)))
+    )
     return 0
 
 
@@ -237,12 +241,9 @@ def cmd_config_unset(args) -> int:
         if not _del_dotted(raw, str(args.key)):
             print("Vigil: config key %s is not set." % args.key, file=sys.stderr)
             return 1
-        _validate_raw(target, raw)
-        document = _document_for(target)
-        if not _del_table_value(document, str(args.key)):
-            print("Vigil: config key %s is not set." % args.key, file=sys.stderr)
-            return 1
-        _write_document(target, document)
+        config = _validate_raw(target, raw)
+        store = SecretStore(data_dir(config, _data_path(args)))
+        save_config(target, config, secrets=store)
     except Exception as err:
         print("Vigil: could not unset %s: %s" % (args.key, err), file=sys.stderr)
         return 2
@@ -268,13 +269,10 @@ def cmd_config_diff(args) -> int:
     try:
         left_config = load_config(left_path, env={})
         right_config = load_config(right_path, env={})
-        store = SecretStore(
-            data_dir(left_config, _data_path(args))
-        )
-        left = protected_config(left_config, store).model_dump(
+        left = protected_config(left_config, None, persist=False).model_dump(
             mode="json", exclude_none=True
         )
-        right = protected_config(right_config, store).model_dump(
+        right = protected_config(right_config, None, persist=False).model_dump(
             mode="json", exclude_none=True
         )
     except ConfigError as err:

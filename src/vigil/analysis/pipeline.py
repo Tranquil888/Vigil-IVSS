@@ -618,11 +618,17 @@ class InferenceWorker(threading.Thread):
         votes: List[Optional[ObservationVote]] = [None] * len(track_states)
         candidates = []
         for index, (track, state) in enumerate(track_states):
-            quality = assess_quality(frame.image, track.rect, face_cfg)
-            if quality.face_px < face_cfg.min_face_px_embed:
-                continue
             if self._backend is None or not getattr(self._backend, "can_embed", False):
                 state.detection_only = True
+                continue
+            try:
+                _x, _y, _w, _h = [int(value) for value in track.rect[:4]]
+            except Exception:
+                continue
+            if min(_w, _h) < face_cfg.min_face_px_embed:
+                continue
+            quality = assess_quality(frame.image, track.rect, face_cfg)
+            if quality.face_px < face_cfg.min_face_px_embed:
                 continue
             if (
                 self._liveness_checker is not None

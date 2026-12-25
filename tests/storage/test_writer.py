@@ -163,8 +163,11 @@ def test_writer_stores_tracklet_attached_to_event(tmp_path):
 def test_retention_prunes_old_events_and_releases_snapshot_files(tmp_path):
     db = tmp_path / "vigil.db"
     engine = create_schema(make_engine(db))
-    snapshot_file = tmp_path / "old.jpg"
+    (tmp_path / "snapshots").mkdir()
+    snapshot_file = tmp_path / "snapshots" / "old.jpg"
     snapshot_file.write_bytes(b"old snapshot")
+    outside_file = tmp_path / "outside.jpg"
+    outside_file.write_bytes(b"must stay")
     created_at = time.time() - 10 * 86400.0
 
     with engine.begin() as conn:
@@ -172,6 +175,15 @@ def test_retention_prunes_old_events_and_releases_snapshot_files(tmp_path):
             snapshot_table.insert().values(
                 path=str(snapshot_file),
                 sha256="0" * 64,
+                width=10,
+                height=10,
+                created_at=created_at,
+            )
+        ).inserted_primary_key[0]
+        outside_id = conn.execute(
+            snapshot_table.insert().values(
+                path=str(outside_file),
+                sha256="1" * 64,
                 width=10,
                 height=10,
                 created_at=created_at,
@@ -206,6 +218,7 @@ def test_retention_prunes_old_events_and_releases_snapshot_files(tmp_path):
         assert wait_for(lambda: writer.pruned >= 1)
         assert reader.count_events() == 0
         assert not snapshot_file.exists()
+        assert outside_file.exists()
     finally:
         writer.stop()
 

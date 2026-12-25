@@ -34,9 +34,15 @@ class DBWriterThread(threading.Thread):
         queue_size: int = 4096,
         retention_days: float = 0,
         prune_interval_s: float = 3600.0,
+        snapshots_root: Path | None = None,
     ) -> None:
         super().__init__(name="vigil-db-writer", daemon=True)
         self.db_path = Path(db_path)
+        self.snapshots_root = (
+            Path(snapshots_root)
+            if snapshots_root is not None
+            else self.db_path.parent / "snapshots"
+        )
         self._queue = bus.subscribe(queue_size)
         self._stop_event = threading.Event()
         self.retention_days = float(retention_days or 0)
@@ -143,8 +149,14 @@ class DBWriterThread(threading.Thread):
 
         for path in snapshot_paths:
             try:
-                Path(path).unlink()
-            except OSError:
+                root = self.snapshots_root.resolve()
+                candidate = Path(path)
+                if not candidate.is_absolute():
+                    candidate = root / candidate
+                candidate = candidate.resolve()
+                candidate.relative_to(root)
+                candidate.unlink()
+            except (OSError, ValueError):
                 pass
         return removed
 

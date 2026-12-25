@@ -115,6 +115,7 @@ class Request:
     headers: Dict[str, str]
     body: bytes
     client_ip: str
+    peer_ip: str
     scheme: str
     cookies: Dict[str, str]
     json_body: Any = None
@@ -201,6 +202,30 @@ _SECRET_FIELDS = (
 )
 
 
+_SENSITIVE_HEADER_HINTS = ("auth", "token", "key", "secret", "cookie")
+
+
+def _mask_channel_dict(channel: Dict[str, Any]) -> None:
+    for name in _SECRET_FIELDS:
+        value = channel.get(name)
+        if value and not str(value).startswith("vault:"):
+            channel[name] = MASKED_SECRET
+    for url_field in ("url", "ntfy_url"):
+        value = channel.get(url_field)
+        if isinstance(value, str) and value and not value.startswith("vault:"):
+            channel[url_field] = redact_text(value)
+    headers = channel.get("headers")
+    if isinstance(headers, dict):
+        for key in list(headers):
+            value = headers[key]
+            if (
+                any(token in str(key).lower() for token in _SENSITIVE_HEADER_HINTS)
+                and value
+                and not str(value).startswith("vault:")
+            ):
+                headers[key] = MASKED_SECRET
+
+
 def _mask_config_dict(data: Dict[str, Any]) -> Dict[str, Any]:
     masked = copy.deepcopy(data)
     api = masked.get("api")
@@ -208,22 +233,19 @@ def _mask_config_dict(data: Dict[str, Any]) -> Dict[str, Any]:
         api["setup_token"] = MASKED_SECRET
     channels = (masked.get("notifications") or {}).get("channels") or []
     for channel in channels:
-        if not isinstance(channel, dict):
-            continue
-        for name in _SECRET_FIELDS:
-            value = channel.get(name)
-            if value and not str(value).startswith("vault:"):
-                channel[name] = MASKED_SECRET
-        headers = channel.get("headers")
-        if isinstance(headers, dict):
-            for key in list(headers):
-                value = headers[key]
-                if (
-                    any(token in str(key).lower() for token in ("auth", "token", "key", "secret"))
-                    and value
-                    and not str(value).startswith("vault:")
-                ):
-                    headers[key] = MASKED_SECRET
+        if isinstance(channel, dict):
+            _mask_channel_dict(channel)
+    profiles = masked.get("profiles")
+    if isinstance(profiles, dict):
+        for profile in profiles.values():
+            if not isinstance(profile, dict):
+                continue
+            section = profile.get("notifications")
+            if not isinstance(section, dict):
+                continue
+            for channel in section.get("channels") or []:
+                if isinstance(channel, dict):
+                    _mask_channel_dict(channel)
     return masked
 
 
@@ -238,6 +260,16 @@ def _env_setup_token() -> str:
         # tomllib-style quoted TOML string in env.
         return text[1:-1]
     return value
+
+
+def _channel_destination(channel) -> tuple:
+    return (
+        str(getattr(channel, "type", "") or ""),
+        str(getattr(channel, "url", "") or ""),
+        str(getattr(channel, "ntfy_url", "") or ""),
+        str(getattr(channel, "smtp_host", "") or ""),
+        str(getattr(channel, "mqtt_host", "") or ""),
+    )
 
 
 def _restore_config_secrets(candidate: VigilConfig, previous: VigilConfig) -> None:
@@ -257,12 +289,16 @@ def _restore_config_secrets(candidate: VigilConfig, previous: VigilConfig) -> No
             old = old_channels[index]
         if old is None:
             continue
+        same_destination = _channel_destination(channel) == _channel_destination(old)
         for name in _SECRET_FIELDS:
             if getattr(channel, name) == MASKED_SECRET:
-                setattr(channel, name, getattr(old, name))
+                # Reusing a stored secret after pointing a channel at a new
+                # destination would leak it to that destination; require the
+                # operator to re-enter the secret when the target changes.
+                setattr(channel, name, getattr(old, name) if same_destination else "")
         for key, value in list(channel.headers.items()):
-            if value == MASKED_SECRET and key in old.headers:
-                channel.headers[key] = old.headers[key]
+            if value == MASKED_SECRET:
+                channel.headers[key] = old.headers[key] if (same_destination and key in old.headers) else ""
 
 
 class WebApp:
@@ -278,9 +314,15 @@ class WebApp:
         self._lock = threading.Lock()
         self.stop_event = threading.Event()
         self._jpeg_cache_lock = threading.Lock()
-        self._jpeg_cache: Dict[str, Tuple[int, bytes]] = {}
+        self._jpeg_cache: Dict[str, Tuple[Any, bytes]] = {}
+        self._static_cache_lock = threading.Lock()
+        self._static_cache: Dict[str, Tuple[float, bytes]] = {}
         self._limiter = LoginLimiter(
             threshold=config.auth.lockout_threshold,
+            lockout_seconds=config.auth.lockout_seconds,
+        )
+        self._ip_limiter = LoginLimiter(
+            threshold=max(20, int(config.auth.lockout_threshold) * 10),
             lockout_seconds=config.auth.lockout_seconds,
         )
         self._routes = self._build_routes()
@@ -426,15 +468,23 @@ class WebApp:
         if len(path) > 2048:
             raise HTTPError(414, "request path is too long")
         method = handler.command.upper()
-        body = self._read_body(handler) if method not in ("GET", "HEAD") else b""
         headers = {key.lower(): value for key, value in handler.headers.items()}
+        transfer_encoding = headers.get("transfer-encoding", "").strip().lower()
+        if transfer_encoding and transfer_encoding != "identity":
+            raise HTTPError(400, "Transfer-Encoding is not supported")
+        body = self._read_body(handler) if method not in ("GET", "HEAD") else b""
         cookies = parse_cookies(headers.get("cookie"))
-        client_ip = handler.client_address[0] if handler.client_address else ""
+        peer_ip = handler.client_address[0] if handler.client_address else ""
+        client_ip = peer_ip
         if self.config.api.trust_proxy and headers.get("x-forwarded-for"):
             # A trusted reverse proxy appends the connecting address; taking
             # the right-most entry prevents client-controlled XFF spoofing.
             client_ip = headers["x-forwarded-for"].split(",")[-1].strip() or client_ip
         scheme = "https" if isinstance(getattr(handler, "connection", None), ssl.SSLSocket) else "http"
+        if scheme == "http" and self.config.api.trust_proxy:
+            proto = headers.get("x-forwarded-proto", "").split(",")[-1].strip().lower()
+            if proto == "https":
+                scheme = "https"
         request = Request(
             method=method,
             path=path,
@@ -442,6 +492,7 @@ class WebApp:
             headers=headers,
             body=body,
             client_ip=client_ip,
+            peer_ip=peer_ip,
             scheme=scheme,
             cookies=cookies,
         )
@@ -576,14 +627,22 @@ class WebApp:
         except Exception:
             log.exception("audit write failed", extra={"event": "audit.write_failed"})
 
-    def _csrf_cookie(self, token: str) -> str:
-        return csrf_cookie_header(token, secure=(self.config.api.tls_cert != ""))
+    def _csrf_cookie(self, token: str, request: Optional[Request] = None) -> str:
+        secure = bool(self.config.api.tls_cert) or (
+            request is not None and request.scheme == "https"
+        )
+        return csrf_cookie_header(token, secure=secure)
 
-    def _session_cookie(self, token: str, ttl_s: float) -> str:
+    def _session_cookie(
+        self, token: str, ttl_s: float, request: Optional[Request] = None
+    ) -> str:
+        secure = bool(self.config.api.tls_cert) or (
+            request is not None and request.scheme == "https"
+        )
         return session_cookie_header(
             token,
             max_age=int(ttl_s),
-            secure=(self.config.api.tls_cert != ""),
+            secure=secure,
         )
 
     # -- dispatch ------------------------------------------------------
@@ -662,10 +721,24 @@ class WebApp:
         if path is None or not path.is_file():
             raise HTTPError(404, "not found")
         headers = {}
+        try:
+            mtime = path.stat().st_mtime
+        except OSError as err:
+            raise HTTPError(404, "not found") from err
+        with self._static_cache_lock:
+            cached = self._static_cache.get(filename)
+            if cached is not None and cached[0] == mtime:
+                payload = cached[1]
+            else:
+                payload = path.read_bytes()
+                self._static_cache[filename] = (mtime, payload)
         if name == "sw.js":
             headers["Service-Worker-Allowed"] = "/"
+            headers["Cache-Control"] = "no-cache"
+        else:
+            headers["Cache-Control"] = "public, max-age=3600"
         return Response(
-            body=path.read_bytes(), content_type=content_type, headers=headers
+            body=payload, content_type=content_type, headers=headers
         )
 
     # -- setup/login ---------------------------------------------------
@@ -680,15 +753,24 @@ class WebApp:
                 or ""
             )
             return constant_time_compare(str(supplied), token)
+        if self.config.api.trust_proxy:
+            # Behind a reverse proxy the TCP peer is the proxy, so loopback
+            # cannot prove the client is local; require api.setup_token.
+            return False
+        if any(
+            name in request.headers
+            for name in ("x-forwarded-for", "x-forwarded-proto", "forwarded", "x-real-ip")
+        ):
+            return False
         if self.config.auth.allow_loopback_setup:
-            return _is_loopback(request.client_ip)
+            return _is_loopback(request.peer_ip) and _is_loopback(request.client_ip)
         return False
 
     def _new_csrf(self, request: Request, response: Response) -> str:
         # Issue a fresh server-generated token rather than trusting a
         # client-supplied double-submit cookie.
         token = secrets.token_urlsafe(24)
-        response.cookies.append(self._csrf_cookie(token))
+        response.cookies.append(self._csrf_cookie(token, request))
         return token
 
     def _handle_setup(self, request: Request, needs_setup: bool) -> Response:
@@ -746,7 +828,11 @@ class WebApp:
             if self.config_path is not None:
                 candidate.api.enabled = True
                 try:
-                    save_config(self.config_path, candidate)
+                    save_config(
+                        self.config_path,
+                        candidate,
+                        secrets=self.context.secrets,
+                    )
                 except Exception as err:
                     raise HTTPError(500, _safe_error("could not save config: %s" % err))
             self.config.face.detector = candidate.face.detector
@@ -776,9 +862,13 @@ class WebApp:
         )
         response = _redirect("/", status=303)
         response.cookies.append(
-            self._session_cookie(session["token"], self.config.auth.session_ttl_hours * 3600)
+            self._session_cookie(
+                session["token"],
+                self.config.auth.session_ttl_hours * 3600,
+                request,
+            )
         )
-        response.cookies.append(self._csrf_cookie(session["csrf_token"]))
+        response.cookies.append(self._csrf_cookie(session["csrf_token"], request))
         return response
 
     def _handle_login(self, request: Request, needs_setup: bool) -> Response:
@@ -810,7 +900,10 @@ class WebApp:
         username = str(request.form.get("username") or "").strip()
         password = str(request.form.get("password") or "")
         key = "%s:%s" % (request.client_ip, username.lower())
+        ip_key = "ip:%s" % request.client_ip
         allowed, retry = self._limiter.allowed(key)
+        if allowed:
+            allowed, retry = self._ip_limiter.allowed(ip_key)
         if not allowed:
             self.audit_store.record(
                 "login.locked",
@@ -825,6 +918,7 @@ class WebApp:
         user = self.auth_store.verify(username, password)
         if user is None:
             self._limiter.failure(key)
+            self._ip_limiter.failure(ip_key)
             self.audit_store.record(
                 "login.failed", username=username, ip=request.client_ip
             )
@@ -839,6 +933,7 @@ class WebApp:
             )
             return response
         self._limiter.success(key)
+        self._ip_limiter.success(ip_key)
         session = self.auth_store.create_session(
             user["id"],
             ttl_s=float(self.config.auth.session_ttl_hours) * 3600,
@@ -853,9 +948,13 @@ class WebApp:
         )
         response = _redirect("/", status=303)
         response.cookies.append(
-            self._session_cookie(session["token"], self.config.auth.session_ttl_hours * 3600)
+            self._session_cookie(
+                session["token"],
+                self.config.auth.session_ttl_hours * 3600,
+                request,
+            )
         )
-        response.cookies.append(self._csrf_cookie(session["csrf_token"]))
+        response.cookies.append(self._csrf_cookie(session["csrf_token"], request))
         return response
 
     def _logout(self, request: Request, match, principal: Dict[str, Any]) -> Response:
@@ -865,7 +964,9 @@ class WebApp:
         self._audit(request, "logout")
         response = _redirect("/login", status=303)
         response.cookies.append(
-            clear_session_cookie_header(secure=(self.config.api.tls_cert != ""))
+            clear_session_cookie_header(
+                secure=bool(self.config.api.tls_cert) or request.scheme == "https"
+            )
         )
         return response
 
@@ -1360,7 +1461,9 @@ class WebApp:
         from ..secrets import protected_config
         import tomlkit
 
-        safe = protected_config(self.config.model_copy(deep=True), self.context.secrets)
+        safe = protected_config(
+            self.config.model_copy(deep=True), None, persist=False
+        )
         data = _mask_config_dict(safe.model_dump(mode="json", exclude_none=True))
         return tomlkit.dumps(data)
 
@@ -1571,11 +1674,11 @@ class WebApp:
 
     def _api_events_stream(self, request, match, principal) -> Response:
         bus = getattr(self.context, "bus", None)
-        queue = bus.subscribe(256) if bus is not None else None
 
         def stream(handler, head):
             if head:
                 return
+            queue = bus.subscribe(256) if bus is not None else None
             try:
                 deadline = time.monotonic() + 30.0
                 handler.wfile.write(b": connected\n\n")
@@ -1973,6 +2076,7 @@ class WebApp:
                 pass
         if not ok:
             raise HTTPError(400, "could not open camera source")
+        self._audit(request, "cameras.test", target=camera_id)
         return _json_response({"ok": True})
 
     def _api_onvif_discover(self, request, match, principal) -> Response:
@@ -1984,6 +2088,7 @@ class WebApp:
             devices = discover(timeout=2.0)
         except Exception as err:
             raise HTTPError(502, _safe_error(str(err)))
+        self._audit(request, "onvif.discover", detail={"devices": len(devices)})
         return _json_response(
             [
                 {
@@ -2010,20 +2115,20 @@ class WebApp:
         try:
             info = client.device_information()
             profiles = client.profiles()
-            return _json_response(
-                {
-                    "device": info,
-                    "profiles": [
-                        {
-                            "token": item.token,
-                            "name": item.name,
-                            "width": getattr(item, "width", 0),
-                            "height": getattr(item, "height", 0),
-                        }
-                        for item in profiles
-                    ],
-                }
-            )
+            result = {
+                "device": info,
+                "profiles": [
+                    {
+                        "token": item.token,
+                        "name": item.name,
+                        "width": getattr(item, "width", 0),
+                        "height": getattr(item, "height", 0),
+                    }
+                    for item in profiles
+                ],
+            }
+            self._audit(request, "onvif.profiles", target=str(data.get("host") or ""), detail={"profiles": len(profiles)})
+            return _json_response(result)
         except Exception as err:
             raise HTTPError(502, _safe_error(str(err)))
 
@@ -2094,9 +2199,9 @@ class WebApp:
             except (TypeError, ValueError) as err:
                 raise HTTPError(400, "limit must be an integer") from err
         else:
-            limit = None
+            limit = 500
         rows = self.recording_store.segments(
-            camera, start, end, limit=limit, newest_first=limit is not None
+            camera, start, end, limit=limit, newest_first=True
         )
         return _json_response(rows)
 
@@ -2203,7 +2308,11 @@ class WebApp:
         )
         if path is None or not path.is_file():
             raise HTTPError(404, "snapshot file is missing")
-        return Response(body=path.read_bytes(), content_type="image/jpeg")
+        return Response(
+            file=path,
+            file_size=path.stat().st_size,
+            content_type="image/jpeg",
+        )
 
     def _latest_frame(self, camera_id: str) -> Optional[Frame]:
         try:
@@ -2216,10 +2325,12 @@ class WebApp:
         image = getattr(frame, "image", None)
         if image is None:
             return None
-        key = id(image)
         with self._jpeg_cache_lock:
             cached = self._jpeg_cache.get(camera_id)
-            if cached is not None and cached[0] == key:
+            if cached is not None and cached[0] is frame:
+                return cached[1]
+            cached_image = None if cached is None else getattr(cached[0], "image", None)
+            if cached is not None and cached_image is image:
                 return cached[1]
         work = image
         try:
@@ -2242,7 +2353,7 @@ class WebApp:
         with self._jpeg_cache_lock:
             if len(self._jpeg_cache) > 64 and camera_id not in self._jpeg_cache:
                 self._jpeg_cache.pop(next(iter(self._jpeg_cache)), None)
-            self._jpeg_cache[camera_id] = (key, payload)
+            self._jpeg_cache[camera_id] = (frame, payload)
         return payload
 
     def _api_snapshot_live(self, request, match, principal) -> Response:
@@ -2268,10 +2379,16 @@ class WebApp:
                 return
             boundary = b"vigilframe"
             interval = 1.0 / fps
+            last_frame = None
             try:
                 while not self.stop_event.is_set():
                     frame = self._latest_frame(camera_id)
-                    if frame is not None and getattr(frame, "image", None) is not None:
+                    if (
+                        frame is not None
+                        and frame is not last_frame
+                        and getattr(frame, "image", None) is not None
+                    ):
+                        last_frame = frame
                         payload = self._jpeg_for_frame(camera_id, frame, quality=78)
                         if payload:
                             handler.wfile.write(
@@ -2474,6 +2591,15 @@ class WebApp:
         else:
             candidate = self._parse_config_text(str(text or ""))
         previous = self.config.model_copy(deep=True)
+        if not self._full_api_scope(principal):
+            if (
+                candidate.auth.model_dump() != previous.auth.model_dump()
+                or candidate.api.model_dump() != previous.api.model_dump()
+            ):
+                raise HTTPError(
+                    403,
+                    "a scoped API key cannot change authentication or API exposure settings",
+                )
         self._save_config_model(candidate, request)
         if self.config.api.enabled != previous.api.enabled or self.config.api.listen != previous.api.listen:
             schedule = getattr(self.context, "_schedule_web_reconfigure", None)
@@ -2488,8 +2614,20 @@ class WebApp:
     def _api_users(self, request, match, principal) -> Response:
         return _json_response(self.auth_store.list_users())
 
+    @staticmethod
+    def _full_api_scope(principal: Dict[str, Any]) -> bool:
+        if principal.get("kind") != "api":
+            return True
+        scopes = principal.get("scopes") or []
+        return not scopes or "*" in scopes
+
     def _api_user_create(self, request, match, principal) -> Response:
         data = request.json_dict()
+        if (
+            str(data.get("role") or "viewer") == "admin"
+            and not self._full_api_scope(principal)
+        ):
+            raise HTTPError(403, "a scoped API key cannot create an administrator")
         try:
             user_id = self.auth_store.create_user(
                 str(data.get("username") or ""),
@@ -2507,6 +2645,14 @@ class WebApp:
         existing = self.auth_store.get_user(user_id)
         if existing is None:
             raise HTTPError(404, "user not found")
+        if (
+            not self._full_api_scope(principal)
+            and (
+                existing["role"] == "admin"
+                or str(data.get("role") or existing["role"]) == "admin"
+            )
+        ):
+            raise HTTPError(403, "a scoped API key cannot modify administrator accounts")
         becomes_non_admin = "role" in data and str(data["role"]) != "admin"
         becomes_disabled = "enabled" in data and not bool(data["enabled"])
         if (
@@ -2536,6 +2682,12 @@ class WebApp:
         if (
             existing is not None
             and existing["role"] == "admin"
+            and not self._full_api_scope(principal)
+        ):
+            raise HTTPError(403, "a scoped API key cannot delete an administrator")
+        if (
+            existing is not None
+            and existing["role"] == "admin"
             and existing["enabled"]
             and self.auth_store.enabled_admin_count() <= 1
         ):
@@ -2552,6 +2704,8 @@ class WebApp:
 
     def _api_key_create(self, request, match, principal) -> Response:
         data = request.json_dict()
+        if not self._full_api_scope(principal):
+            raise HTTPError(403, "a scoped API key cannot create API keys")
         try:
             key = self.auth_store.create_api_key(
                 str(data.get("name") or ""),
@@ -2645,6 +2799,7 @@ class WebApp:
         path = resolve_under(self._backup_root(), name)
         if path is None or not path.is_file():
             raise HTTPError(404, "backup not found")
+        self._audit(request, "backup.download", target=name)
         return Response(
             file=path,
             file_size=path.stat().st_size,
@@ -2664,15 +2819,36 @@ def _safe_query(request: Request, name: str) -> str:
 class _VigilHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 64
+    max_workers = 256
 
     def __init__(self, address, handler_class, app: WebApp):
+        self._slots = threading.BoundedSemaphore(self.max_workers)
         super().__init__(address, handler_class)
         self.app = app
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "Vigil"
+    sys_version = ""
     protocol_version = "HTTP/1.1"
+    timeout = 30
 
     def log_message(self, fmt, *args):
         log.debug("http %s", fmt % args)
@@ -2691,6 +2867,8 @@ class _Handler(BaseHTTPRequestHandler):
             "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
             "Cache-Control": "no-store",
         }
+        if self.server.app.config.api.tls_cert:
+            headers["Strict-Transport-Security"] = "max-age=31536000"
         headers.update(response.headers or {})
         for key, value in headers.items():
             self.send_header(key, value)
@@ -2776,6 +2954,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             response = app.dispatch(request)
         except HTTPError as err:
+            self.close_connection = True
             self._send_error_response(err, method, request.path.startswith("/api/") or request.path.endswith(".csv"))
             return
         except Exception as err:
@@ -2785,11 +2964,13 @@ class _Handler(BaseHTTPRequestHandler):
                 extra={"event": "web.unhandled", "path": request.path},
             )
             log.debug("traceback", exc_info=True)
+            self.close_connection = True
             self._send_error_response(HTTPError(500, "internal server error"), method, request.path.startswith("/api/"))
             return
         self._send(response, method)
 
     def _send_error_response(self, err: HTTPError, method: str, as_json: Optional[bool] = None) -> None:
+        self.close_connection = True
         wants_json = bool(as_json) or self.path.startswith("/api/")
         if wants_json:
             response = _json_response({"error": _safe_error(err.message)}, status=err.status)

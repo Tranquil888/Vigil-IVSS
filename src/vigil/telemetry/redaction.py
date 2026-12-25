@@ -22,6 +22,9 @@ _QUERY_SECRET = re.compile(
 _ASSIGNMENT = re.compile(
     r"(?i)\b(password|passwd|pwd|token|secret|api[_-]?key)\b\s*[=:]\s*[^\s&,;]+"
 )
+_JSON_ASSIGNMENT = re.compile(
+    r'(?i)("(?:password|passwd|pwd|token|secret|api[_-]?key)"\s*:\s*)"[^"]*"'
+)
 _VECTOR = re.compile(
     r"\[\s*(?:-?\d+(?:\.\d+)?\s*,\s*){16,}-?\d+(?:\.\d+)?\s*\]"
 )
@@ -32,5 +35,6 @@ def redact_text(text: str) -> str:
     text = _CREDENTIALS_IN_URL.sub(lambda match: match.group(1) + "://", text)
     text = _AUTH.sub(lambda match: match.group(1) + REDACTED, text)
     text = _QUERY_SECRET.sub(lambda match: match.group(1) + REDACTED, text)
+    text = _JSON_ASSIGNMENT.sub(lambda match: match.group(1) + '"' + REDACTED + '"', text)
     text = _ASSIGNMENT.sub(lambda match: match.group(1) + "=" + REDACTED, text)
     return text

@@ -5,7 +5,7 @@
 <p><strong>Local camera surveillance with face recognition that keeps the live view responsive.</strong></p>
 
 <p>
-  <img alt="Version 3.1.0" src="https://img.shields.io/badge/version-3.1.0-34D058?style=flat-square&labelColor=15181B">
+  <img alt="Version 3.2.0" src="https://img.shields.io/badge/version-3.2.0-34D058?style=flat-square&labelColor=15181B">
   <img alt="Python 3.12 to 3.14" src="https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-2E3337?style=flat-square&labelColor=15181B">
   <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2E3337?style=flat-square&labelColor=15181B">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-34D058?style=flat-square&labelColor=15181B"></a>
@@ -22,9 +22,9 @@
 
 </div>
 
-Vigil watches a few cameras on one machine, recognizes people you have enrolled, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no account, no cloud service, and no network call after the model files are downloaded.
+Vigil watches cameras on one machine, recognizes people you have enrolled, records and plays back footage, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no cloud account, no telemetry and no cloud service; the only outbound network calls are explicit model downloads and notification channels you configure.
 
-Version 3.1.0 is the P0 completion update on top of the 3.0.0 NVR/API milestone: it adds hardware-decode selection/reporting, optional loopback-only go2rtc WebRTC/MSE restream with MJPEG fallback, verified backup restore and pre-migration backups, event pre/post-roll clips, playback timeline zoom/event markers, PWA shell assets, calibration reports, and an audited hash-pinned NanoDet-Plus object detector (OpenCV Zoo Apache-2.0, user-fetched). See [CHANGELOG.md](CHANGELOG.md), [docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md) and the honest **remaining gaps / non-claims** in [docs/competitive-plan.md](docs/competitive-plan.md) section 13.
+Version 3.2.0 is the security-hardened, usability-reviewed release on top of the 3.1.0 NVR/API completion milestone. It fixes the findings from the deep security and performance reviews (channel-scoped vault references, config masking/read-only rendering, login/HTTP hardening, redirect/setup safety, backup/snapshot containment, last-admin/scoped-key rules), speeds up clip redaction and recording/storage cleanup, adds real-world deployment playbooks in [docs/real-world-usage.md](docs/real-world-usage.md), and keeps schema v6/config schema 2 backwards compatible. The 3.1 feature set remains: hardware-decode selection/reporting, optional loopback-only go2rtc WebRTC/MSE restream with MJPEG fallback, verified backup restore and pre-migration backups, event pre/post-roll clips, playback timeline zoom/event markers, PWA shell assets, calibration reports, and an audited hash-pinned NanoDet-Plus object detector (OpenCV Zoo Apache-2.0, user-fetched). See [CHANGELOG.md](CHANGELOG.md), [docs/releases/3.2.0.md](docs/releases/3.2.0.md), [docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md) and the honest **remaining gaps / non-claims** in [docs/competitive-plan.md](docs/competitive-plan.md) section 13.7.
 
 ## Highlights
 
@@ -152,7 +152,11 @@ Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move th
 
 ## Documentation
 
+- [Real-world usage](docs/real-world-usage.md): setup-to-exploitation playbooks, configuration/ops checklist, honest market-segment fit and pre-pilot acceptance.
+- [Release 3.2.0](docs/releases/3.2.0.md): release highlights, upgrades, artifacts and verification evidence.
 - [Architecture](docs/architecture.md): thread model, queues, database, and failure behavior.
+- [Notifications](docs/notifications.md): channels, routing, quiet hours, Home Assistant examples and URL safety.
+- [Security review](docs/security-review.md): 25 December 2026 review, fixes and residual notes.
 - [Calibration](docs/calibration.md): how to measure and choose recognition thresholds.
 - [Models](docs/models.md): dlib model files (5-point preferred), optional InsightFace packs, and fallback behavior.
 - [InsightFace](docs/insightface.md): second recognition backend, model choice, calibration, and benchmarks.
@@ -190,8 +194,8 @@ Build a local bundle:
 
 ```powershell
 .\scripts\build_cpu.ps1
-.\scripts\build_portable.ps1 -Version 3.1.0
-.\scripts\build_installer.ps1 -Version 3.1.0
+.\scripts\build_portable.ps1 -Version 3.2.0
+.\scripts\build_installer.ps1 -Version 3.2.0
 .\scripts\release_check.ps1 -BundlePath dist\Vigil -Seconds 8
 ```
 

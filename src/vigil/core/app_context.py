@@ -325,10 +325,18 @@ class AppContext:
             config,
             bus=self.bus,
         )
+        redaction_factory = None
+        if not self._injected_backend:
+            redaction_factory = lambda: create_backend(
+                self.config.face,
+                models_for(self.config, self.data_path),
+                device=self.config.inference.device,
+            )
         self.clips = ClipService(
             self.recording_store,
             recordings_dir(config, self.data_path),
             blur_backend=self.backend,
+            blur_backend_factory=redaction_factory,
         )
         self.restream = Go2RtcManager(config, self.data_path)
         self._restream_signature = _restream_signature(config, self.data_path)
@@ -463,6 +471,7 @@ class AppContext:
                 self.status = new_backend.status
                 if hasattr(self, "clips"):
                     self.clips.blur_backend = new_backend
+                    self.clips.close()
                 self._sync_people_state(rows)
                 close = getattr(old_backend, "close", None)
                 if callable(close):
@@ -582,6 +591,7 @@ class AppContext:
             ("notifier", self.notifier.stop),
             ("recordings", self.recordings.stop),
             ("storage", self.storage_manager.stop),
+            ("clips", lambda _timeout: self.clips.close()),
             ("database", self.db_writer.stop),
         ]
         for name, stop in steps:

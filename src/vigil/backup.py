@@ -154,11 +154,13 @@ def validate_backup(path: Path) -> Dict[str, Any]:
             connection.close()
     except (sqlite3.Error, OSError) as err:
         return {"ok": False, "reason": "could not open SQLite backup: %s" % err}
-    required = {"person", "event"}
+    required = {"schema_meta", "person", "event", "snapshot", "embedding"}
     if integrity.lower() != "ok":
         return {"ok": False, "reason": "SQLite integrity check failed: %s" % integrity}
     if not required.issubset(tables):
         return {"ok": False, "reason": "backup is missing required Vigil tables"}
+    if not version or not str(version).isdigit():
+        return {"ok": False, "reason": "backup is missing a valid schema version"}
     return {
         "ok": True,
         "reason": "verified",

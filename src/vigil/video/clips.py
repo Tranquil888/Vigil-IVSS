@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -31,12 +32,44 @@ class ClipService:
         ffmpeg_bin: Optional[str] = None,
         runner: Optional[Callable[..., Any]] = None,
         blur_backend=None,
+        blur_backend_factory: Optional[Callable[[], Any]] = None,
     ) -> None:
         self.store = store
         self.root = Path(recordings_root)
         self._ffmpeg_bin = ffmpeg_bin
         self._runner = runner
         self.blur_backend = blur_backend
+        self._blur_backend_factory = blur_backend_factory
+        self._offline_backend = None
+        self._backend_lock = threading.Lock()
+        self._export_slots = threading.BoundedSemaphore(2)
+
+    def close(self) -> None:
+        backend = self._offline_backend
+        self._offline_backend = None
+        close = getattr(backend, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+
+    def _redaction_backend(self, explicit=None):
+        if explicit is not None:
+            return explicit
+        if self._blur_backend_factory is None:
+            return self.blur_backend
+        with self._backend_lock:
+            if self._offline_backend is None:
+                try:
+                    self._offline_backend = self._blur_backend_factory()
+                except Exception:
+                    log.exception(
+                        "could not create offline redaction backend",
+                        extra={"event": "clip.redact_backend_failed"},
+                    )
+                    return None
+            return self._offline_backend
 
     def segments_for_clip(
         self, camera_id: str, start: float, end: float
@@ -66,45 +99,50 @@ class ClipService:
         end = float(end)
         if end <= start:
             raise ClipError("clip end must be after clip start")
-        rows = self.segments_for_clip(camera_id, start, end)
-        if not rows:
-            raise ClipError(
-                "no recording segments cover camera %s in that time range" % camera_id
-            )
-        target = Path(output)
-        private_dir(target.parent)
-        backend = blur_backend if blur_backend is not None else self.blur_backend
-        chosen = mode
-        if chosen is None:
-            if redact:
-                chosen = "reencode"
-            elif ffmpeg_path(self._ffmpeg_bin):
-                chosen = "copy"
-            else:
-                chosen = "reencode"
-        result = None
-        if chosen == "copy":
-            binary = ffmpeg_path(self._ffmpeg_bin)
-            if binary:
-                try:
-                    result = self._export_copy(binary, rows, target)
-                except Exception as err:
-                    log.warning(
-                        "stream-copy clip export failed; trying re-encode: %s",
-                        redact_text(str(err)),
-                        extra={"event": "clip.copy_failed"},
-                    )
+        if not self._export_slots.acquire(blocking=False):
+            raise ClipError("too many concurrent clip exports; try again shortly")
+        try:
+            rows = self.segments_for_clip(camera_id, start, end)
+            if not rows:
+                raise ClipError(
+                    "no recording segments cover camera %s in that time range" % camera_id
+                )
+            target = Path(output)
+            private_dir(target.parent)
+            backend = self._redaction_backend(blur_backend) if redact else None
+            chosen = mode
+            if chosen is None:
+                if redact:
+                    chosen = "reencode"
+                elif ffmpeg_path(self._ffmpeg_bin):
+                    chosen = "copy"
+                else:
+                    chosen = "reencode"
+            result = None
+            if chosen == "copy":
+                binary = ffmpeg_path(self._ffmpeg_bin)
+                if binary:
+                    try:
+                        result = self._export_copy(binary, rows, target)
+                    except Exception as err:
+                        log.warning(
+                            "stream-copy clip export failed; trying re-encode: %s",
+                            redact_text(str(err)),
+                            extra={"event": "clip.copy_failed"},
+                        )
+                if result is None:
+                    chosen = "reencode"
             if result is None:
-                chosen = "reencode"
-        if result is None:
-            result = self._export_opencv(
-                rows, target, redact=bool(redact), blur_backend=backend
-            )
-        result["segments"] = len(rows)
-        result["bytes"] = target.stat().st_size if target.is_file() else 0
-        result["start"] = start
-        result["end"] = end
-        return result
+                result = self._export_opencv(
+                    rows, target, redact=bool(redact), blur_backend=backend
+                )
+            result["segments"] = len(rows)
+            result["bytes"] = target.stat().st_size if target.is_file() else 0
+            result["start"] = start
+            result["end"] = end
+            return result
+        finally:
+            self._export_slots.release()
 
     def _run(self, command: List[str]) -> Any:
         if self._runner is not None:
@@ -175,21 +213,41 @@ class ClipService:
             except OSError:
                 pass
 
+    @staticmethod
+    def _mosaic(frame):
+        height, width = frame.shape[:2]
+        if height < 2 or width < 2:
+            return frame
+        small = cv2.resize(
+            frame,
+            (max(1, width // 16), max(1, height // 16)),
+            interpolation=cv2.INTER_AREA,
+        )
+        return cv2.resize(small, (width, height), interpolation=cv2.INTER_NEAREST)
+
     def _blur_frame(self, frame, redact: bool, blur_backend) -> Any:
         if not redact:
             return frame
         rects = None
         if blur_backend is not None:
-            try:
-                rects = list(blur_backend.detect(frame) or [])
-            except Exception:
-                log.exception(
-                    "redaction face detector failed; blurring the full frame",
-                    extra={"event": "clip.redact_fallback"},
-                )
+            status = getattr(blur_backend, "status", None)
+            if status is not None and not bool(getattr(status, "available", True)):
                 rects = None
+            else:
+                try:
+                    rects = list(blur_backend.detect(frame) or [])
+                except Exception:
+                    log.exception(
+                        "redaction face detector failed; blurring the full frame",
+                        extra={"event": "clip.redact_fallback"},
+                    )
+                    rects = None
+        if rects is None:
+            # Detector unavailable or failed: fail safe with a fast full-frame
+            # mosaic instead of an expensive full-resolution Gaussian blur.
+            return self._mosaic(frame)
         if not rects:
-            return cv2.GaussianBlur(frame, (51, 51), 0)
+            return frame
         output = frame.copy()
         height, width = output.shape[:2]
         for rect in rects:
@@ -205,10 +263,8 @@ class ClipService:
             bottom = min(height, y + h + pad_y)
             if right <= left or bottom <= top:
                 continue
-            crop = output[top:bottom, left:right]
-            k = max(15, (min(crop.shape[:2]) // 2) * 2 + 1)
-            output[top:bottom, left:right] = cv2.GaussianBlur(
-                crop, (k, k), 0
+            output[top:bottom, left:right] = self._mosaic(
+                output[top:bottom, left:right]
             )
         return output
 
@@ -225,40 +281,40 @@ class ClipService:
         try:
             for row in rows:
                 capture = cv2.VideoCapture(row["abs_path"])
-                if not capture.isOpened():
+                try:
+                    if not capture.isOpened():
+                        raise ClipError(
+                            "could not open recording segment %s" % row["path"]
+                        )
+                    if writer is None:
+                        fps = float(capture.get(cv2.CAP_PROP_FPS) or 25.0)
+                        if fps <= 1.0 or fps > 240.0:
+                            fps = 25.0
+                        ok, sample = capture.read()
+                        if not ok or sample is None:
+                            raise ClipError("recording segment contained no frames")
+                        height, width = sample.shape[:2]
+                        codec = "MJPG" if target.suffix.lower() == ".avi" else "mp4v"
+                        writer = cv2.VideoWriter(
+                            str(target),
+                            cv2.VideoWriter_fourcc(*codec),
+                            fps,
+                            (int(width), int(height)),
+                        )
+                        if not writer.isOpened():
+                            writer.release()
+                            writer = None
+                            raise ClipError("could not open output video writer")
+                        writer.write(self._blur_frame(sample, redact, blur_backend))
+                        frames += 1
+                    while True:
+                        ok, frame = capture.read()
+                        if not ok or frame is None:
+                            break
+                        writer.write(self._blur_frame(frame, redact, blur_backend))
+                        frames += 1
+                finally:
                     capture.release()
-                    raise ClipError(
-                        "could not open recording segment %s" % row["path"]
-                    )
-                if writer is None:
-                    fps = float(capture.get(cv2.CAP_PROP_FPS) or 25.0)
-                    if fps <= 1.0 or fps > 240.0:
-                        fps = 25.0
-                    ok, sample = capture.read()
-                    if not ok or sample is None:
-                        capture.release()
-                        raise ClipError("recording segment contained no frames")
-                    height, width = sample.shape[:2]
-                    codec = "MJPG" if target.suffix.lower() == ".avi" else "mp4v"
-                    writer = cv2.VideoWriter(
-                        str(target),
-                        cv2.VideoWriter_fourcc(*codec),
-                        fps,
-                        (int(width), int(height)),
-                    )
-                    if not writer.isOpened():
-                        writer.release()
-                        writer = None
-                        raise ClipError("could not open output video writer")
-                    writer.write(self._blur_frame(sample, redact, blur_backend))
-                    frames += 1
-                while True:
-                    ok, frame = capture.read()
-                    if not ok or frame is None:
-                        break
-                    writer.write(self._blur_frame(frame, redact, blur_backend))
-                    frames += 1
-                capture.release()
             if writer is not None:
                 writer.release()
                 writer = None

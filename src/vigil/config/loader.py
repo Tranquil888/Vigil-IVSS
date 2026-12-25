@@ -202,11 +202,9 @@ def save_config(
 ) -> None:
     from ..secrets import SecretStore, protected_config, has_credentials
 
-    if secrets is None and any(
-        has_credentials(camera.source) for camera in config.cameras
-    ):
+    if secrets is None:
         secrets = SecretStore(resolve_data_dir(config))
-    safe = protected_config(config, secrets) if secrets is not None else config
+    safe = protected_config(config, secrets)
     data = safe.model_dump(mode="json", exclude_none=True)
     document = tomlkit.document()
     if path.exists():

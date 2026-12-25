@@ -11,39 +11,47 @@ python -m pip install -e ".[gui,dev]"
 .\scripts\build_cpu.ps1
 ```
 
-For a CUDA bundle:
+For a CUDA bundle build (no NVIDIA runtime DLLs are copied unless you
+explicitly opt in):
 
 ```powershell
 .\scripts\build_cuda.ps1
+# Optional, only after verifying redistribution terms:
+.\scripts\build_cuda.ps1 -BundleCudaRuntime
 ```
 
 Both scripts run `packaging/vigil.spec`. `build_cuda.ps1` calls
-`build_cpu.ps1`, then copies `cudnn64_9.dll`, `cudart64_12.dll`, and
-`cublasLt64_12.dll` into `dist\Vigil\_internal` when it can find them. A
-missing DLL produces a warning, not a failed build.
+`build_cpu.ps1` and leaves CUDA/cuDNN DLLs out by default so the user can
+install a matching system runtime. With `-BundleCudaRuntime`, it copies
+`cudnn64_9.dll`, `cudart64_12.dll`, and `cublasLt64_12.dll` from `CUDA_PATH`,
+`CUDA_HOME` or a conda environment into `dist\Vigil\_internal` after verifying
+a valid NVIDIA Authenticode signature, records their SHA256 hashes in
+`cuda-dlls.sha256`, and warns (does not fail) when one is missing. Setting
+`VIGIL_BUNDLE_CUDA=1` selects the same spec-time opt-in path. Do not
+redistribute NVIDIA DLLs without clearance from NVIDIA's terms.
 
 ## Portable zip
 
 ```powershell
-.\scripts\build_portable.ps1 -Version 3.0 -Force
+.\scripts\build_portable.ps1 -Version 3.2.0 -Force
 ```
 
 The script wraps the whole `dist\Vigil` folder, not only the executable, in
-`dist\Vigil-portable-3.0.zip` and writes a `.sha256` file next to it. The zip
+`dist\Vigil-portable-3.2.0.zip` and writes a `.sha256` file next to it. The zip
 keeps the `Vigil` folder as its root.
 
 ## Installer
 
 ```powershell
 winget install JRSoftware.InnoSetup
-.\scripts\build_installer.ps1 -Version 3.0
+.\scripts\build_installer.ps1 -Version 3.2.0
 ```
 
 `packaging\vigil.iss` installs the bundle under `{autopf}\Vigil`, adds a Start
 menu entry, and offers an optional desktop shortcut. The script searches the
 usual Inno Setup locations, fails with instructions when `iscc.exe` is absent,
 and never downloads the compiler itself. The output is
-`dist\installer\Vigil-3.0-setup.exe` plus a `.sha256` file.
+`dist\installer\Vigil-3.2.0-setup.exe` plus a `.sha256` file.
 
 ## Release check
 
@@ -68,14 +76,39 @@ The spec:
   mode.
 - Bundles the checkmark PNGs under `vigil/gui/resources`.
 - Bundles the three CUDA DLLs only after validating an NVIDIA Authenticode
-  signature, and records their SHA256 hashes in `cuda-dlls.sha256` in the
-  bundle when `build_cuda.ps1` runs.
+  signature, records their SHA256 hashes in `cuda-dlls.sha256` in the bundle,
+  and only when `-BundleCudaRuntime` / `VIGIL_BUNDLE_CUDA=1` is explicitly set.
 - Removes ICU DLLs that come from the conda prefix. A conda `icuuc.dll`
   can shadow the ICU that a newer Qt links, and that collision ends in
   `0xc0000139` before the first window appears. ICU files shipped inside
   PySide6 under their own versioned names are kept.
 - Disables the console window (`console=False`).
 - Excludes `tkinter`, `legacy`, and `tests`.
+
+## v3.2.0 local build result (25 December 2026)
+
+Built with clean Python 3.12.10, PyInstaller 6.22.3, PySide6 6.12.1,
+onnxruntime 1.32.0 (CPU; model weights still user-fetched), OpenCV
+4.11.0.86 and cryptography 51.0.1. No dlib/CUDA DLLs were present in this
+build environment, so the bundle stays in CPU/motion/ONNX mode until the
+user installs matching optional runtimes/models.
+
+- `dist\Vigil` one-directory bundle: 348.9 MB, 15.61 MB `Vigil.exe`.
+- `dist\Vigil-portable-3.2.0.zip`: 133.6 MB,
+  SHA256 `3F0DA4546C2090770E8B6386092F499059674E329A83589BA3019886D85DA231`.
+- `dist\installer\Vigil-3.2.0-setup.exe` (Inno Setup 6.7.3): 88.7 MB,
+  SHA256 `E72644A3E6EA9060A69EB62AB335D0097E7B69881DD2931FEBF95D561C6D1DC8`.
+- `scripts\release_check.ps1` passed bundle executable, bundle size, portable
+  zip, installer, isolated offscreen start (alive after 8 s), clean stderr, run
+  log existence and no `app.unhandled` log entry.
+- Headless end-to-end smoke on the same build passed: `vigil setup` →
+  `config set` (record enabled/continuous/1 s) → `vigil serve` →
+  login/pages → add a local video camera via API → recording segment indexed
+  → `/api/clips/export` returned a valid MP4 → backup create/list →
+  diagnostics/metrics/audit/licenses.
+
+Clean-VM install/click-through and code signing remain manual verification
+steps; the installer is unsigned.
 
 ## v3.1.0 local build result (25 December 2026)
 
@@ -97,9 +130,9 @@ the user installs matching optional runtimes/models.
 Clean-VM install/click-through and code signing remain manual verification
 steps; the installer is unsigned.
 
-## Result on this machine
+## Historical result (2.3-era local build, 16 November 2026)
 
-Recorded on 16 November 2026:
+Kept for comparison only; the bundle now defaults to no dlib/CUDA DLLs.
 
 - PyInstaller 6.22.3, PyInstaller hooks 2026.10.
 - CPython 3.9.23 from a conda environment with a dlib build for CUDA.
@@ -139,10 +172,10 @@ environment, OpenCV loads conda ICU 75 in the same process, and the two
 cannot coexist. The first stylesheet call dies with `0xc0000139`. PySide6
 6.9.3 has no ICU dependency on Windows and works.
 
-`pyproject.toml` allows `PySide6-Essentials>=6.7`. The release target is
-PySide6 6.11 on CPython 3.12, built in a clean environment. If you build with
-6.10 or newer, test the stylesheet path before shipping, and keep the
-unversioned ICU filter in the spec.
+`pyproject.toml` allows `PySide6-Essentials>=6.7,<6.13`. The recorded v3.1.0
+release build used PySide6 6.12.1 on CPython 3.12 in a clean environment. If
+you build in a conda prefix with mixed Qt/ICU files, test the stylesheet path
+before shipping and keep the unversioned ICU filter in the spec.
 
 ## Distributing
 

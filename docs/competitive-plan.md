@@ -1,6 +1,7 @@
 # Vigil competitive plan: open-source NVR and PC-based NVR scale
 
-Status: v3.1.0 P0 software feature completion update (25 December 2026).
+Status: v3.2.0 security-hardened release (25 December 2026), built on the
+v3.1.0 P0 software feature completion update.
 Section 13.5 records the completed P0 software items and the verification
 evidence available in this environment, including CI Docker build/healthcheck
 and built Windows bundle/portable/installer artifacts. Certified 1-hour 4MP
@@ -148,7 +149,7 @@ docs/insightface.md); display p95 47 ms.
 | T2 | 32 | Same, 8-16 cameras face-analyzed, 5 fps | 1 GPU (RTX 3050+) or Intel Arc/iGPU | 0 write errors; recording continuity >= 99.9%; CPU < 40% if hwdecode; RAM < 5 GB |
 | T3 | 64 | Record all (stream copy), analyze 16, face on 8-12 | robust PC, SSD/NVMe or 1 Gbit+ link | 24 h soak: no segment gaps > 1 s other than camera outage; DB growth bounded; no memory growth > 5%/24 h |
 | T4 | 128 | Record all (stream copy), analyze 16-24, no face or faces on 8 | server-class Windows/Linux | 24 h soak passes; UI responsive with 16 live tiles; documented sizing |
-| Storage sizing | - | 2-4 Mbps/camera H.264 | disk calculator in UI/docs | 4 cameras 2 Mbps continuous 30 days ~ 650 GB (verify formula in tool) |
+| Storage sizing | - | 2-4 Mbps/camera H.264 | disk calculator in UI/docs | 1 camera 2 Mbps 30 days = 648 GB; 4 cameras = 2,592 GB (see hardware-sizing.md) |
 
 No multi-site/HA/failover claims; backup/restore and crash recovery are in
 scope, cluster failover is not.
@@ -260,7 +261,7 @@ Tasks:
 - Tests: synthetic RTSP via MediaMTX/FFmpeg in e2e harness; segment duration
   and continuity; kill -9 recovery; disk-full; retention deletion; DB migration
   from schema v4; recording doesn't alter display latency test; 24 h soak script.
-- Demo/benchmark tooling: `tools/record_benchmark.py` generating N streams
+- Demo/benchmark tooling: `tools/scale_benchmark.py`/`tools/soak_test.py` generating N streams
   with configurable codec/bitrate; `tools/soak_test.py` producing a report.
 
 Acceptance: T1/T2 scale passes; recording survives process kill and camera
@@ -635,7 +636,7 @@ provider = "auto"
 
 [detection]
 enabled = true
-model = "ssd_mobilenet_v2"   # license-audited model id
+model = "nanodet_plus_m_1_5x_416"   # audited Apache-2.0 OpenCV Zoo default (3.1)
 objects = ["person", "car", "truck", "bicycle"]
 person_gate_faces = true
 min_score = 0.5
@@ -785,6 +786,11 @@ First 30/60/90 days:
 
 ## 13. Implementation checkpoint v3.0.0 (25 December 2026)
 
+> Sections 13.1-13.4 are the historical v3.0.0 checkpoint retained for audit
+> trail. Their gap columns and "next steps" are superseded by section 13.5
+> (v3.1.0 software completion) and 13.6 (final review re-validation); do not
+> read 13.2-13.4 as the current product status.
+
 ### 13.1 Verification snapshot
 
 - Full local test suite: **688 passed, 3 skipped** (POSIX-only file-mode tests
@@ -844,7 +850,7 @@ First 30/60/90 days:
   Alembic not promoted to runtime migrations).
 - T1-T4 scale targets: **not verified**.
 
-### 13.4 Next steps before claiming full competitiveness
+### 13.4 Next steps before claiming full competitiveness (historical v3.0.0 list; superseded by 13.5/13.6)
 
 1. Run CI/Docker/installer matrices on real Windows/Linux/arm64 runners and
    publish v3.0 benchmark JSON (including optional GPU provider matrix).
@@ -957,3 +963,105 @@ liveness model weights (P1), and legal-counsel review of compliance/model
 terms. Local Docker Desktop and CI Docker are now verified; an arm64 Docker
 image build remains if that distribution claim is needed. Keep the
 market-parity claim qualified until those published results exist.
+
+### 13.6 Final review and re-validation (25 December 2026, v3.1.0)
+
+Final documentation, security and performance/optimization pass after 13.5:
+
+- **ChokePoint re-run** with the default `buffalo_s` pack and dlib CNN (models
+  fetched to a temporary directory) reproduced the published numbers: P1E
+  InsightFace 298/300 embeddings, 100% top-1, EER 1.17% @ 1.06; P1L holdout
+  300/300, 100% top-1, EER 0% @ 0.99; held-out video 155/155 known correct,
+  0/145 unknown as known (9 uncertain), 0/63 live unknowns as known, 10
+  zero-drop / 12 <=1% drop streams at 5 FPS (13.9 ms mean / 17.3 ms p95).
+  See [benchmarks.md](benchmarks.md) for the full re-validation block and the
+  honest dlib comparison (known 123/155 correct, 10/145 unknown as known).
+- **Security review fixes** (details in [security-review.md](security-review.md)):
+  channel vault references are now channel-scoped so a channel cannot resolve
+  camera credentials or the embedding key; notification `Cookie` headers and
+  profile-scoped channel secrets are masked/vaulted; config GET/TOML rendering
+  no longer mutates the vault; SecretStore operations are locked; login limiter
+  no longer resets all counters under >2048 usernames and caps scrypt password
+  input; notification redirects reject HTTPS downgrade/cross-origin and strip
+  no credentials; setup loopback mode refuses proxy headers/trust_proxy and
+  requires `api.setup_token` behind proxies; HTTP rejects `Transfer-Encoding`,
+  closes connections on framing/body errors, adds timeouts and a 256-worker
+  cap, hides Python version header, and sets Secure cookies/HSTS behind TLS;
+  backup validation requires core tables/schema version and snapshot pruning
+  is confined to the snapshots root; ONVIF/camera-test/backup-download actions
+  are audited; last-admin invariant is enforced inside the DB transaction;
+  scoped API keys cannot escalate auth/API config, create keys or manage
+  admins; model verification refuses unpinned entries and model downloads
+  reject non-HTTPS redirects; CLI config set/unset routes through vault-aware
+  save and redaction covers JSON-quoted secrets.
+- **Performance/optimization review fixes** (details in
+  [performance-review.md](performance-review.md)): clip redaction uses a
+  separate lazy offline backend (with fast mosaic fallback) and bounded
+  concurrency, releases both capture/writer on error and no longer does
+  full-frame Gaussian blur per frame; recording interval queries gained a
+  `(camera_id, end_ts, start_ts)` index; storage cleanup streams orphan sync,
+  caches per-camera retention, and batches quota/free-space deletes with one
+  total-bytes computation; recording managers subscribe to bus activity only
+  for motion/event modes and unsubscribe on stop; SSE/HEAD subscriptions no
+  longer leak; MJPEG caches by frame identity and skips unchanged frames;
+  `/api/recordings` defaults to a bounded 500 newest segments; snapshots
+  stream from disk; static assets cache bytes/headers; capture passes OpenCV
+  timeout open parameters, closes failed sources, checks stop after read and
+  bounds `state_history`; quality gating skips Laplacian work for small/unsupported
+  faces.
+- **Documentation/version parity**: supported-version table, local-only/
+  network claims, example config face opt-in, packaging defaults
+  3.1.0, architecture (threads/processes/schema v6), platform/installer/
+  launchd notes, dependency/CI matrix docs, licence bundle (NanoDet notice +
+  7 model notices), issue templates, broken links (`docs/notifications.md`
+  added), and historical labels are aligned with the v3.1.0 code. CI now
+  builds linux/amd64 + linux/arm64 Docker images (buildx/QEMU), audits
+  minimum-constraint dependencies, and runs Linux arm64 in Debian 13/Ubuntu
+  24.04/26.04 containers.
+- **Test suites after fixes**: legacy Python 3.9.23 705 passed, 3 skipped;
+  clean Python 3.12 and 3.14 693 passed, 15 skipped each; license check 18
+  components/7 model notices; `pip-audit --strict` clean. 8-camera 60 s
+  synthetic soak re-run passed (208 segments, 0 gap, 0 errors, steady RSS
+  -1.12%).
+- **Local Docker not re-run in the final pass**: the Docker Desktop daemon on
+  this review host returned `Internal Server Error` on the named pipe
+  (`no connected NIC` in backend logs) even after restarts; the earlier
+  Docker 26.0.0 build/healthcheck evidence in 13.5 remains the last local
+  verification. The new buildx/QEMU amd64+arm64 build runs in CI.
+- **Remaining external gates are unchanged** from 13.5: certified T1/T2 1-hour
+  4MP runs, T3/T4 24-hour soaks on reference hardware, physical ONVIF/PTZ
+  hardware, macOS/CoreML/VideoToolbox and Linux/AMD ROCm hardware, Windows
+  clean-VM click-through/signing, optional liveness model weights (P1), and
+  legal-counsel review. These are verification gates, not hidden P0 software
+  work; the market-parity claim stays qualified until published.
+
+### 13.7 Release 3.2.0 (25 December 2026)
+
+Release scope: the final security/performance/documentation review fixes
+(13.6), usability guide (`docs/real-world-usage.md`), CLI setup data-dir/secret
+fix and next-step guidance, version/artifact sync, and the honest market-fit
+statement. Schema v6 and config schema 2 are unchanged, so upgrades are in
+place with pre-migration backups.
+
+- **Verification**: legacy Python 3.9.23 705 passed/3 skipped; clean Python
+  3.12 and 3.14 693 passed/15 skipped each; license check 18 components/7
+  model notices; SBOM regenerated; pip-audit clean; ChokePoint/held-out
+  numbers unchanged; 8-camera 60 s soak pass; headless setup→serve→login→pages→
+  add camera→record→clip export→backup→diagnostics end-to-end smoke pass.
+- **Windows artifacts** (clean Python 3.12.10, PyInstaller 6.22.3, PySide6
+  6.12.1, onnxruntime 1.32.0 CPU, OpenCV 4.11.0.86, cryptography 51.0.1):
+  bundle 348.9 MB; `Vigil-portable-3.2.0.zip` 133.6 MB SHA256
+  `3F0DA4546C2090770E8B6386092F499059674E329A83589BA3019886D85DA231`;
+  `Vigil-3.2.0-setup.exe` 88.7 MB SHA256
+  `E72644A3E6EA9060A69EB62AB335D0097E7B69881DD2931FEBF95D561C6D1DC8`;
+  `release_check.ps1` passed (unsigned, clean-VM click-through manual).
+- **Docker**: local daemon remained unreachable on this host (named-pipe
+  `Internal Server Error` / backend `no connected NIC`), so local image build
+  was not re-run; CI builds linux/amd64 + linux/arm64 via buildx/QEMU.
+- **Honest fit**: see [real-world-usage.md](real-world-usage.md) — good fit
+  for home lab/small local sites (1–16 cameras) with appropriate hardware,
+  calibration and pilot; conditional for small office/clinic/retail with
+  caveats; poor fit for multi-site/enterprise/64+ certified scale, forensic
+  chain-of-custody, and any claim requiring liveness/2FA/physical ONVIF/24h
+  reference-hardware certification. External verification gates remain those
+  in 13.5/13.6.
