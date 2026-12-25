@@ -1,5 +1,67 @@
 # Changelog
 
+## 3.3.1 (2026-12-25)
+
+Polish and release-blocker fix release on top of 3.3.0. No schema or config
+migration changes (config schema 2, SQLite v7).
+
+### Fixed
+
+- **Desktop first run:** launching `Vigil.exe` without an admin opens a Qt
+  first-run wizard (username/password, local Web UI on, continuous recording
+  on, biometric face recognition off unless explicitly opted in) and saves the
+  config. No CLI setup is required for the packaged desktop app.
+- **Web launch is obvious:** desktop top bar **Open Web UI** button
+  (`Vigil.exe --web` opens the browser after startup) and installer Start-menu
+  shortcut `Vigil (Web UI + Desktop)`. The embedded web server keeps serving
+  while the app runs in the tray.
+- **Setup password input:** interactive `vigil-cli setup` now uses a custom
+  masked prompt that prints `*` for each typed character on Windows consoles
+  (backspace/Ctrl+C handled) with a non-TTY stdin fallback; `--password` and
+  `--non-interactive` remain supported.
+- **Desktop visual design:** Frigate-style slim icon rail, top bar, rounded
+  cards/inputs/tables, updated Live video tiles with rounded clipping and pill
+  overlays, Events snapshot-card gallery with Alerts/Detections/Motion metric
+  pills (hidden accessible table preserved), keeping the existing palette.
+- **go2rtc/WebRTC:** `/restream/<camera>/...` now tunnels WebSocket upgrades
+  (real `101 Switching Protocols` and signaling relay) instead of returning
+  501, with same-origin checks and cookie/hop-header stripping. Real go2rtc
+  v1.11.0 was fetched, its `/stream.html` loaded through Vigil, and
+  `/restream/front/api/ws?src=front` relayed signaling JSON. Fixed
+  `scripts/fetch_go2rtc.py` to extract the actual
+  `go2rtc_windows_amd64.exe` archive member. When `restream.public_host` is
+  set, generated go2rtc config binds WebRTC media on `0.0.0.0:<port>` and adds
+  an ICE candidate; API/RTSP remain loopback-only.
+- **Pillow advisory:** PyInstaller now excludes `PIL`; the shipped bundle has
+  no Pillow files and `release_check.ps1` enforces it. Full developer
+  environments with optional `insightface` still report Pillow 13.0.0
+  `CVE-2026-137940` (no fixed release); the artifact is not exposed to it.
+- **dlib:** dlib 20.0.1 built/installed locally (CPU-only) and is collected in
+  the Windows bundle; previously skipped dlib tests now run locally.
+- **CI failures:** platform-aware FFmpeg test paths, tomlkit 0.12 config
+  delete/empty-array/None handling, `tests/gui` collection ignored cleanly
+  without PySide6 for browser-only jobs, and `onnx` added to the `dev` extra
+  for synthetic provider smoke. Added regression tests for all of these.
+
+### Verification
+
+- Full environment `pytest -q`: **786 passed, 4 skipped** (1 no-CUDA HOG probe
+  + 3 POSIX file-mode tests; dlib installed).
+- License check **22 components / 7 model notices**; SBOM regenerated; JS
+  syntax checks pass.
+- Frozen bundle **578.2 MB** with CPU dlib, PyAV, ONNX Runtime, InsightFace,
+  pywin32, **no PIL**, **0** `.onnx`/`.dat`; frozen GUI served `/api/health`
+  `3.3.1` + login 200; `release_check.ps1` passed all checks.
+- Portable `Vigil-portable-3.3.1.zip` 247.9 MB SHA256
+  `C2CAB7A433330FFD6EC5DDC3A3E17D8F0C5D6F9CA005E5D9C21DAFB45BADACDA`;
+  installer `Vigil-3.3.1-setup.exe` 174.9 MB SHA256
+  `EE5DBEA00A4F1FF2F3699012EEE41AE04B1AF6511EA7CCAECF01CD68828410CF`;
+  source zip generated from annotated `v3.3.1` tag + SBOM attached.
+- Remaining external gates unchanged: T1-T4 reference-hardware soaks, physical
+  ONVIF/PTZ/hardware decode, validated liveness model, signed clean-VM
+  installer/service boot, local Docker daemon unavailable (CI buildx covers),
+  legal review.
+
 ## 3.3.0 (2026-12-25)
 
 "Batteries-included NVR" release delivering the locally-actionable v3.3-v3.6

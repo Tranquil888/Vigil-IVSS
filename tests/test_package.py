@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_version_is_exposed():
-    assert vigil.__version__ == "3.3.0"
+    assert vigil.__version__ == "3.3.1"
 
 
 def test_release_version_is_synced_across_metadata_and_packaging():

@@ -29,6 +29,8 @@ Check "PyAV media package" (Test-Path $avDir) $(if (Test-Path $avDir) { $avDir }
 Check "ONNX Runtime package" ($null -ne $onnxRuntime) $(if ($onnxRuntime) { $onnxRuntime.Name } else { "missing (onnx extra was not in the build environment)" })
 $weights = Get-ChildItem $bundle -Recurse -File -Include *.onnx,*.dat -ErrorAction SilentlyContinue | Select-Object -First 5
 Check "no bundled model weights" ($null -eq $weights) $(if ($weights) { ($weights | ForEach-Object { $_.Name }) -join ", " } else { "none" })
+$pillow = Get-ChildItem (Join-Path $bundle "_internal") -Filter "PIL" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+Check "no bundled Pillow (CVE-2026-137940)" ($null -eq $pillow) $(if ($pillow) { $pillow.FullName } else { "none" })
 if (-not (Test-Path $exe)) {
     Write-Host "Build the bundle first: .\scripts\build_cpu.ps1"
     exit 1

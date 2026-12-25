@@ -1,12 +1,12 @@
 # Developer guide and continuation runbook
 
-This is the working guide for developers continuing Vigil after v3.3.0. It
+This is the working guide for developers continuing Vigil after v3.3.1. It
 records how the code is laid out, which invariants must not regress, how to
 reproduce the verification matrix, how to run the remaining T1-T4 / physical
 hardware gates, and what is still open. User-facing install instructions remain
 in [README](../README.MD), [linux-server.md](linux-server.md), and
 [platforms.md](platforms.md). The v3.3-v3.6 competitive backlog was consolidated
-into v3.3.0; external evidence gates remain in section 8.
+into the 3.3 line; external evidence gates remain in section 8.
 
 ## 1. Supported development environments
 
@@ -18,21 +18,23 @@ into v3.3.0; external evidence gates remain in section 8.
   a supported runtime; it exists for local GPU/dlib tests and is source
   compatible enough to run the suite. Clean Python 3.12/3.14 runs are the
   supported check.
-- Current local baseline evidence (25 Dec 2026, v3.3.0): full Windows Python
+- Current local baseline evidence (25 Dec 2026, v3.3.1): full Windows Python
   3.12.10 env with
-  `.[dev,record,onnx,mqtt,gui,insightface,browsertest,winservice]` ->
-  **769 passed, 8 skipped** (PySide6 6.12.1, PyAV 19.1.0, onnxruntime 1.32.0,
-  InsightFace 2.2, OpenCV 5.1.0.95, cryptography 51.0.1, pywin32 312,
-  Playwright 1.66.1); dlib absent so optional dlib tests skip cleanly. Includes
-  Playwright browser E2E and canvas rule-editor tests. The full face-capable
-  environment's `pip-audit` reports Pillow 13.0.0 `CVE-2026-137940` (no fixed
-  release yet; optional InsightFace/scikit-image chain).
+  `.[dev,record,onnx,mqtt,gui,insightface,browsertest,winservice]` plus locally
+  built CPU dlib 20.0.1 -> **786 passed, 4 skipped** (PySide6 6.12.1, PyAV
+  19.1.0, onnxruntime 1.32.0, InsightFace 2.2, OpenCV 5.1.0.95, cryptography
+  51.0.1, pywin32 312, Playwright 1.66.1); skips are 1 no-CUDA HOG probe + 3
+  POSIX file-mode checks. Includes Playwright browser E2E, desktop first-run
+  dialog/shell/gallery tests and real-go2rtc WebSocket proxy verification.
+  The full developer environment's `pip-audit` reports Pillow 13.0.0
+  `CVE-2026-137940` (no fixed release; optional InsightFace/scikit-image
+  chain); the shipped bundle excludes `PIL` and `release_check.ps1` enforces it.
 - Prior v3.2.0 baseline evidence (25 Dec 2026): legacy Python 3.9.23 env
   **705 passed, 3 skipped** (POSIX-only permission tests); clean Python
   3.12.10 and 3.14.0 venvs **693 passed, 15 skipped** each (optional
   dlib/InsightFace model tests skipped when absent; paho-mqtt installed for the
   real localhost MQTT socket test). The Python 3.9/3.14 matrix was not re-run
-  for v3.3.0 locally; CI covers 3.12-3.14.
+  for v3.3.x locally; CI covers 3.12-3.14.
 
 ### Clean venv setup
 
@@ -89,7 +91,7 @@ downloaded weights/datasets and are ignored by Git; leave them untracked.
 | Configuration | `src/vigil/config/models.py`, `loader.py`, `config.example.toml` | Pydantic schema v2, profiles/schedules, per-camera overrides, vault-aware save, includes/env overrides. |
 | Video/capture | `video/source.py`, `capture.py`, `decode.py`, `manager.py` | Capture publishes to one-slot `LatestFrame`; hardware decode is an OpenCV open parameter with honest status; local-file recording is paced with FFmpeg `-re`. |
 | Recording/clips | `video/recording.py`, `video/clips.py`, `storage/recordings.py`, `storage/schema.py` | FFmpeg stream-copy first, PyAV next, OpenCV re-encode fallback; segment end uses mtime; force-finalize waits for killed FFmpeg. |
-| Restream | `video/restream.py` | Optional loopback-only go2rtc sidecar; MJPEG remains the fallback; private YAML/config cleanup and process reaping. |
+| Restream | `video/restream.py`, `web/restream_proxy.py` | Optional go2rtc sidecar; API/RTSP loopback-only; HTTP + WebSocket signaling relayed by authenticated same-origin proxy; MJPEG fallback; WebRTC media listener/candidate only external when `public_host` set; private config cleanup/process reaping. |
 | Analysis | `analysis/pipeline.py`, `backend.py`, `insightface_backend.py`, `objects.py`, `liveness.py`, `motion.py`, `ort_runtime.py` | Model calls stay in inference workers; provider selection reports actual fallback; NanoDet handles ONNX Runtime 6-output order and strides 8/16/32/64. |
 | Storage | `storage/db.py`, `schema.py` (schema v7 with TOTP columns/recovery codes), `writer.py`, `reader.py`, `auth.py`, `audit.py`, `roles.py`, `clusters.py`, `snapshots.py` | Single DB writer for events/notifications; readers are read-only; DB writer batches/dedupes; private pre-migration backups. |
 | Web/API | `web/server.py`, `web/ui.py`, `web/static/*` | Stdlib threaded server, auth/CSRF/RBAC/audit, PWA, live MJPEG, timeline/scrub, events/people/cameras/settings/backups/diagnostics. |
@@ -131,8 +133,10 @@ Preserve these in every change; tests guard most of them:
    re-encoding; no GPL FFmpeg/libx264 packaging.
 9. **Schema changes** must upgrade in place with a private pre-migration backup;
    staged backup restores apply on next startup before any DB connection.
-10. **Loopback-only sidecars**: go2rtc binds loopback only and is never a
-    dependency for MJPEG live view.
+10. **Loopback-only sidecars**: go2rtc API/RTSP bind loopback only and its
+    HTTP/WebSocket signaling is relayed by Vigil's authenticated proxy; only
+    the WebRTC media listener becomes external when `restream.public_host` is
+    explicitly configured. It is never a dependency for MJPEG live view.
 
 Key enforcement tests: `tests/test_latency_invariant.py`,
 `tests/e2e/test_latency.py`, `tests/e2e/test_display.py`,
@@ -259,7 +263,7 @@ docker inspect --format 'user={{.Config.User}} health={{.State.Health.Status}}' 
 docker rm -f vigil-local-smoke
 ```
 
-Instance Health: `{"ok":true,"version":"3.3.0"}` (or the installed version);
+Instance Health: `{"ok":true,"version":"3.3.1"}` (or the installed version);
 container user is `vigil` (`uid=10001`). Do not leave smoke containers running.
 
 If Docker Desktop's WSL backend is unhealthy, capture the exact error before
@@ -287,35 +291,36 @@ is amd64 unless an arm64 runner was used.
   `CHANGELOG.md`, `packaging/vigil.iss`, `scripts/build_portable.ps1`,
   `scripts/build_installer.ps1`, `docs/packaging.md` defaults, `docs/`.
   Current version floor is Python 3.12+.
-- Windows artifacts (verified v3.3.0):
+- Windows artifacts (verified v3.3.1):
   - clean Python 3.12 venv
     `pip install -e ".[dev,record,onnx,mqtt,gui,insightface,browsertest,winservice]"`
-    (no dlib/CUDA DLLs); `scripts/build_cpu.ps1 -Clean -Python <venv python>`;
-  - `scripts/build_portable.ps1 -Version 3.3.0 -Force` ->
-    `dist\Vigil-portable-3.3.0.zip` (252.8 MB, SHA256
-    `D9BD78BBF2C3E00C80B25ABF8BB430C43613365CB80BB90DBE6B6E98433A3250`) + `.sha256`;
+    plus locally built CPU `dlib==20.0.1`; `scripts/build_cpu.ps1 -Clean -Python <venv python>`;
+  - `scripts/build_portable.ps1 -Version 3.3.1 -Force` ->
+    `dist\Vigil-portable-3.3.1.zip` (247.9 MB, SHA256
+    `C2CAB7A433330FFD6EC5DDC3A3E17D8F0C5D6F9CA005E5D9C21DAFB45BADACDA`) + `.sha256`;
   - Inno Setup 6 (`C:\Users\<user>\AppData\Local\Programs\Inno Setup 6\ISCC.exe`):
-    `scripts/build_installer.ps1 -Version 3.3.0` ->
-    `dist\installer\Vigil-3.3.0-setup.exe` (177.6 MB, SHA256
-    `6ABD0EEBAFE5E0DBE19857EF09CEE356328ACAB70E77B168F3DA89195751A304`) + `.sha256`;
+    `scripts/build_installer.ps1 -Version 3.3.1` ->
+    `dist\installer\Vigil-3.3.1-setup.exe` (174.9 MB, SHA256
+    `EE5DBEA00A4F1FF2F3699012EEE41AE04B1AF6511EA7CCAECF01CD68828410CF`) + `.sha256`;
   - `scripts/release_check.ps1 -BundlePath dist\Vigil -Seconds 8` must pass
-    executable/CLI/PyAV/ONNX/weights/size/zip/installer/start/stderr/log checks
-    (the ONNX check searches recursively under `_internal`).
-  - Bundle `dist\Vigil` was 584.4 MB with `Vigil.exe`/`vigil-cli.exe`, PyAV,
-    ONNX Runtime, InsightFace and pywin32 packages and 0 `.onnx`/`.dat`; the
-    face-capable environment's `pip-audit` reports Pillow 13.0.0
+    executable/CLI/PyAV/ONNX/no-weights/no-Pillow/size/zip/installer/start/
+    stderr/log checks (the ONNX check searches recursively under `_internal`).
+  - Bundle `dist\Vigil` was 578.2 MB with `Vigil.exe`/`vigil-cli.exe`, PyAV,
+    ONNX Runtime, InsightFace, CPU dlib 20.0.1 and pywin32 packages and
+    0 `.onnx`/`.dat`; `PIL` is explicitly excluded (no Pillow in the artifact).
+    The full developer environment's `pip-audit` still reports Pillow 13.0.0
     `CVE-2026-137940` (optional InsightFace/scikit-image chain, no fixed release).
-  - Bundles built without dlib/CUDA DLLs are CPU/motion/ONNX; never add model
+  - Bundles built without CUDA DLLs are CPU/motion/ONNX; never add model
     weights or NVIDIA DLLs automatically. `VIGIL_BUNDLE_CUDA=1` requires
     NVIDIA-signed DLLs and legal redistribution clearance.
-  - Historical v3.2.0 artifact hashes are kept in `docs/packaging.md`.
+  - Historical v3.3.0/v3.2.0 artifact hashes are kept in `docs/packaging.md`.
 - Release flow: commit -> push branch/master -> wait for all CI jobs green ->
-  annotated tag (`v3.3.0` points at the release commit; verify with
-  `git rev-parse v3.3.0`) -> force/push only when updating a release
+  annotated tag (`v3.3.1` points at the release commit; verify with
+  `git rev-parse v3.3.1`) -> force/push only when updating a release
   intentionally -> GitHub release with source zip/portable/installer/`.sha256`/
   SBOM assets. The release notes must keep the non-claims list below. The
-  v3.4-v3.6 roadmap slices are documented as delivered in 3.3.0, not separate
-  releases.
+  v3.4-v3.6 roadmap slices are documented as delivered in the 3.3 line, not
+  separate releases.
 
 ### Browser E2E and visual feedback
 
@@ -367,7 +372,7 @@ until the raw report/artifact exists.
      VideoToolbox decode on macOS; ROCm on Linux/AMD. CPU/CUDA/DirectML/
      OpenVINO-CPU already pass; CoreML/ROCm are untested on this host.
 6. **Windows clean-VM installer and signing**
-   - Install `Vigil-3.3.0-setup.exe` in a clean VM, verify startup/health/
+   - Install `Vigil-3.3.1-setup.exe` in a clean VM, verify startup/health/
      uninstall plus optional service boot (`winservice` extra),
      then pursue code signing/SignPath. Current installer is unsigned;
      `release_check.ps1` passed locally.

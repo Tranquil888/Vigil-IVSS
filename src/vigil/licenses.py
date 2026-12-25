@@ -209,6 +209,15 @@ _COMPONENTS: List[Dict[str, Any]] = [
         optional=True,
     ),
     _component(
+        "onnx",
+        "Apache-2.0",
+        "https://github.com/onnx/onnx",
+        "Synthetic ONNX graph generation for provider smoke tests (development extra)",
+        requirement=">=1.16",
+        distribution="development extra only",
+        optional=True,
+    ),
+    _component(
         "paho-mqtt",
         "EPL-2.0 OR Apache-2.0",
         "https://github.com/eclipse-paho/paho.mqtt.python",

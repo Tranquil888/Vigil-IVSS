@@ -1,7 +1,8 @@
 # Vigil competitive plan: open-source NVR and PC-based NVR scale
 
-Status: v3.2.0 security-hardened release (25 December 2026), built on the
-v3.1.0 P0 software feature completion update.
+Status: v3.3.1 desktop/web polish, security and release-hardening patch
+(25 December 2026) on top of the 3.3.0 "batteries-included NVR" release and
+the v3.1.0 P0 software feature completion update.
 Section 13.5 records the completed P0 software items and the verification
 evidence available in this environment, including CI Docker build/healthcheck
 and built Windows bundle/portable/installer artifacts. Certified 1-hour 4MP
@@ -1110,3 +1111,34 @@ backlog into the "batteries-included NVR" release.
   E2E (host trust-store SSL error here), and legal/counsel review. See
   [releases/3.3.0.md](releases/3.3.0.md) and
   [capability-matrix.md](capability-matrix.md).
+
+### 13.9 Release 3.3.1 (25 December 2026)
+
+Patch release addressing the 3.3.0 review feedback:
+
+- **Desktop/out-of-box:** first-run wizard in the Qt app, masked `*` password
+  prompt for CLI setup, Frigate-style desktop shell (slim icon rail, top bar,
+  rounded cards, Live tile pill overlays, Events snapshot gallery with metric
+  pills), top-bar Open Web UI button and installer `Vigil (Web UI + Desktop)`
+  Start-menu shortcut (`Vigil.exe --web`).
+- **go2rtc/WebRTC:** authenticated proxy now tunnels WebSocket upgrades; real
+  go2rtc v1.11.0 stream page and `/api/ws` signaling verified through Vigil
+  (101 + JSON). Fetch script fixed to extract `go2rtc_windows_amd64.exe`;
+  `restream.public_host` configures external WebRTC listen/candidate.
+- **Security/packaging:** PyInstaller excludes `PIL` (no Pillow in release
+  artifact; CVE-2026-137940 remains only in optional developer InsightFace
+  env); CPU dlib 20.0.1 installed/bundled; license check 22 components / 7
+  model notices.
+- **CI:** fixed platform FFmpeg test paths, tomlkit 0.12 empty/None config
+  saves, tests/gui collection without PySide6, and provider-smoke `onnx` dev
+  dependency.
+- **Verification:** 786 passed, 4 skipped (dlib installed); frozen GUI health/
+  login verified; real go2rtc WebSocket relay verified; `release_check.ps1`
+  all checks including no bundled Pillow. Artifacts: bundle 578.2 MB;
+  portable 247.9 MB SHA256
+  `C2CAB7A433330FFD6EC5DDC3A3E17D8F0C5D6F9CA005E5D9C21DAFB45BADACDA`;
+  installer 174.9 MB SHA256
+  `EE5DBEA00A4F1FF2F3699012EEE41AE04B1AF6511EA7CCAECF01CD68828410CF`.
+- External gates remain: T1-T4 reference-hardware certifications, physical
+  multi-vendor ONVIF/PTZ and hardware decode, validated liveness model,
+  signed/clean-VM service boot, local Docker host, legal review.

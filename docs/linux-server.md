@@ -6,9 +6,9 @@ used as in the desktop application; only the host changes. The CLI manages
 configuration validation, encrypted camera secrets, people, events, and the
 service lifecycle.
 
-## Compatibility (25 December 2026, Vigil 3.3.0)
+## Compatibility (25 December 2026, Vigil 3.3.1)
 
-Vigil 3.3.0 requires Python 3.12-3.14. The native systemd installer selects
+Vigil 3.3.1 requires Python 3.12-3.14. The native systemd installer selects
 `python3.14`/`python3.13`/`python3.12` when available and refuses an older
 interpreter with a clear message; the Docker image always ships Python 3.12
 regardless of host distribution.
@@ -280,8 +280,9 @@ python scripts/fetch_go2rtc.py --dest bin --platform linux --accept-license
 ```
 
 Set `[restream] enabled = true` and `binary = "/opt/vigil/bin/go2rtc"`.
-go2rtc binds loopback only. Remote browsers open Vigil's authenticated
-same-origin `/restream/<camera>/stream.html`, which the HTTP proxy relays to
-loopback go2rtc; MJPEG remains the fallback. WebSocket upgrade requests return
-501 from the stdlib proxy, so direct WebRTC/MSE signaling needs an HTTPS
-reverse proxy to go2rtc plus reachable WebRTC media ports.
+go2rtc API/RTSP bind loopback only. Remote browsers open Vigil's authenticated
+same-origin `/restream/<camera>/stream.html`, which relays HTTP and WebSocket
+signaling (`api/ws`) to loopback go2rtc; MJPEG remains the fallback. WebRTC
+media also needs UDP/TCP `webrtc_port` reachable between browser and server:
+set `restream.public_host` to bind the go2rtc WebRTC listener externally and
+advertise that host as an ICE candidate, or port-forward the WebRTC port.

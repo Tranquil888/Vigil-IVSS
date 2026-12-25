@@ -188,7 +188,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "legacy", "tests"],
+    excludes=["tkinter", "legacy", "tests", "PIL"],
     noarchive=False,
 )
 
@@ -220,7 +220,7 @@ cli_a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "legacy", "tests", "PySide6", "shiboken6"],
+    excludes=["tkinter", "legacy", "tests", "PIL", "PySide6", "shiboken6"],
     noarchive=False,
 )
 cli_a.binaries = [entry for entry in cli_a.binaries if not is_conda_icu(entry)]

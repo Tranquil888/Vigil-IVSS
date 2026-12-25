@@ -37,6 +37,7 @@ def test_key_docs_links_resolve_and_stale_claims_are_gone():
         ROOT / "docs" / "security-review.md",
         ROOT / "docs" / "architecture.md",
         ROOT / "docs" / "development.md",
+        ROOT / "docs" / "releases" / "3.3.1.md",
         ROOT / "docs" / "releases" / "3.3.0.md",
         ROOT / "docs" / "releases" / "3.4.0.md",
         ROOT / "docs" / "releases" / "3.5.0.md",

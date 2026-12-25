@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vigil"
-version = "3.3.0"
+version = "3.3.1"
 description = "Local-first NVR and calibrated face recognition with a non-blocking display"
 readme = "README.MD"
 requires-python = ">=3.12"
@@ -50,6 +50,7 @@ dev = [
     "alembic>=1.13",
     "pip-audit>=2.7",
     "cyclonedx-bom>=4",
+    "onnx>=1.16",
 ]
 browsertest = ["playwright>=1.40"]
 

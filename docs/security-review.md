@@ -1,4 +1,4 @@
-# Security review — Vigil 3.1.0–3.3.0 (25 December 2026)
+# Security review — Vigil 3.1.0–3.3.1 (25 December 2026)
 
 Scope: local web/API server, auth/RBAC/CSRF/session code, secret vault and
 config handling, notifications/SSRF/redirects, ONVIF client, recording/clip
@@ -30,7 +30,7 @@ through config/API/logs to lower-privileged roles or arbitrary destinations.
 | Low | CLI `config set/unset` wrote raw TOML without vaulting secrets; setup backup/export files could be briefly permissive; JSON-quoted secrets were not redacted. | CLI set/unset validate then `save_config` with a SecretStore (and `save_config` always vaults channel/camera secrets); setup backup and person export use private temp files+replace; redaction handles JSON `"password": "..."` forms. |
 | Informational | `/api/health` returns version unauthenticated; TLS-behind-proxy cookies lacked `Secure`; audit gaps on ONVIF/camera-test/backup download; sensitive local config/avatar paths in API. | Kept health minimal for container probes; `Secure` cookies derive from `X-Forwarded-Proto: https` when `trust_proxy` is enabled and HSTS is sent with TLS; ONVIF discover/profiles, camera test and backup download now audit; local path exposure remains a documented low-risk tradeoff for operator views. |
 
-## 3.3.0 additions reviewed
+## 3.3.0/3.3.1 additions reviewed
 
 - **TOTP/2FA:** RFC 6238 SHA1/30 s/6-digit codes with +/-1 step window,
   monotonic per-user `totp_last_step` replay prevention, encrypted secret at
@@ -46,17 +46,20 @@ through config/API/logs to lower-privileged roles or arbitrary destinations.
   `127.0.0.1:<restream.api_port>`; paths are decoded/checked twice for
   traversal/backslash/NUL/absolute URLs; blocked config/restart/exec/logs/
   discovery prefixes are refused; request/response headers are allowlisted,
-  cookies/hop headers/`Set-Cookie` are stripped; WebSocket upgrades return
-  `501`; upstream 5xx becomes `502`.
+  cookies/hop headers/`Set-Cookie` are stripped; WebSocket upgrades are
+  tunneled only after the same authentication/same-origin/path checks and
+  upstream cookies are not relayed; upstream 5xx becomes `502`.
 - **Zone/rule CRUD:** validates polygons (normalized coordinates, at least 3
   points, non-zero area, no self-intersection, unique names) and rules via
   `VigilConfig` before writing; preserves includes/profiles/schedules/secrets;
   requires CSRF plus `cameras.edit`/`settings.edit`; audits every mutation.
 - **Liveness honesty:** `validated: false` and optical-spoofing caveat are
   surfaced; no liveness model is registered or bundled.
-- **Dependency audit caveat:** full face-capable environment (optional
-  InsightFace/scikit-image chain) reports Pillow 13.0.0 `CVE-2026-137940` with
-  no fixed release available; no other advisories were reported. Core/default
+- **Dependency audit caveat:** full face-capable developer environment
+  (optional InsightFace/scikit-image chain) reports Pillow 13.0.0
+  `CVE-2026-137940` with no fixed release available; no other advisories were
+  reported. The shipped PyInstaller bundle excludes `PIL` (`release_check.ps1`
+  enforces its absence), so release artifacts do not carry Pillow. Core/default
   installs do not require Pillow.
 
 ## Verified safe controls (unchanged)
@@ -100,18 +103,19 @@ through config/API/logs to lower-privileged roles or arbitrary destinations.
   encrypted secret, single-use recovery codes) with an optional second login
   factor. SSO/OIDC and organization-wide enforced 2FA policy remain future
   work. Session TTL/lockout and API-key revocation cover the baseline.
-  `pip-audit --strict` for the v3.3.0 face-capable full environment reports
-  only Pillow 13.0.0 `CVE-2026-137940` (no fixed release; optional
-  InsightFace/scikit-image chain); core/default dependency installs do not
-  require Pillow.
+  `pip-audit --strict` for the v3.3.1 developer full environment reports only
+  Pillow 13.0.0 `CVE-2026-137940` (no fixed release; optional
+  InsightFace/scikit-image chain); the shipped Windows bundle excludes `PIL`
+  and core/default dependency installs do not require Pillow.
 - Non-loopback listeners validate the Host header against loopback names,
   literal IPs and `api.allowed_hosts` to blunt DNS rebinding; configure
   `allowed_hosts` for every reverse-proxy hostname.
-- The loopback go2rtc sidecar is reached only through Vigil's authenticated
+- The loopback go2rtc API/RTSP are reached only through Vigil's authenticated
   same-origin `/restream/<camera>/...` proxy; cookies and hop headers are
-  stripped. Stdlib HTTP proxy WebSocket upgrades return an explicit 501
-  rather than pretending MSE/WebRTC works; MJPEG is the fallback and direct
-  HTTPS reverse proxy to go2rtc is required for WebSocket signaling.
+  stripped and the raw WebSocket relay is established only after the same
+  checks. When `restream.public_host` is configured, only the WebRTC media
+  listener is external (UDP/TCP `webrtc_port`); keep that port firewalled to
+  trusted networks and MJPEG remains the fallback.
 
 ## Verification
 

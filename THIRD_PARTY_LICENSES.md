@@ -49,6 +49,7 @@ SOFTWARE.
 | InsightFace | MIT code; pretrained model packs are non-commercial research only | optional insightface extra; no weights bundled | https://github.com/deepinsight/insightface |
 | onnxruntime | MIT | optional insightface/onnx extra | https://github.com/microsoft/onnxruntime |
 | paho-mqtt | EPL-2.0 OR Apache-2.0 | optional mqtt extra | https://github.com/eclipse-paho/paho.mqtt.python |
+| onnx | Apache-2.0 | development extra only (synthetic provider smoke graphs; never bundled at runtime) | https://github.com/onnx/onnx |
 | pywin32 | PSF-2.0 | optional winservice extra on Windows | https://github.com/mhammond/pywin32 |
 | go2rtc | MIT | optional user-run fetch; binary not bundled by default | https://github.com/AlexxIT/go2rtc |
 | playwright | Apache-2.0 | optional browsertest extra; never bundled at runtime | https://github.com/microsoft/playwright-python |

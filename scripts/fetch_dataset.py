@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional
 
 CHUNK_SIZE = 1 << 20
-USER_AGENT = "Vigil-dataset-fetch/3.3.0"
+USER_AGENT = "Vigil-dataset-fetch/3.3.1"
 
 
 class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):

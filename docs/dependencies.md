@@ -26,7 +26,7 @@ is missing; they never crash the process and never silently claim a provider.
 | `insightface` | `insightface>=0.7.3,<3`, `onnxruntime>=1.16` | Optional SCRFD/ArcFace backend. Model weights are user-fetched and non-commercial research only. |
 | `onnx` | `onnxruntime>=1.16` | Optional object/liveness model inference. Provider-specific wheels: `onnxruntime-gpu` (CUDA), `onnxruntime-openvino` + `openvino` (OpenVINO; native libs auto-discovered on Windows), `onnxruntime-directml` (DirectML). |
 | `mqtt` | `paho-mqtt>=2.0` | Optional MQTT/Home Assistant notification channel; missing package reports unavailable with a clear reason. |
-| `dev` | pytest, pytest-cov, pyinstaller, alembic, pip-audit, cyclonedx-bom | Development/packaging only, never bundled. |
+| `dev` | pytest, pytest-cov, pyinstaller, alembic, pip-audit, cyclonedx-bom, onnx | Development/packaging only, never bundled at runtime (onnx builds synthetic provider-smoke graphs). |
 | `winservice` | `pywin32>=306` (Windows only) | Optional Windows service wrapper (`vigil service ...`); reverse-engineer/pywin32 PSF-2.0. |
 | `browsertest` | `playwright>=1.40` | Development/test only: browser E2E and visual screenshots; never bundled at runtime. |
 
@@ -45,13 +45,16 @@ holds lower bounds for the CI matrix. CI exercises:
   fresh container records browser-playable H.264 stream copy, not `mp4v`.
 - `deploy/install_linux.sh` installs `ffmpeg` with its apt prerequisites and
   installs `.[record,onnx,mqtt]` in the service venv (plus the optional
-  `insightface` extra when its license is accepted). The Windows 3.3.0 release
-  bundle was built from `.[gui,dev,record,onnx,mqtt,insightface,winservice]`:
-  it ships PyAV, ONNX Runtime, the Python InsightFace package and pywin32
-  alongside `Vigil.exe`/`vigil-cli.exe`, with no model weights. The optional
-  InsightFace/scikit-image chain currently pulls Pillow 13.0.0, which
-  `pip-audit` flags as CVE-2026-137940 with no fixed release available; core
-  and default Docker/Linux extras do not require Pillow.
+  `insightface` extra when its license is accepted). The Windows 3.3.1 release
+  bundle was built from `.[dev,record,onnx,mqtt,gui,insightface,browsertest,winservice]`
+  plus locally built CPU `dlib==20.0.1`: it ships PyAV, ONNX Runtime, the Python
+  InsightFace package, CPU dlib and pywin32 alongside `Vigil.exe`/
+  `vigil-cli.exe`, with no model weights. The optional InsightFace/
+  scikit-image developer chain currently pulls Pillow 13.0.0, which
+  `pip-audit` flags as CVE-2026-137940 with no fixed release available; the
+  shipped PyInstaller bundle explicitly excludes `PIL` (enforced by
+  `release_check.ps1`), and core/default Docker/Linux extras do not require
+  Pillow.
 - Lower-bound `constraints/min.txt` job on Python 3.12; recommended
   `constraints/recommended.txt` on the Windows 3.12-3.14 matrix.
 - Optional InsightFace CPU smoke with the verified compact pack.

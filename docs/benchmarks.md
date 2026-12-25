@@ -240,6 +240,38 @@ Release checks on the released tree/artifacts:
   trust-store SSL error; CI workflows remain the build/provider verification
   path.
 
+## Release 3.3.1 verification (25 December 2026)
+
+- **Tests:** full env with CPU dlib 20.0.1 installed -> **786 passed,
+  4 skipped** (1 no-CUDA HOG probe + 3 POSIX mode tests). New tests cover the
+  desktop first-run dialog, masked password prompt, gallery cards, frozen/CLI
+  setup, WebSocket restream tunnel, real go2rtc archive member extraction,
+  Pillow exclusion and tomlkit 0.12 config clearing.
+- **Min-deps/tomlkit 0.12:** rules UI + media-stack tests pass with
+  tomlkit 0.12.0; empty rule deletion no longer hits `'Null' object has no
+  attribute '_trivia'` and cleared optional fields do not persist stale.
+- **Browser without Qt:** `pytest -m browser --collect-only` succeeds when
+  PySide6 is unavailable (tests/gui ignored cleanly).
+- **Frozen GUI:** `Vigil.exe` with an isolated setup config served
+  `/api/health` `{"ok":true,"version":"3.3.1"}` and `/login` 200; `doctor`
+  reports `dlib_hog` available with recognition disabled until models are
+  fetched; `release_check.ps1` passed every check including **no bundled
+  Pillow** (artifact excludes `PIL`).
+- **go2rtc/WebRTC:** real go2rtc v1.11.0 ran with a generated config; Vigil's
+  authenticated `/restream/front/stream.html` returned 200 and the relative
+  WebSocket signaling URL; `/restream/front/api/ws?src=front` returned
+  `101 Switching Protocols` and relayed a JSON signaling response. Fetch
+  script extraction fixed for `go2rtc_windows_amd64.exe` and verified against
+  the pinned archive hash.
+- **Artifacts:** bundle 578.2 MB (CPU dlib, no PIL, 0 weights), portable
+  247.9 MB SHA256
+  `C2CAB7A433330FFD6EC5DDC3A3E17D8F0C5D6F9CA005E5D9C21DAFB45BADACDA`,
+  installer 174.9 MB SHA256
+  `EE5DBEA00A4F1FF2F3699012EEE41AE04B1AF6511EA7CCAECF01CD68828410CF`.
+  License check 22 components / 7 model notices; SBOM regenerated. Full
+  developer env `pip-audit` still reports Pillow 13.0.0 CVE-2026-137940 only
+  (optional InsightFace chain; not present in bundle).
+
 ## Scale target status (honest)
 
 | Tier | Cameras | Status |

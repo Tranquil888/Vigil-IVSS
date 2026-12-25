@@ -5,7 +5,7 @@
 <p><strong>Local camera surveillance with face recognition that keeps the live view responsive.</strong></p>
 
 <p>
-  <img alt="Version 3.3.0" src="https://img.shields.io/badge/version-3.3.0-34D058?style=flat-square&labelColor=15181B">
+  <img alt="Version 3.3.1" src="https://img.shields.io/badge/version-3.3.1-34D058?style=flat-square&labelColor=15181B">
   <img alt="Python 3.12 to 3.14" src="https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-2E3337?style=flat-square&labelColor=15181B">
   <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2E3337?style=flat-square&labelColor=15181B">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-34D058?style=flat-square&labelColor=15181B"></a>
@@ -24,16 +24,23 @@
 
 Vigil watches cameras on one machine, recognizes people you have enrolled, records and plays back footage, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no cloud account, no telemetry and no cloud service; the only outbound network calls are explicit model downloads and notification channels you configure.
 
-Version 3.3.0 is the "batteries-included NVR" release. It ships a working
-default media/model stack across Docker, Linux and Windows builds, gated
-stream-copy motion/event recording, a redesigned sidebar/tabbed web UI with
-camera/people/users/settings/notifications/models/zones-rules flows,
-license-gated model fetching, authenticated same-origin restream proxy with
-MJPEG fallback, per-user TOTP/2FA with schema v7 pre-migration backup,
+Version 3.3.1 is the "batteries-included NVR" release, with a polished
+Frigate-style desktop app and web UI. On first launch the desktop app opens a
+first-run wizard (admin account, local Web UI on, recording on, face
+recognition off unless explicitly opted in) and provides an **Open Web UI**
+top-bar button plus a Start-menu `Vigil (Web UI + Desktop)` shortcut. The
+release ships a working default media/model stack across Docker, Linux and
+Windows builds, gated stream-copy motion/event recording, a redesigned
+sidebar/tabbed web UI with camera/people/users/settings/notifications/models/
+zones-rules flows, license-gated model fetching, authenticated same-origin
+restream with HTTP **and WebSocket** tunneling for go2rtc signaling and MJPEG
+fallback, per-user TOTP/2FA with schema v7 pre-migration backup,
 `api.allowed_hosts` hardening, FFmpeg hardware-decode source/probe, object
 tracking, ONVIF WS-Security, and Playwright browser E2E plus visual review.
-The 3.2.0 security/performance hardening and 3.1 NVR/API feature set remain.
-See [CHANGELOG.md](CHANGELOG.md), [docs/releases/3.3.0.md](docs/releases/3.3.0.md),
+The 3.3.1 Windows bundle ships CPU dlib and excludes the optional Pillow
+package (unfixed CVE-2026-137940) from the artifact. The 3.2.0
+security/performance hardening and 3.1 NVR/API feature set remain.
+See [CHANGELOG.md](CHANGELOG.md), [docs/releases/3.3.1.md](docs/releases/3.3.1.md),
 [docs/capability-matrix.md](docs/capability-matrix.md),
 [docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md)
 and the honest **remaining gaps / non-claims** in
@@ -41,7 +48,7 @@ and the honest **remaining gaps / non-claims** in
 
 ## Highlights
 
-- Live grid and single-camera views in Qt and a redesigned responsive web UI with sidebar navigation, gallery cards, timeline playback, cameras/people/users/settings/notifications/models/zones-rules pages and MJPEG live view.
+- Desktop and web UI with a Frigate-style slim icon rail, top bar, rounded snapshot/event cards, live tiles, playback timeline, zones/rules canvas editor, cameras/people/users/settings/notifications/models pages, first-run wizard, and one-click **Open Web UI** launch.
 - Independent per-camera recording workers (system FFmpeg stream copy, optional PyAV, honest OpenCV re-encode fallback), 10 s segments, continuous/motion/event retention days, disk quotas/free-space emergency deletion, clip export and face-blur redaction.
 - Motion-gated face detection with dlib CNN/HOG or optional InsightFace SCRFD, dlib ResNet or InsightFace ArcFace embeddings, tracklet voting, batch embedding, and unknown visitor grouping/review.
 - Optional license-gated ONNX object detection with person-gated faces and zone/enter/leave/loiter/line/count rules.
@@ -75,23 +82,42 @@ Settings edits the TOML configuration in place. Most changes apply without a res
 
 Requirements: Windows 10/11, or a headless Ubuntu 22.04/24.04/26.04 or Debian 12/13 server (x86_64 or arm64 Docker). Python **3.12, 3.13 or 3.14** (3.9/3.10 are no longer supported; 2.3.0 was the last release advertising 3.9). A webcam, RTSP/ONVIF stream, or video file. An NVIDIA GPU is optional.
 
-### Easiest start: headless web UI
+### Easiest start: Windows desktop app (includes web UI)
+
+1. Download and run `Vigil-3.3.1-setup.exe` from the release page (or extract
+   `Vigil-portable-3.3.1.zip` and run `Vigil\Vigil.exe`).
+2. On first launch, fill in the **Welcome to Vigil** dialog: choose the admin
+   password, leave "Start the local Web UI" and "Enable continuous recording"
+   checked, and leave biometric face recognition off unless you have a lawful
+   basis and models installed. Click **Start Vigil**.
+3. The desktop app opens in the Frigate-style shell. Use **Open Web UI** in the
+   top bar (or the Start-menu **Vigil (Web UI + Desktop)** shortcut) to open
+   `http://127.0.0.1:8080` in your browser. The desktop app keeps the web server
+   running; closing the app to the tray keeps both available.
+
+The installer is unsigned, so SmartScreen may warn. No model weights are
+bundled; fetch models later from **Models** or the CLI when you want face/object
+recognition. The desktop app also runs from source:
+
+```powershell
+.\scripts\setup_env.ps1
+.\.venv\Scripts\vigil-gui.exe
+```
+
+### Easiest start from source: headless web UI
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[gui,dev,record,onnx,mqtt]"
-.\.venv\Scripts\python.exe -m vigil.cli setup --config "$env:APPDATA\Vigil\config.toml"
+.\.venv\Scripts\python.exe -m vigil setup
 .\.venv\Scripts\vigil.exe serve --config "$env:APPDATA\Vigil\config.toml"
 ```
 
-`vigil setup` creates the administrator account, enables the local web server
-(loopback by default) and keeps biometric face recognition **off** unless you
-pass `--accept-face-biometrics` or answer yes explicitly. Open
-`http://127.0.0.1:8080` to add a camera, record, play back, review events and
-people, edit settings and export clips. `vigil serve` is Qt-free. The Qt
-desktop Settings page keeps the original eight sections; schema-v2 sections
-(API/auth/recording/hardware/notifications/rules/profiles) are edited in the
-web UI or TOML/`vigil config` (see [docs/platforms.md](docs/platforms.md)).
+`vigil setup` prompts for the admin password (stars are shown in the terminal;
+`--password` is available for automation), enables the local web server on
+loopback and keeps biometric face recognition **off** unless you explicitly
+opt in. Open `http://127.0.0.1:8080` to add a camera, record, play back, review
+events and people, edit settings and export clips. `vigil serve` is Qt-free.
 
 ### Desktop on Windows
 
@@ -100,9 +126,11 @@ web UI or TOML/`vigil config` (see [docs/platforms.md](docs/platforms.md)).
 .\.venv\Scripts\python.exe -m vigil.app
 ```
 
-The setup script creates `.venv`, installs the project with `gui` and `dev`
-extras, and downloads the dlib model files (5-point landmark preferred). Pass `-SkipModels` if you
-manage models yourself. To include the optional InsightFace backend and its
+The first launch opens the same first-run wizard as the packaged app; no CLI
+setup is required. The setup script creates `.venv`, installs the project with
+`gui` and `dev` extras, and downloads the dlib model files (5-point landmark
+preferred). Pass `-SkipModels` if you manage models yourself. To include the
+optional InsightFace backend and its
 `buffalo_s` pack, accept the non-commercial InsightFace model terms explicitly:
 
 ```powershell
@@ -166,7 +194,8 @@ Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move th
 ## Documentation
 
 - [Real-world usage](docs/real-world-usage.md): setup-to-exploitation playbooks, configuration/ops checklist, honest market-segment fit and pre-pilot acceptance.
-- [Release 3.3.0](docs/releases/3.3.0.md): batteries-included media/UI/security release, upgrades, artifacts and verification evidence.
+- [Release 3.3.1](docs/releases/3.3.1.md): desktop first-run/UI polish, WebSocket restream tunnel, Pillow removal, dlib/CI fixes and verification evidence.
+- [Release 3.3.0](docs/releases/3.3.0.md): historical batteries-included release notes and verification evidence.
 - [Capability matrix](docs/capability-matrix.md): what each install path ships and which external gates remain unverified.
 - [Release 3.2.0](docs/releases/3.2.0.md): historical release highlights and verification evidence.
 - [Architecture](docs/architecture.md): thread model, queues, database, and failure behavior.
@@ -209,8 +238,8 @@ Build a local bundle:
 
 ```powershell
 .\scripts\build_cpu.ps1
-.\scripts\build_portable.ps1 -Version 3.3.0
-.\scripts\build_installer.ps1 -Version 3.3.0
+.\scripts\build_portable.ps1 -Version 3.3.1
+.\scripts\build_installer.ps1 -Version 3.3.1
 .\scripts\release_check.ps1 -BundlePath dist\Vigil -Seconds 8
 ```
 

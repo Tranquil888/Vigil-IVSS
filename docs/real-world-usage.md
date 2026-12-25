@@ -1,4 +1,4 @@
-# Real-world usage: setup to exploitation (Vigil 3.3.0)
+# Real-world usage: setup to exploitation (Vigil 3.3.1)
 
 This guide is intentionally practical and honest. It walks a new operator from
 install/setup through configuration, camera onboarding, recording/playback,
@@ -16,25 +16,36 @@ See "Honest market fit" below before promising a deployment.
 
 | Path | Best for | Status / caveats |
 |---|---|---|
-| Windows desktop app (`vigil-gui`/bundle) | 1-8 camera home lab, small office; first-run setup + Settings GUI | Primary Windows path. Qt Settings edits the legacy 8 sections; schema-v2 sections are web/TOML. The 3.3.0 release bundle includes PyAV/ONNX Runtime/InsightFace Python packages but no weights; unsigned installer may trigger SmartScreen. |
-| Windows headless (`vigil serve`) | Mini-PC/server with browser-only operation | Same `AppContext`; no Qt needed. Install Python 3.12-3.14 with `.[record,onnx,mqtt]` plus optional `.[winservice]`; `vigil service install` (or the installer's opt-in service task) registers the Windows service. |
+| Windows desktop app (`vigil-gui`/bundle) | 1-8 camera home lab, small office; first-run setup + Settings GUI | Primary Windows path. Launch `Vigil.exe` (installer or portable) and complete the first-run wizard; no CLI step. The Frigate-style desktop shell has **Open Web UI** and the installer adds a `Vigil (Web UI + Desktop)` Start-menu shortcut. Qt Settings edits the legacy 8 sections; schema-v2 sections are web/TOML. The 3.3.1 bundle includes PyAV/ONNX Runtime/InsightFace packages and CPU dlib, excludes Pillow, and bundles no weights; unsigned installer may trigger SmartScreen. |
+| Windows headless (`vigil serve`) | Mini-PC/server with browser-only operation | Same `AppContext`; no Qt needed. Install Python 3.12-3.14 with `.[record,onnx,mqtt]` plus optional `.[winservice]`; `vigil service install` (or the installer's opt-in service task) registers the Windows service. `vigil-cli setup` now shows `*` while typing the admin password. |
 | Linux native systemd installer | Ubuntu 24.04/26.04, Debian 13 x86_64; Ubuntu/Debian arm64 | `deploy/install_linux.sh` installs distro FFmpeg, builds dlib, installs `.[record,onnx,mqtt]` (InsightFace opt-in) and downloads models. Needs Python 3.12+; Ubuntu 22.04/Debian 12 use Docker or user-installed Python 3.12+. |
 | Docker / Compose | Headless server, reproducible deployment, amd64 CI-verified; arm64 CI build | Non-root `uid=10001`, loopback port by default, `/config` `/data` `/media`, healthcheck. Local Docker verification was recorded in 3.1.0; the final 3.2.0 host had an unreachable Docker daemon, so treat local Docker as externally gated. |
 | macOS 13+ Apple Silicon (experimental) | Community/personal | pip/venv + launchd instructions in `docs/platforms.md`; CoreML/VideoToolbox untested in CI, no parity claim. |
 
 ### 1.1 Windows desktop / first run
 
+**Release installer/portable (ordinary user):** run `Vigil-3.3.1-setup.exe`
+(or extract the portable zip and run `Vigil\Vigil.exe`). On first launch the
+**Welcome to Vigil** dialog asks for the admin password, starts the local Web
+UI, enables continuous recording for cameras added later, and leaves face
+recognition off unless you explicitly tick it. Use **Open Web UI** in the
+desktop top bar (or the Start-menu **Vigil (Web UI + Desktop)** shortcut) to
+open `http://127.0.0.1:8080`; the desktop app keeps the server running, even
+when minimized to the tray.
+
+**From source:**
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[gui,dev,record,onnx,mqtt]"
 .\scripts\fetch_models.py --dest "$env:LOCALAPPDATA\Vigil\models"
-.\.venv\Scripts\python.exe -m vigil setup --config "$env:APPDATA\Vigil\config.toml"
 .\.venv\Scripts\python.exe -m vigil.app
 ```
 
-`vigil setup` creates the administrator, enables the loopback web server and
-keeps face recognition **off** unless you explicitly opt in. Start `vigil.app`
-for the Qt console, or `vigil serve` to use only the browser UI at
+The source desktop app also shows the first-run wizard; `vigil setup` remains
+available for CLI/headless setups and shows `*` while you type the password
+(or use `--password`/`--non-interactive`). Start `vigil.app` for the Qt
+console, or `vigil serve` to use only the browser UI at
 `http://127.0.0.1:8080`.
 
 ### 1.2 Headless Linux with systemd (Ubuntu 24.04/26.04, Debian 13)
@@ -155,7 +166,9 @@ Put a TLS reverse proxy in front before LAN exposure and set
 - **Network exposure:** bind `127.0.0.1` by default. For LAN/remote access use
   TLS (`api.tls_cert`/`api.tls_key`) or a hardened reverse proxy; when using a
   proxy set `api.trust_proxy = true` and a strong `api.setup_token`. Keep the
-  web port off untrusted networks; optional go2rtc sidecar is loopback-only.
+  web port off untrusted networks; optional go2rtc API/RTSP are loopback-only
+  behind the authenticated proxy, and only WebRTC media becomes external when
+  `restream.public_host` is explicitly configured (firewall that UDP/TCP port).
 - **Privacy/retention:** set deliberate event retention, snapshot policy,
   recording days/quotas and log retention; use DSR export/delete
   (`vigil people export/delete`, events delete) and audit export; keep
@@ -164,7 +177,7 @@ Put a TLS reverse proxy in front before LAN exposure and set
 - **Disk full:** recording fails visibly with status/errors; `max_size_gb` and
   `min_free_gb` emergency deletion protect the host. Monitor free space and
   test a restore drill quarterly.
-- **Upgrades:** read `CHANGELOG.md` and `docs/releases/3.3.0.md`; back up first;
+- **Upgrades:** read `CHANGELOG.md` and `docs/releases/3.3.1.md`; back up first;
   run the suite if building from source; keep artifacts/version matched.
 
 ## 4. Honest market fit (theoretical, not field-certified)
@@ -201,11 +214,12 @@ pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
   terms and FFmpeg/OpenCV LGPL/patent questions require counsel review before
   commercial redistribution.
 - Windows installer is unsigned; macOS/CoreML/VideoToolbox and Linux ROCm are
-  unverified on this host. Local Docker build was not re-run for 3.2.0/3.3.0
+  unverified on this host. Local Docker build was not re-run for 3.2.0-3.3.1
   because the host daemon was unreachable; CI buildx covers amd64+arm64.
-- The face-capable full environment's `pip-audit` reports Pillow 13.0.0
-  `CVE-2026-137940` (no fixed release yet; optional InsightFace/scikit-image
-  chain only). Core/default installs do not require Pillow.
+- The full developer environment with the optional InsightFace extra reports
+  Pillow 13.0.0 `CVE-2026-137940` (no fixed release yet). The shipped 3.3.1
+  Windows bundle explicitly excludes `PIL`/Pillow and `release_check.ps1`
+  enforces its absence; core/default installs do not require Pillow.
 
 ## 5. Pre-pilot acceptance checklist (practical)
 
@@ -224,19 +238,29 @@ pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
 8. Only then decide the segment fit and scale; do not assume 64+ camera or
    enterprise parity from this build alone.
 
-## Web UI, TOTP and artifact defaults (3.3.0)
+## Web UI, desktop launch, TOTP and artifact defaults (3.3.1)
 
-- Windows release builds install `.[gui,record,onnx,mqtt]` plus `insightface`
-  and `winservice` for the face-capable/service-capable bundle (Python
-  packages only; no weights); Docker and the Linux installer install distro
-  FFmpeg and `.[record,onnx,mqtt]`, so fresh installs record copy-mode H.264
-  rather than `mp4v`.
-- The web UI has a Frigate-like sidebar/density using Vigil's existing colors:
-  Events gallery cards, Live tiles, playback timeline/export, Cameras/People/
-  Users forms, Notifications channel CRUD/test, Models license-gated fetch,
-  `/zones` canvas polygon/line editor with rules CRUD, and Settings tabs
-  (Essentials + Advanced TOML) preserving includes/profiles and vault secrets.
-- Per-user TOTP/2FA is available (authenticator code + single-use recovery
+- **Launching the desktop/web app:** double-click `Vigil.exe`, complete the
+  first-run wizard once, then use **Open Web UI** in the desktop top bar or the
+  Start-menu **Vigil (Web UI + Desktop)** shortcut (`Vigil.exe --web`). The
+  local web UI is `http://127.0.0.1:8080` while the desktop app is running.
+  Headless/source users run `vigil serve` after setup.
+- **Desktop UI:** Frigate-style slim icon rail, top bar, rounded cards, Live
+  tile overlays and Events snapshot gallery with Alerts/Detections/Motion
+  pills. The web UI shares the dense dark palette with Events gallery cards,
+  Live tiles, playback timeline/export, Cameras/People/Users forms,
+  Notifications channel CRUD/test, Models license-gated fetch, `/zones` canvas
+  polygon/line editor with rules CRUD, and Settings tabs (Essentials + Advanced
+  TOML) preserving includes/profiles and vault secrets.
+- **Windows bundle contents:** PyAV, ONNX Runtime, Python InsightFace package,
+  pywin32 and CPU dlib 20.0.1; **no** model weights and **no** Pillow/PIL.
+  Docker and the Linux installer install distro FFmpeg and
+  `.[record,onnx,mqtt]`, so fresh installs record copy-mode H.264 rather than
+  `mp4v`.
+- **Per-user TOTP/2FA** is available (authenticator code + single-use recovery
   codes); configure `api.allowed_hosts` when listening off loopback.
-- Optional go2rtc remains loopback-only; fetch with `scripts/fetch_go2rtc.py`
-  and use the authenticated `/restream/...` proxy. MJPEG works without it.
+- **Optional go2rtc/WebRTC:** fetch with `scripts/fetch_go2rtc.py`; Vigil's
+  authenticated `/restream/...` proxy relays both HTTP pages and WebSocket
+  signaling. API/RTSP stay loopback-only; set `restream.public_host` to
+  expose/advertise WebRTC media on `webrtc_port`, and keep that UDP/TCP port
+  reachable from clients. MJPEG works without go2rtc.

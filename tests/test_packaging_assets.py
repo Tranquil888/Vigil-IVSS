@@ -51,6 +51,13 @@ def test_spec_builds_a_onedir_bundle():
     assert "COLLECT(" in text
     assert "entry.py" in text
     assert "dlib" in text
+    assert '"PIL"' in text
+
+
+def test_release_check_excludes_bundled_pillow():
+    text = (ROOT / "scripts" / "release_check.ps1").read_text(encoding="utf-8")
+    assert "no bundled Pillow" in text
+    assert "_internal" in text
 
 
 def test_spec_and_cuda_script_list_the_cuda_dlls():
@@ -97,6 +104,7 @@ def test_installer_script_uses_inno_setup_without_downloading_it():
     assert "Invoke-WebRequest" not in script
     assert "dist\\Vigil\\*" in iss
     assert "Vigil.exe" in iss
+    assert "--web" in iss
 
 
 def test_spec_collects_cryptography_for_the_secret_store():
