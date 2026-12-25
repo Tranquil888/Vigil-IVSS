@@ -1713,6 +1713,7 @@ class WebApp:
             '<div class="form-grid">'
             '<label>Name <input name="name" required maxlength="128"@DISABLED@></label>'
             '<label>Camera <select name="camera"@DISABLED@><option value="">Any camera</option>@OPTIONS@</select></label>'
+            '<label>Profile <input name="profile" placeholder="optional profile"@DISABLED@></label>'
             '<label>Kind <select name="kind"@DISABLED@>'
             '<option value="presence">presence</option><option value="enter">enter</option>'
             '<option value="leave">leave</option><option value="loiter">loiter</option>'
@@ -1724,7 +1725,7 @@ class WebApp:
             '<label>Loiter (s) <input name="loiter_s" type="number" min="0" step="1" value="0"@DISABLED@></label>'
             '<label>Count min <input name="count_min" type="number" min="1" step="1" value="1"@DISABLED@></label>'
             '<label>Cooldown (s) <input name="cooldown_s" type="number" min="0" step="1" value="0"@DISABLED@></label>'
-            '<label>Line points <input name="line" data-rule-line placeholder="draw on canvas or x,y;x,y" readonly@DISABLED@></label>'
+            '<label>Line points <input name="line" data-rule-line placeholder="draw on canvas or x,y;x,y"@DISABLED@></label>'
             '<label class="checkbox"><input type="checkbox" name="enabled" checked@DISABLED@> Enabled</label>'
             "</div>"
             '<div class="actions"><button type="submit" class="primary"@DISABLED@>Create / update rule</button>'
@@ -4299,7 +4300,16 @@ class WebApp:
         data = request.json_dict()
         user = principal.get("user") or {}
         own_id = int(user.get("id") or user.get("user_id") or 0)
-        target = int(data.get("user_id") or own_id)
+        raw_target = data.get("user_id")
+        if raw_target in (None, ""):
+            target = own_id
+        else:
+            if isinstance(raw_target, bool):
+                raise HTTPError(400, "user_id must be an integer")
+            try:
+                target = int(raw_target)
+            except (TypeError, ValueError) as err:
+                raise HTTPError(400, "user_id must be an integer") from err
         if target != own_id and not has_permission(
             principal.get("role"), "users.manage"
         ):

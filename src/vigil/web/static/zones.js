@@ -374,6 +374,7 @@
     };
     set("name", rule.name);
     set("camera", rule.camera || "");
+    set("profile", rule.profile || "");
     set("kind", rule.kind || "presence");
     set("when", rule.when || []);
     set("zone", rule.zone || "");
@@ -402,13 +403,15 @@
       }
       payload.when = String(payload.when || "").split(",").map((item) => item.trim()).filter(Boolean);
       payload.actions = String(payload.actions || "").split(",").map((item) => item.trim()).filter(Boolean);
-      if (!payload.camera) delete payload.camera;
-      if (!payload.zone) delete payload.zone;
-      if (!payload.kind) delete payload.kind;
+      payload.camera = payload.camera ? payload.camera : null;
+      payload.zone = payload.zone ? payload.zone : null;
+      payload.profile = payload.profile ? payload.profile : null;
+      if (!payload.kind) payload.kind = null;
       const lineText = String(payload.line || "").trim();
-      delete payload.line;
       if (lineText) {
         payload.line = lineText.split(";").map((pair) => pair.split(",").map((item) => Number(item.trim())));
+      } else {
+        payload.line = [];
       }
       const editing = ruleForm.dataset.editing;
       try {

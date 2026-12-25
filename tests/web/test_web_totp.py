@@ -13,6 +13,12 @@ def test_totp_enrollment_api_and_login_second_factor(tmp_path):
     client, context, server, cfg, config_path = make_env(tmp_path)
     try:
         csrf = setup_admin(client)
+        status, _, _ = client.post(
+            "/api/auth/totp/setup",
+            json_body={"user_id": "not-an-integer"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 400
         status, _, body = client.post(
             "/api/auth/totp/setup", json_body={}, headers={"X-CSRF-Token": csrf}
         )

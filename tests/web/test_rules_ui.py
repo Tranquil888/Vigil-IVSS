@@ -42,6 +42,7 @@ def test_zone_crud_preserves_config_and_validates_geometry(tmp_path):
         assert "zones.js" in page
         assert "data-zones-page" in page
         assert "data-rule-form" in page
+        assert 'name="profile"' in page
 
         payload = {
             "zones": [
@@ -204,6 +205,19 @@ def test_rules_crud_validation_reload_and_rbac(tmp_path):
             rule.name == "driveway-line" and rule.enabled is False
             for rule in context.inference._rule_engine.rules
         )
+
+        # PATCH can clear optional fields (null/empty line) rather than keeping
+        # stale values from the previous rule.
+        status, _, body = client.patch(
+            "/api/rules/driveway-line",
+            json_body={"camera": None, "line": [], "profile": None},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert status == 200, body
+        cleared = json.loads(body)
+        assert cleared["camera"] is None
+        assert cleared["line"] == []
+        assert cleared["profile"] is None
 
         # Invalid rules fail before touching the file.
         before = config_path.read_text(encoding="utf-8")

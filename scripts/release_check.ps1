@@ -24,7 +24,7 @@ Check "bundle executable" (Test-Path $exe) $exe
 $cliExe = Join-Path $bundle "vigil-cli.exe"
 Check "console CLI executable" (Test-Path $cliExe) $(if (Test-Path $cliExe) { $cliExe } else { "missing (rebuild with record/onnx/mqtt extras)" })
 $avDir = Join-Path $bundle "_internal\av"
-$onnxRuntime = Get-ChildItem (Join-Path $bundle "_internal") -Filter "onnxruntime*.pyd" -ErrorAction SilentlyContinue | Select-Object -First 1
+$onnxRuntime = Get-ChildItem (Join-Path $bundle "_internal") -Filter "onnxruntime*.pyd" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
 Check "PyAV media package" (Test-Path $avDir) $(if (Test-Path $avDir) { $avDir } else { "missing (record extra was not in the build environment)" })
 Check "ONNX Runtime package" ($null -ne $onnxRuntime) $(if ($onnxRuntime) { $onnxRuntime.Name } else { "missing (onnx extra was not in the build environment)" })
 $weights = Get-ChildItem $bundle -Recurse -File -Include *.onnx,*.dat -ErrorAction SilentlyContinue | Select-Object -First 5

@@ -110,6 +110,7 @@ def test_release_check_script_guards_the_frozen_startup():
 
     for item in ("Vigil.exe", "Start-Process", "app.unhandled", "face.backend"):
         assert item in text
+    assert 'onnxruntime*.pyd' in text and "-Recurse" in text
 
 
 def test_pyproject_keeps_qt_out_of_base_dependencies():
