@@ -1,5 +1,5 @@
-const CACHE = "vigil-shell-v3";
-const SHELL = ["/static/app.css", "/static/app.js", "/static/icon.svg", "/static/manifest.webmanifest"];
+const CACHE = "vigil-shell-v4";
+const SHELL = ["/static/app.css", "/static/app.js", "/static/models.js", "/static/settings.js", "/static/zones.js", "/static/icon.svg", "/static/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

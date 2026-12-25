@@ -31,18 +31,20 @@ from email.policy import default as email_policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 import cv2
 
 from .. import __version__
+from .. import model_manager
 from ..config.loader import ConfigError, default_config_path, load_config, save_config
-from ..config.models import CameraConfig, VigilConfig
+from ..config.models import CameraConfig, ChannelConfig, RuleConfig, VigilConfig, ZoneConfig
 from ..core.records import EventRecord, EventType, Frame
 from ..diagnostics import build_report
 from ..export import csv_cell
 from ..licenses import license_report, third_party_licenses_text
-from ..paths import backups_dir, db_path, exports_dir, recordings_dir, snapshots_dir
+from ..notify.channels import dispatch_channel
+from ..paths import backups_dir, db_path, exports_dir, people_dir, recordings_dir, snapshots_dir
 from ..permissions import private_dir
 from ..secrets import (
     SecretError,
@@ -78,6 +80,9 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _STATIC_FILES = {
     "app.css": ("text/css; charset=utf-8", "app.css"),
     "app.js": ("application/javascript; charset=utf-8", "app.js"),
+    "models.js": ("application/javascript; charset=utf-8", "models.js"),
+    "settings.js": ("application/javascript; charset=utf-8", "settings.js"),
+    "zones.js": ("application/javascript; charset=utf-8", "zones.js"),
     "manifest.webmanifest": ("application/manifest+json; charset=utf-8", "manifest.webmanifest"),
     "sw.js": ("application/javascript; charset=utf-8", "sw.js"),
     "icon.svg": ("image/svg+xml", "icon.svg"),
@@ -291,14 +296,57 @@ def _restore_config_secrets(candidate: VigilConfig, previous: VigilConfig) -> No
             continue
         same_destination = _channel_destination(channel) == _channel_destination(old)
         for name in _SECRET_FIELDS:
-            if getattr(channel, name) == MASKED_SECRET:
+            value = getattr(channel, name)
+            if value == MASKED_SECRET or (value == "" and getattr(old, name)):
                 # Reusing a stored secret after pointing a channel at a new
                 # destination would leak it to that destination; require the
                 # operator to re-enter the secret when the target changes.
+                # Blank form fields mean unchanged for the same destination.
                 setattr(channel, name, getattr(old, name) if same_destination else "")
         for key, value in list(channel.headers.items()):
-            if value == MASKED_SECRET:
-                channel.headers[key] = old.headers[key] if (same_destination and key in old.headers) else ""
+            old_value = old.headers.get(key, "") if isinstance(old.headers, dict) else ""
+            if value == MASKED_SECRET or (value == "" and old_value):
+                channel.headers[key] = old_value if (same_destination and key in old.headers) else ""
+
+
+def _stale_channel_secret_errors(
+    candidate: VigilConfig, previous: VigilConfig
+) -> List[str]:
+    """Reject masked/blank secrets when a channel destination changed."""
+    errors: List[str] = []
+    old_channels = previous.notifications.channels
+    for index, channel in enumerate(candidate.notifications.channels):
+        old = None
+        if channel.id:
+            old = next((item for item in old_channels if item.id == channel.id), None)
+        if old is None and index < len(old_channels):
+            old = old_channels[index]
+        if old is None:
+            continue
+        if _channel_destination(channel) == _channel_destination(old):
+            continue
+        for name in _SECRET_FIELDS:
+            old_value = getattr(old, name)
+            if not old_value:
+                continue
+            value = getattr(channel, name)
+            if value in ("", MASKED_SECRET):
+                errors.append("%s.%s" % (channel.id or index, name))
+        old_headers = old.headers if isinstance(old.headers, dict) else {}
+        for header_name, old_value in old_headers.items():
+            if not old_value:
+                continue
+            if not any(
+                token in str(header_name).lower()
+                for token in _SENSITIVE_HEADER_HINTS
+            ):
+                continue
+            value = (channel.headers or {}).get(header_name, "")
+            if value in ("", MASKED_SECRET):
+                errors.append(
+                    "%s.header.%s" % (channel.id or index, header_name)
+                )
+    return errors
 
 
 class WebApp:
@@ -369,7 +417,9 @@ class WebApp:
             ("GET", r"/events", "events.view", self._page_events),
             ("GET", r"/people", "people.view", self._page_people),
             ("GET", r"/cameras", "cameras.view", self._page_cameras),
+            ("GET", r"/zones", "settings.view", self._page_zones),
             ("GET", r"/settings", "settings.view", self._page_settings),
+            ("GET", r"/models", "settings.view", self._page_models),
             ("GET", r"/notifications", "notifications.view", self._page_notifications),
             ("GET", r"/diagnostics", "diagnostics.view", self._page_diagnostics),
             ("GET", r"/users", "users.manage", self._page_users),
@@ -390,13 +440,17 @@ class WebApp:
             ("PATCH", r"/api/people/(\d+)", "people.edit", self._api_person_update),
             ("DELETE", r"/api/people/(\d+)", "people.delete", self._api_person_delete),
             ("POST", r"/api/people/(\d+)/photos", "people.edit", self._api_person_photo),
+            ("DELETE", r"/api/people/(\d+)/photos/(\d+)", "people.edit", self._api_person_photo_delete),
             ("GET", r"/api/clusters", "people.view", self._api_clusters),
+            ("GET", r"/api/clusters/(\d+)/crop", "people.view", self._api_cluster_crop),
             ("POST", r"/api/clusters/(\d+)/merge", "clusters.edit", self._api_cluster_merge),
             ("POST", r"/api/clusters/(\d+)/promote", "clusters.edit", self._api_cluster_promote),
             ("POST", r"/api/clusters/(\d+)/delete", "events.delete", self._api_cluster_delete),
             ("GET", r"/api/cameras", "cameras.view", self._api_cameras),
             ("POST", r"/api/cameras", "cameras.edit", self._api_camera_save),
             ("PUT", r"/api/cameras/([^/]+)", "cameras.edit", self._api_camera_save),
+            ("GET", r"/api/cameras/([^/]+)/zones", "cameras.view", self._api_camera_zones),
+            ("PUT", r"/api/cameras/([^/]+)/zones", "cameras.edit", self._api_camera_zones_save),
             ("DELETE", r"/api/cameras/([^/]+)", "cameras.edit", self._api_camera_delete),
             ("POST", r"/api/cameras/([^/]+)/test", "cameras.edit", self._api_camera_test),
             ("POST", r"/api/onvif/discover", "onvif.discover", self._api_onvif_discover),
@@ -413,6 +467,11 @@ class WebApp:
             ("GET", r"/api/cameras/([^/]+)/restream", "live.view", self._api_camera_restream),
             ("GET", r"/api/restream", "live.view", self._api_restream),
             ("GET", r"/api/notifications", "notifications.view", self._api_notifications),
+            ("GET", r"/api/notifications/channels", "notifications.view", self._api_notification_channels),
+            ("POST", r"/api/notifications/channels", "settings.edit", self._api_notification_channel_create),
+            ("PATCH", r"/api/notifications/channels/([^/]+)", "settings.edit", self._api_notification_channel_update),
+            ("DELETE", r"/api/notifications/channels/([^/]+)", "settings.edit", self._api_notification_channel_delete),
+            ("POST", r"/api/notifications/channels/([^/]+)/test", "settings.edit", self._api_notification_channel_test),
             ("GET", r"/api/diagnostics", "diagnostics.view", self._api_diagnostics),
             ("GET", r"/api/metrics", "diagnostics.view", self._api_metrics),
             ("GET", r"/metrics", "diagnostics.view", self._api_metrics),
@@ -420,6 +479,14 @@ class WebApp:
             ("GET", r"/api/config", "settings.view", self._api_config_get),
             ("POST", r"/api/config", "settings.edit", self._api_config_save),
             ("POST", r"/api/config/validate", "settings.edit", self._api_config_validate),
+            ("GET", r"/api/rules", "settings.view", self._api_rules),
+            ("POST", r"/api/rules", "settings.edit", self._api_rule_create),
+            ("PATCH", r"/api/rules/([^/]+)", "settings.edit", self._api_rule_update),
+            ("DELETE", r"/api/rules/([^/]+)", "settings.edit", self._api_rule_delete),
+            ("GET", r"/api/models", "settings.view", self._api_models),
+            ("POST", r"/api/models/fetch", "settings.edit", self._api_models_fetch),
+            ("POST", r"/api/models/verify", "settings.edit", self._api_models_verify),
+            ("POST", r"/api/models/remove", "settings.edit", self._api_models_remove),
             ("GET", r"/api/auth/users", "users.manage", self._api_users),
             ("POST", r"/api/auth/users", "users.manage", self._api_user_create),
             ("PATCH", r"/api/auth/users/(\d+)", "users.manage", self._api_user_update),
@@ -427,6 +494,10 @@ class WebApp:
             ("GET", r"/api/auth/api-keys", "api.manage", self._api_keys),
             ("POST", r"/api/auth/api-keys", "api.manage", self._api_key_create),
             ("DELETE", r"/api/auth/api-keys/(\d+)", "api.manage", self._api_key_revoke),
+            ("POST", r"/api/auth/totp/setup", "authenticated", self._api_totp_setup),
+            ("POST", r"/api/auth/totp/confirm", "authenticated", self._api_totp_confirm),
+            ("POST", r"/api/auth/totp/disable", "authenticated", self._api_totp_disable),
+            ("POST", r"/api/auth/totp/recovery", "authenticated", self._api_totp_recovery),
             ("GET", r"/api/audit", "audit.view", self._api_audit),
             ("GET", r"/api/audit/export.csv", "audit.view", self._api_audit_export),
             ("GET", r"/api/backups", "backup.manage", self._api_backups),
@@ -435,6 +506,15 @@ class WebApp:
             ("POST", r"/api/backups/([^/]+)/restore", "backup.manage", self._api_backup_restore),
             ("GET", r"/licenses.json", None, lambda req, match, user: _json_response(license_report())),
         ]
+        for proxy_method in ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+            routes.append(
+                (
+                    proxy_method,
+                    r"/restream/([^/]+)/(.*)",
+                    "live.view",
+                    self._restream_proxy,
+                )
+            )
         compiled = []
         for method, pattern, permission, handler in routes:
             compiled.append((method, re.compile(pattern), permission, handler))
@@ -459,7 +539,53 @@ class WebApp:
             return b""
         return handler.rfile.read(length)
 
+    def _host_allowed(self, host_header: Optional[str]) -> bool:
+        raw = str(host_header or "").strip()
+        if not raw:
+            return False
+        try:
+            parsed = urlsplit("//" + raw)
+            hostname = (parsed.hostname or "").strip().lower()
+        except ValueError:
+            return False
+        if not hostname:
+            return False
+        listen = str(self.config.api.listen or "")
+        try:
+            listen_host = (urlsplit("//" + listen).hostname or "").strip().lower()
+        except ValueError:
+            listen_host = ""
+        if not listen_host:
+            return True
+        loopback_listen = listen_host in ("127.0.0.1", "::1", "localhost")
+        allowed = set()
+        for item in self.config.api.allowed_hosts or []:
+            text = str(item).strip().lower()
+            if not text:
+                continue
+            try:
+                allowed.add((urlsplit("//" + text).hostname or text).lower())
+            except ValueError:
+                allowed.add(text)
+        if loopback_listen and not allowed:
+            # Backward compatible local mode; protects LAN deployments once
+            # the listener moves off loopback or allowed_hosts is configured.
+            return True
+        if hostname in allowed:
+            return True
+        if hostname in ("127.0.0.1", "::1", "localhost"):
+            return True
+        if listen_host not in ("0.0.0.0", "::", "*"):
+            return hostname == listen_host
+        try:
+            ipaddress.ip_address(hostname)
+            return True
+        except ValueError:
+            return False
+
     def build_request(self, handler: BaseHTTPRequestHandler) -> Request:
+        if not self._host_allowed(handler.headers.get("Host")):
+            raise HTTPError(400, "invalid Host header")
         split = urlsplit(handler.path)
         raw_path = split.path or "/"
         if "\x00" in raw_path or "\\" in raw_path or ".." in raw_path.split("/"):
@@ -871,6 +997,22 @@ class WebApp:
         response.cookies.append(self._csrf_cookie(session["csrf_token"], request))
         return response
 
+    def _login_form(self, csrf: str, *, username: str = "", notice: str = "") -> str:
+        notice_html = (
+            '<div class="notice" role="status">%s</div>' % escape(notice)
+            if notice
+            else ""
+        )
+        return (
+            '<form method="post" action="/login" class="stack">'
+            '<input type="hidden" name="_csrf" value="%s">'
+            "%s"
+            '<label>Username <input name="username" value="%s" required autocomplete="username"></label>'
+            '<label>Password <input name="password" type="password" required autocomplete="current-password"></label>'
+            '<label>Authenticator code <input name="totp_code" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code or recovery code (if 2FA is enabled)"></label>'
+            '<button type="submit" class="primary">Sign in</button></form>'
+        ) % (escape(csrf), notice_html, escape(username))
+
     def _handle_login(self, request: Request, needs_setup: bool) -> Response:
         if not self.config.auth.enabled:
             return _redirect("/", status=302)
@@ -881,14 +1023,7 @@ class WebApp:
                 return _redirect("/", status=302)
             response = Response()
             csrf = self._new_csrf(request, response)
-            body = (
-                '<form method="post" action="/login" class="stack">'
-                '<input type="hidden" name="_csrf" value="%s">'
-                '<label>Username <input name="username" required autocomplete="username"></label>'
-                '<label>Password <input name="password" type="password" required autocomplete="current-password"></label>'
-                '<button type="submit">Sign in</button></form>'
-                % escape(csrf)
-            )
+            body = self._login_form(csrf)
             response.body = render_page("Sign in", body, login=True)
             return response
         if request.method != "POST":
@@ -899,6 +1034,7 @@ class WebApp:
             raise HTTPError(403, "CSRF token is missing or invalid")
         username = str(request.form.get("username") or "").strip()
         password = str(request.form.get("password") or "")
+        totp_code = str(request.form.get("totp_code") or "").strip()
         key = "%s:%s" % (request.client_ip, username.lower())
         ip_key = "ip:%s" % request.client_ip
         allowed, retry = self._limiter.allowed(key)
@@ -915,7 +1051,28 @@ class WebApp:
                 "too many login attempts; try again later",
                 headers={"Retry-After": str(retry)},
             )
-        user = self.auth_store.verify(username, password)
+        first = self.auth_store.check_password(username, password)
+        if first is not None and first.get("totp_enabled") and not totp_code:
+            # Password was valid but a second factor is required; do not issue
+            # a session and do not count this as a failed password attempt.
+            response = Response()
+            csrf = self._new_csrf(request, response)
+            response.status = 401
+            response.body = render_page(
+                "Sign in",
+                self._login_form(
+                    csrf,
+                    username=username,
+                    notice="Enter your authenticator or recovery code to finish signing in.",
+                ),
+                login=True,
+            )
+            return response
+        user = (
+            self.auth_store.verify(username, password, totp_code or None)
+            if first is not None
+            else None
+        )
         if user is None:
             self._limiter.failure(key)
             self._ip_limiter.failure(ip_key)
@@ -926,7 +1083,7 @@ class WebApp:
                 status=401,
                 body=render_page(
                     "Sign in",
-                    '<p class="error">Invalid username or password.</p>'
+                    '<p class="error">Invalid username, password, or second factor.</p>'
                     '<p><a href="/login">Try again</a></p>',
                     login=True,
                 ),
@@ -978,7 +1135,10 @@ class WebApp:
     def _page_live(self, request, match, principal) -> Response:
         ids = list(getattr(self.context.manager, "camera_ids", []) or [])
         if not ids:
-            body = '<p class="muted">No enabled cameras. Add one on the Cameras page.</p>'
+            body = (
+                '<div class="empty-state"><p>No enabled cameras are running.</p>'
+                '<a class="button-link" href="/cameras">Add a camera</a></div>'
+            )
         else:
             tiles = []
             for camera_id in ids:
@@ -988,23 +1148,39 @@ class WebApp:
                 )
                 if restream_info.get("available") and restream_info.get("stream_page_local"):
                     stream_link = (
-                        ' · <a href="%s" target="_blank" rel="noopener">WebRTC/MSE (local sidecar)</a>'
+                        '<a href="%s" target="_blank" rel="noopener">WebRTC/MSE</a>'
                         % escape(restream_info["stream_page_local"])
                     )
                 else:
                     stream_link = ""
+                try:
+                    camera_name = self.config.camera(camera_id).name
+                except Exception:
+                    camera_name = camera_id
                 tiles.append(
-                    '<section class="tile"><h2>%s</h2>'
-                    '<img alt="Live view of %s" src="/api/cameras/%s/live.mjpg">'
-                    '<p class="muted">MJPEG live%s</p></section>'
+                    '<section class="camera-tile">'
+                    '<img class="tile-media" data-live-src="/api/cameras/%s/live.mjpg" alt="Live view of %s">'
+                    '<div class="tile-overlay">'
+                    '<div><div class="tile-name">%s</div>'
+                    '<div class="tile-meta"><span class="live-dot"></span>Live MJPEG · %s</div></div>'
+                    '<div class="tile-actions">%s'
+                    '<a href="/api/cameras/%s/snapshot.jpg" target="_blank" rel="noopener">Snapshot</a>'
+                    "</div></div></section>"
                     % (
                         escape(camera_id),
-                        escape(camera_id),
+                        escape(camera_name),
+                        escape(camera_name),
                         escape(camera_id),
                         stream_link,
+                        escape(camera_id),
                     )
                 )
-            body = '<div class="grid">%s</div>' % "".join(tiles)
+            body = (
+                '<div class="toolbar"><span class="badge ok"><span class="live-dot"></span>%d live</span>'
+                '<span class="spacer"></span>'
+                '<a href="/playback">Open playback</a></div>'
+                '<div class="live-grid">%s</div>' % (len(ids), "".join(tiles))
+            )
         return Response(
             body=render_page(
                 "Live", body, user=principal["user"], csrf=principal.get("csrf", ""), active="live"
@@ -1013,32 +1189,39 @@ class WebApp:
 
     def _page_playback(self, request, match, principal) -> Response:
         cameras = list(getattr(self.context.manager, "camera_ids", []) or [])
+        if not cameras:
+            cameras = [camera.id for camera in self.config.cameras]
         options = "".join(
             '<option value="%s">%s</option>' % (escape(item), escape(item))
             for item in cameras
         )
         body = (
-            '<form data-playback class="row">'
+            '<form data-playback class="events-toolbar">'
             '<label>Camera <select name="camera">%s</select></label>'
             '<label>Start <input name="start" type="datetime-local"></label>'
             '<label>End <input name="end" type="datetime-local"></label>'
-            '<button type="submit">Load</button></form>'
-            '<p><video data-playback-video controls playsinline></video></p>'
-            '<div class="row"><label>Scrub '
-            '<input data-playback-scrub type="range" min="0" max="1000" value="0"></label>'
-            '<span data-playback-time class="muted"></span></div>'
-            '<div class="row"><label>Timeline zoom '
-            '<input data-playback-zoom type="range" min="1" max="8" value="1"></label>'
-            '<span data-playback-range class="muted"></span></div>'
+            '<button type="submit" class="primary">Load recordings</button></form>'
+            '<div class="playback-layout">'
+            '<div class="playback-stage">'
+            '<div class="video-shell"><video data-playback-video controls playsinline preload="metadata"></video></div>'
+            '<div class="panel tight">'
+            '<div class="range-row"><label>Scrub <input data-playback-scrub type="range" min="0" max="1000" value="0"></label>'
+            '<span data-playback-time class="muted small mono"></span></div>'
+            '<div class="range-row"><label>Timeline zoom <input data-playback-zoom type="range" min="1" max="8" value="1"></label>'
+            '<span data-playback-range class="muted small"></span></div>'
             '<div class="timeline-wrap"><div data-playback-timeline class="timeline-track"></div></div>'
-            '<div data-playback-list class="timeline muted">No recordings loaded.</div>'
-            '<h2>Export clip</h2>'
-            '<form data-playback-export class="row">'
+            "</div></div>"
+            '<aside class="playback-side">'
+            '<div class="panel"><h2 class="flush-top">Segments</h2>'
+            '<div data-playback-list class="timeline muted">No recordings loaded.</div></div>'
+            '<div class="panel"><h2 class="flush-top">Export clip</h2>'
+            '<form data-playback-export class="stack wide">'
             '<label>Start <input name="start" type="datetime-local"></label>'
             '<label>End <input name="end" type="datetime-local"></label>'
-            '<label><span><input type="checkbox" name="redact"> Redact faces / full frame</span></label>'
-            '<button type="submit">Export MP4</button>'
-            '<span data-export-status class="muted"></span></form>'
+            '<label class="checkbox"><input type="checkbox" name="redact"> Redact faces / full frame</label>'
+            '<div class="actions"><button type="submit" class="primary">Export MP4</button>'
+            '<span data-export-status class="muted"></span></div></form></div>'
+            "</aside></div>"
             % options
         )
         return Response(
@@ -1053,46 +1236,97 @@ class WebApp:
 
     def _page_events(self, request, match, principal) -> Response:
         events = self._filtered_events(request)
-        rows = []
-        for row in events:
-            person = self._person_label(row)
-            snapshot = (
-                '<a href="/api/snapshots/%s">snapshot</a>' % escape(row["snapshot_id"])
-                if row.get("snapshot_id")
-                else ""
-            )
-            clip = (
-                '<a href="/api/events/%s/clip">clip</a>' % escape(row["id"])
-                if row.get("id")
-                else ""
-            )
-            rows.append(
-                [
-                    escape(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row["ts_start"]))),
-                    escape(row.get("camera_id")),
-                    escape(row.get("type")),
-                    escape(person),
-                    escape("" if row.get("score") is None else "%.3f" % float(row["score"])),
-                    snapshot,
-                    clip,
-                ]
-            )
         query = request.query
         camera = escape(query.get("camera", [""])[0])
         filters = (
-            '<form method="get" action="/events" class="row">'
-            '<label>Camera <input name="camera" value="%s"></label>'
-            '<label>Type <input name="type" value="%s"></label>'
-            '<label><span><input type="checkbox" name="alerts" value="1"%s> Alerts only</span></label>'
-            '<button type="submit">Filter</button>'
+            '<form method="get" action="/events" class="events-toolbar">'
+            '<label>Camera <input name="camera" value="%s" placeholder="all cameras"></label>'
+            '<label>Type <input name="type" value="%s" placeholder="all types"></label>'
+            '<label class="checkbox"><input type="checkbox" name="alerts" value="1"%s> Alerts only</label>'
+            '<button type="submit" class="primary">Filter</button>'
+            '<span class="spacer"></span>'
             '<a href="/api/events/export.csv">Export CSV</a></form>'
             % (camera, escape(query.get("type", [""])[0]), " checked" if query.get("alerts") else "")
         )
-        body = filters + table(
-            ["Time", "Camera", "Type", "Person", "Score", "Snapshot", "Clip"], rows
-        )
-        if not rows:
-            body += '<p class="muted">No events match.</p>'
+        cards = []
+        for row in events:
+            person = self._person_label(row)
+            is_alert = str(row.get("type") or "") in ("stranger", "uncertain_face")
+            event_id = row.get("id")
+            if row.get("snapshot_id"):
+                thumb = (
+                    '<a class="event-thumb" href="%s" target="_blank" rel="noopener">'
+                    '<img loading="lazy" src="/api/snapshots/%s" alt="Snapshot for %s event">'
+                    "</a>"
+                    % (
+                        escape("/api/events/%s/clip" % event_id if event_id else "/api/snapshots/%s" % row["snapshot_id"]),
+                        escape(row["snapshot_id"]),
+                        escape(row.get("type")),
+                    )
+                )
+            else:
+                thumb = '<div class="event-thumb"><span class="no-snap">No snapshot</span></div>'
+            clip_link = (
+                '<a href="/api/events/%s/clip">Open clip</a>' % escape(event_id)
+                if event_id
+                else ""
+            )
+            snap_link = (
+                '<a href="/api/snapshots/%s" target="_blank" rel="noopener">Snapshot</a>'
+                % escape(row["snapshot_id"])
+                if row.get("snapshot_id")
+                else ""
+            )
+            score = (
+                "%.2f" % float(row["score"])
+                if row.get("score") is not None
+                else ""
+            )
+            cards.append(
+                '<article class="event-card%s">%s'
+                '<div class="event-card-body">'
+                '<div class="event-title"><strong>%s</strong>'
+                '<span class="event-time mono">%s</span></div>'
+                '<div class="event-meta"><span class="badge %s">%s</span>'
+                '<span>%s</span>%s%s</div>'
+                '<div class="event-actions">%s%s%s</div>'
+                "</div></article>"
+                % (
+                    " alert" if is_alert else "",
+                    thumb,
+                    escape(person or row.get("type") or "Event"),
+                    escape(time.strftime("%b %d, %H:%M:%S", time.localtime(row["ts_start"]))),
+                    "danger" if is_alert else "ok",
+                    escape(row.get("type")),
+                    escape(row.get("camera_id")),
+                    (
+                        '<span>· %s</span>' % escape(score)
+                        if score
+                        else ""
+                    ),
+                    (
+                        '<span>· %s</span>' % escape(row.get("zone"))
+                        if row.get("zone")
+                        else ""
+                    ),
+                    snap_link,
+                    clip_link,
+                    (
+                        '<button type="button" class="link-button" data-api-action="/api/events/%s/clip" '
+                        'data-method="GET">Clip</button>' % escape(event_id)
+                        if event_id and not clip_link
+                        else ""
+                    ),
+                )
+            )
+        body = filters
+        if cards:
+            body += (
+                '<div class="toolbar"><span class="muted">%d event(s)</span></div>'
+                '<div class="event-grid">%s</div>' % (len(cards), "".join(cards))
+            )
+        else:
+            body += '<div class="empty-state">No events match these filters.</div>'
         return Response(
             body=render_page(
                 "Events",
@@ -1105,63 +1339,172 @@ class WebApp:
 
     def _page_people(self, request, match, principal) -> Response:
         rows = self.context.reader.people()
-        people_rows = []
+        can_edit = has_permission(principal.get("role"), "people.edit")
+        can_delete = has_permission(principal.get("role"), "people.delete")
+        roles = []
+        try:
+            roles = self.context.roles.list()
+        except Exception:
+            roles = []
+        role_options = "".join(
+            '<option value="%s">%s</option>'
+            % (escape(item["slug"]), escape(item.get("label") or item["slug"]))
+            for item in roles
+        ) or (
+            '<option value="resident">resident</option>'
+            '<option value="visitor">visitor</option>'
+            '<option value="staff">staff</option>'
+            '<option value="blocked">blocked</option>'
+        )
+        person_cards = []
         for row in rows:
             pid = int(row["id"])
-            actions = (
-                '<form data-api-form="/api/people/%d/photos" data-method="POST" class="row">'
-                '<input type="file" name="photo" accept="image/*" required>'
-                '<button type="submit">Add photo</button></form>'
-                '<button type="button" data-api-action="/api/people/%d" data-method="DELETE" '
-                'data-confirm="Delete this person, photos and embeddings?">Delete</button>'
-                % (pid, pid)
+            images = self.context.people_store.images(pid)
+            photo_items = "".join(
+                '<div class="row between">'
+                '<span class="muted small mono">photo #%s</span>%s</div>'
+                % (
+                    escape(image.get("id")),
+                    (
+                        '<button type="button" class="danger" data-photo-delete '
+                        'data-api-action="/api/people/%d/photos/%s" data-method="DELETE" '
+                        'data-confirm="Delete this person photo and its embeddings?">Delete photo</button>'
+                        % (pid, escape(image.get("id")))
+                    )
+                    if can_edit
+                    else "",
+                )
+                for image in images
             )
-            people_rows.append(
-                [
+            edit_form = ""
+            if can_edit:
+                edit_form = (
+                    '<details data-person-edit="%d"><summary>Edit person</summary>'
+                    '<form data-api-form="/api/people/%d" data-method="PATCH" class="form-grid stack">'
+                    '<label>Name <input name="name" value="%s" required></label>'
+                    '<label>Alias <input name="alias" value="%s"></label>'
+                    '<label>Role <select name="role">%s</select></label>'
+                    '<label>Threshold override <input name="threshold_override" type="number" step="0.01" min="0" max="2" value="%s" placeholder="uses global threshold"></label>'
+                    '<label class="checkbox"><input type="checkbox" name="enabled"%s> Enabled</label>'
+                    '<label class="checkbox"><input type="checkbox" name="notify_enabled"%s> Notify</label>'
+                    '<label class="checkbox"><input type="checkbox" name="watchlist"%s> Watchlist</label>'
+                    '<div class="actions"><button type="submit" class="primary">Save person</button></div>'
+                    "</form>"
+                    '<form data-api-form="/api/people/%d/photos" data-method="POST" class="row">'
+                    '<label>Add photo <input type="file" name="photo" accept="image/*" required></label>'
+                    '<button type="submit">Upload</button></form>'
+                    "%s"
+                    "</details>"
+                    % (
+                        pid,
+                        pid,
+                        escape(row.get("name") or ""),
+                        escape(row.get("alias") or ""),
+                        role_options.replace(
+                            'value="%s"' % escape(row.get("role") or "resident"),
+                            'value="%s" selected' % escape(row.get("role") or "resident"),
+                            1,
+                        ),
+                        escape(
+                            ""
+                            if row.get("threshold_override") is None
+                            else row.get("threshold_override")
+                        ),
+                        " checked" if row.get("enabled", 1) else "",
+                        " checked" if row.get("notify_enabled", 1) else "",
+                        " checked" if row.get("watchlist") else "",
+                        pid,
+                        photo_items,
+                    )
+                )
+            delete_button = (
+                '<button type="button" class="danger" data-api-action="/api/people/%d" '
+                'data-method="DELETE" data-confirm="Delete this person, photos and embeddings?">Delete person</button>'
+                % pid
+                if can_delete
+                else ""
+            )
+            person_cards.append(
+                '<article class="person-card">'
+                '<div class="person-card-head"><h3>%s</h3>'
+                '<span class="badge %s">%s</span></div>'
+                '<div class="muted small">%s · %s photo(s) · %s</div>'
+                '<div class="actions">%s</div>%s</article>'
+                % (
                     escape(row.get("name")),
-                    escape(row.get("role")),
-                    escape("yes" if row.get("enabled", 1) else "no"),
-                    escape("yes" if row.get("watchlist") else "no"),
-                    escape(row.get("threshold_override") if row.get("threshold_override") is not None else ""),
-                    actions,
-                ]
+                    "warn" if row.get("watchlist") else "muted",
+                    escape(row.get("role") or "resident"),
+                    "enabled" if row.get("enabled", 1) else "disabled",
+                    len(images),
+                    "watchlist" if row.get("watchlist") else "normal",
+                    delete_button,
+                    edit_form,
+                )
             )
+        people_html = (
+            '<div class="people-grid">%s</div>' % "".join(person_cards)
+            if person_cards
+            else '<div class="empty-state">No people enrolled yet.</div>'
+        )
+        add_form = (
+            '<h2>Add person</h2>'
+            '<form data-api-form="/api/people" data-method="POST" class="row">'
+            '<label>Name <input name="name" required></label>'
+            '<label>Alias <input name="alias"></label>'
+            '<label>Role <input name="role" value="resident"></label>'
+            '<label class="checkbox"><input type="checkbox" name="watchlist"> Watchlist</label>'
+            '<button type="submit" class="primary">Add person</button></form>'
+            if can_edit
+            else ""
+        )
         clusters = self.cluster_store.list(50)
         cluster_html = ""
         if clusters:
-            cluster_rows = []
+            cluster_cards = []
             for item in clusters:
                 cid = int(item["id"])
-                cluster_rows.append(
-                    [
-                        escape(cid),
+                controls = ""
+                if can_edit:
+                    controls += (
+                        '<form data-api-form="/api/clusters/%d/promote" data-method="POST" class="row">'
+                        '<label>New person name <input name="name" placeholder="Name" required></label>'
+                        '<button type="submit">Promote</button></form>'
+                        '<form data-api-form="/api/clusters/%d/merge" data-method="POST" class="row">'
+                        '<label>Merge into ID <input name="target_id" type="number" min="1" required></label>'
+                        '<button type="submit">Merge</button></form>'
+                        % (cid, cid)
+                    )
+                if can_delete:
+                    controls += (
+                        '<button type="button" class="danger" data-api-action="/api/clusters/%d/delete" '
+                        'data-method="POST" data-body=\'{"delete_events":true,"delete_snapshots":true}\' '
+                        'data-confirm="Delete this cluster and its events/snapshots?">Delete cluster</button>'
+                        % cid
+                    )
+                cluster_cards.append(
+                    '<article class="cluster-card card">'
+                    '<img class="cluster-thumb" loading="lazy" alt="Latest snapshot for unknown cluster %d" '
+                    'src="/api/clusters/%d/crop">'
+                    '<div class="row between">'
+                    '<strong>Unknown #%d</strong>'
+                    '<span class="muted small">%s · %s visit(s)</span></div>%s</article>'
+                    % (
+                        cid,
+                        cid,
+                        cid,
                         escape(time.strftime("%Y-%m-%d %H:%M", time.localtime(item["last_seen"]))),
                         escape(item.get("n_visits")),
-                        (
-                            '<form data-api-form="/api/clusters/%d/promote" data-method="POST" class="row">'
-                            '<input name="name" placeholder="New person name" required>'
-                            '<button type="submit">Promote</button></form>'
-                            '<form data-api-form="/api/clusters/%d/merge" data-method="POST" class="row">'
-                            '<input name="target_id" type="number" min="1" placeholder="Merge into ID" required>'
-                            '<button type="submit">Merge</button></form>'
-                            '<button type="button" data-api-action="/api/clusters/%d/delete" data-method="POST" '
-                            'data-body=\'{"delete_events":true,"delete_snapshots":true}\' '
-                            'data-confirm="Delete this cluster and its events/snapshots?">Delete</button>'
-                            % (cid, cid, cid)
-                        ),
-                    ]
+                        controls,
+                    )
                 )
-            cluster_html = "<h2>Unknown visitors</h2>" + table(
-                ["Cluster", "Last seen", "Visits", "Review"], cluster_rows
+            cluster_html = (
+                "<h2>Unknown visitors</h2>"
+                '<div class="people-grid">%s</div>' % "".join(cluster_cards)
             )
         body = (
-            '<p><a href="/api/calibration/report" target="_blank">Calibration report</a></p>'
-            '<form data-api-form="/api/people" data-method="POST" class="row">'
-            '<label>Name <input name="name" required></label>'
-            '<label>Role <input name="role" value="resident"></label>'
-            '<button type="submit">Add person</button></form>'
-            + table(["Name", "Role", "Enabled", "Watchlist", "Threshold", "Actions"], people_rows)
-            + cluster_html
+            '<div class="toolbar"><a href="/api/calibration/report" target="_blank">Calibration report</a>'
+            '<span class="spacer"></span><span class="muted">%d enrolled person(s)</span></div>'
+            "%s%s%s" % (len(rows), add_form, people_html, cluster_html)
         )
         return Response(
             body=render_page(
@@ -1174,60 +1517,150 @@ class WebApp:
         )
 
     def _page_cameras(self, request, match, principal) -> Response:
-        rows = []
+        can_edit = has_permission(principal.get("role"), "cameras.edit")
+        camera_cards = []
+
+        def stream_select(name: str, value: str) -> str:
+            return '<select name="%s">%s</select>' % (
+                name,
+                "".join(
+                    '<option value="%s"%s>%s</option>'
+                    % (option, " selected" if option == value else "", option)
+                    for option in ("main", "sub", "third")
+                ),
+            )
+
         for camera in self.config.cameras:
             source = "vault" if camera.source == "vault" else redact_text(camera.source)
-            rows.append(
-                [
-                    escape(camera.id),
+            actions = ""
+            edit_details = ""
+            if can_edit:
+                actions = (
+                    '<button type="button" data-api-action="/api/cameras/%s/test" '
+                    'data-method="POST" data-body="{}">Test source</button>'
+                    '<button type="button" class="danger" data-camera-delete '
+                    'data-api-action="/api/cameras/%s" data-method="DELETE" '
+                    'data-confirm="Delete camera %s and its stored secret?">Delete camera</button>'
+                    % (escape(camera.id), escape(camera.id), escape(camera.id))
+                )
+                edit_details = (
+                    '<details data-camera-edit="%s"><summary>Edit camera</summary>'
+                    '<form data-api-form="/api/cameras/%s" data-method="PUT" class="form-grid stack">'
+                    '<label>Name <input name="name" value="%s" required></label>'
+                    '<label>Source URL or file <input name="source" value="" placeholder="Leave blank to keep current source" autocomplete="off"></label>'
+                    '<label class="checkbox"><input type="checkbox" name="enabled"%s> Enabled</label>'
+                    '<label>Analysis stream %s</label>'
+                    '<label>Record stream %s</label>'
+                    '<label>Live stream %s</label>'
+                    '<label>Profile <input name="profile" value="%s" placeholder="optional profile slug"></label>'
+                    '<label>RTSP transport <select name="rtsp_transport"><option value="tcp"%s>tcp</option><option value="udp"%s>udp</option></select></label>'
+                    '<div class="actions"><button type="submit" class="primary">Save camera</button></div>'
+                    "</form></details>"
+                    % (
+                        escape(camera.id),
+                        escape(camera.id),
+                        escape(camera.name),
+                        " checked" if camera.enabled else "",
+                        stream_select("analysis_stream", camera.analysis_stream),
+                        stream_select("record_stream", camera.record_stream),
+                        stream_select("live_stream", camera.live_stream),
+                        escape(camera.profile or ""),
+                        " selected" if camera.rtsp_transport == "tcp" else "",
+                        " selected" if camera.rtsp_transport == "udp" else "",
+                    )
+                )
+            camera_cards.append(
+                '<article class="camera-card">'
+                '<div class="camera-card-head"><h3>%s</h3>'
+                '<span class="badge %s">%s</span></div>'
+                '<div class="source mono">%s</div>'
+                '<div class="muted small">id: %s &middot; analysis %s &middot; record %s &middot; live %s</div>'
+                '<div class="actions">%s</div>%s</article>'
+                % (
                     escape(camera.name),
+                    "ok" if camera.enabled else "muted",
+                    "enabled" if camera.enabled else "disabled",
                     escape(source),
-                    escape("yes" if camera.enabled else "no"),
-                ]
+                    escape(camera.id),
+                    escape(camera.analysis_stream),
+                    escape(camera.record_stream),
+                    escape(camera.live_stream),
+                    actions,
+                    edit_details,
+                )
             )
+        configured = (
+            '<div class="camera-admin-grid">%s</div>' % "".join(camera_cards)
+            if camera_cards
+            else '<div class="empty-state">No cameras configured yet.</div>'
+        )
+        add_form = (
+            '<div class="panel"><h2 class="flush-top">Add camera</h2>'
+            '<form data-api-form="/api/cameras" data-method="POST" class="form-grid stack" data-camera-create>'
+            '<label>ID <input name="id" required pattern="[a-z0-9][a-z0-9_\\-]*" placeholder="front"></label>'
+            '<label>Name <input name="name" required placeholder="Front door"></label>'
+            '<label>Source URL or file <input name="source" required placeholder="rtsp://user:pass@192.168.1.10:554/stream2"></label>'
+            '<label>Profile <input name="profile" placeholder="optional profile slug"></label>'
+            '<label class="checkbox"><input type="checkbox" name="enabled" checked> Enabled</label>'
+            '<div class="actions"><button type="submit" class="primary">Add camera</button></div>'
+            "</form></div>"
+            if can_edit
+            else '<p class="muted">Your role can view cameras but cannot add or edit them.</p>'
+        )
         ptz_sections = []
         for camera in self.config.cameras:
             if not str(camera.source).lower().startswith("onvif://"):
                 continue
+            if not has_permission(principal.get("role"), "ptz.control"):
+                continue
             ptz_sections.append(
                 '<div class="panel" data-ptz-camera="%s">'
-                '<h3>%s</h3>'
+                '<h3>%s PTZ</h3>'
                 '<label>Profile token <input data-ptz-profile required></label>'
                 '<div class="row">'
-                '<button type="button" data-ptz-move data-pan="-0.4" title="Pan left" aria-label="Pan left">◀</button>'
-                '<button type="button" data-ptz-move data-tilt="0.4" title="Tilt up" aria-label="Tilt up">▲</button>'
-                '<button type="button" data-ptz-move data-tilt="-0.4" title="Tilt down" aria-label="Tilt down">▼</button>'
-                '<button type="button" data-ptz-move data-pan="0.4" title="Pan right" aria-label="Pan right">▶</button>'
+                '<button type="button" data-ptz-move data-pan="-0.4" title="Pan left" aria-label="Pan left">&#9664;</button>'
+                '<button type="button" data-ptz-move data-tilt="0.4" title="Tilt up" aria-label="Tilt up">&#9650;</button>'
+                '<button type="button" data-ptz-move data-tilt="-0.4" title="Tilt down" aria-label="Tilt down">&#9660;</button>'
+                '<button type="button" data-ptz-move data-pan="0.4" title="Pan right" aria-label="Pan right">&#9654;</button>'
                 '<button type="button" data-ptz-move data-zoom="0.4" title="Zoom in" aria-label="Zoom in">+</button>'
-                '<button type="button" data-ptz-move data-zoom="-0.4" title="Zoom out" aria-label="Zoom out">−</button>'
+                '<button type="button" data-ptz-move data-zoom="-0.4" title="Zoom out" aria-label="Zoom out">-</button>'
                 '<button type="button" data-ptz-stop>Stop</button>'
                 '<span class="muted" data-ptz-status></span>'
-                '</div></div>'
+                "</div></div>"
                 % (escape(camera.id), escape(camera.name))
             )
         ptz_html = (
-            "<h2>ONVIF PTZ</h2>" + "".join(ptz_sections)
+            '<h2>ONVIF PTZ controls</h2><div class="grid">%s</div>'
+            % "".join(ptz_sections)
             if ptz_sections
             else ""
         )
+        onvif_html = ""
+        if can_edit:
+            onvif_html = (
+                "<h2>ONVIF discovery</h2>"
+                '<div class="panel">'
+                '<div class="toolbar"><button type="button" data-onvif-discover>Discover ONVIF devices</button>'
+                '<span data-onvif-status class="muted"></span></div>'
+                '<div data-onvif-results class="stack-page" hidden></div>'
+                "<h3>Profiles by host</h3>"
+                '<form data-onvif-profiles class="form-grid">'
+                '<label>Host or IP <input name="host" required placeholder="192.168.1.50"></label>'
+                '<label>Username <input name="username" autocomplete="off"></label>'
+                '<label>Password <input name="password" type="password" autocomplete="off"></label>'
+                '<div class="actions align-end"><button type="submit">Get profiles</button></div>'
+                "</form>"
+                '<div data-onvif-profiles-results class="stack-page" hidden></div>'
+                "</div>"
+            )
         body = (
-            '<form data-api-form="/api/cameras" data-method="POST" class="stack">'
-            '<label>ID <input name="id" required pattern="[a-z0-9][a-z0-9_-]*"></label>'
-            '<label>Name <input name="name" required></label>'
-            '<label>Source URL or file <input name="source" required></label>'
-            '<button type="submit">Add camera</button></form>'
-            "<h2>Configured cameras</h2>"
-            + table(["ID", "Name", "Source", "Enabled"], rows)
-            + "<h2>ONVIF discovery</h2>"
-            '<div class="row"><button type="button" data-onvif-discover>Discover ONVIF devices</button>'
-            '<span data-onvif-status class="muted"></span></div>'
-            '<pre data-onvif-results hidden></pre>'
-            '<form data-onvif-profiles class="row">'
-            '<label>Host <input name="host" required></label>'
-            '<label>Username <input name="username" autocomplete="off"></label>'
-            '<label>Password <input name="password" type="password" autocomplete="off"></label>'
-            '<button type="submit">Get profiles</button></form>'
+            '<div class="stack-page">'
+            + add_form
+            + "<h2>Configured cameras</h2>"
+            + configured
+            + onvif_html
             + ptz_html
+            + "</div>"
         )
         return Response(
             body=render_page(
@@ -1239,16 +1672,229 @@ class WebApp:
             )
         )
 
+    def _page_zones(self, request, match, principal) -> Response:
+        can_edit = has_permission(principal.get("role"), "settings.edit")
+        cameras = list(self.config.cameras)
+        options = "".join(
+            '<option value="%s">%s (%s)</option>'
+            % (escape(camera.id), escape(camera.name), escape(camera.id))
+            for camera in cameras
+        )
+        if not options:
+            options = '<option value="">No cameras configured</option>'
+        disabled = "" if can_edit else " disabled"
+        template = (
+            '<div data-zones-page data-can-edit="@CANEDIT@" class="stack-page">'
+            '<div class="toolbar"><label>Camera <select data-zone-camera@DISABLED@>@OPTIONS@</select></label>'
+            '<span class="muted">Draw polygons over the camera snapshot. Values are normalized 0..1, '
+            "so they survive resolution changes.</span></div>"
+            '<div class="zones-layout">'
+            '<section class="panel zone-canvas-panel">'
+            '<div class="zone-canvas-wrap"><canvas data-zone-canvas width="1280" height="720" '
+            'aria-label="Zone drawing canvas"></canvas></div>'
+            '<div class="toolbar">'
+            '<button type="button" data-zone-mode="polygon"@DISABLED@>Draw polygon</button>'
+            '<button type="button" data-zone-finish@DISABLED@>Finish polygon</button>'
+            '<button type="button" data-zone-clear@DISABLED@>Clear points</button>'
+            '<button type="button" data-zone-line-mode@DISABLED@>Draw rule line</button>'
+            "</div>"
+            '<div class="form-grid">'
+            '<label>Zone name <input data-zone-name placeholder="walkway"@DISABLED@></label>'
+            '<label>Threshold (%) <input data-zone-threshold type="number" min="0" max="100" step="0.1" placeholder="camera default"@DISABLED@></label>'
+            '<label class="checkbox"><input type="checkbox" data-zone-exclude@DISABLED@> Exclude mask</label>'
+            '<div class="actions align-end"><button type="button" class="primary" data-zone-save@DISABLED@>Save zones</button>'
+            '<span class="muted" data-zone-status role="status"></span></div>'
+            "</div>"
+            '<div data-zone-list class="zone-list muted">Loading zones...</div>'
+            "</section>"
+            '<section class="panel">'
+            '<h2 class="flush-top">Rules</h2>'
+            '<form data-rule-form class="channel-row-form">'
+            '<div class="form-grid">'
+            '<label>Name <input name="name" required maxlength="128"@DISABLED@></label>'
+            '<label>Camera <select name="camera"@DISABLED@><option value="">Any camera</option>@OPTIONS@</select></label>'
+            '<label>Kind <select name="kind"@DISABLED@>'
+            '<option value="presence">presence</option><option value="enter">enter</option>'
+            '<option value="leave">leave</option><option value="loiter">loiter</option>'
+            '<option value="line">line crossing</option><option value="count">count</option>'
+            "</select></label>"
+            '<label>When <input name="when" placeholder="person, car" value="person"@DISABLED@></label>'
+            '<label>Zone <input name="zone" placeholder="optional zone name"@DISABLED@></label>'
+            '<label>Actions <input name="actions" placeholder="notify:hook"@DISABLED@></label>'
+            '<label>Loiter (s) <input name="loiter_s" type="number" min="0" step="1" value="0"@DISABLED@></label>'
+            '<label>Count min <input name="count_min" type="number" min="1" step="1" value="1"@DISABLED@></label>'
+            '<label>Cooldown (s) <input name="cooldown_s" type="number" min="0" step="1" value="0"@DISABLED@></label>'
+            '<label>Line points <input name="line" data-rule-line placeholder="draw on canvas or x,y;x,y" readonly@DISABLED@></label>'
+            '<label class="checkbox"><input type="checkbox" name="enabled" checked@DISABLED@> Enabled</label>'
+            "</div>"
+            '<div class="actions"><button type="submit" class="primary"@DISABLED@>Create / update rule</button>'
+            '<span class="muted" data-rule-status role="status"></span></div>'
+            "</form>"
+            '<div data-rules-list class="zone-list muted">Loading rules...</div>'
+            "</section>"
+            "</div>"
+            '<script src="/static/zones.js" defer></script>'
+            "</div>"
+        )
+        body = (
+            template.replace("@CANEDIT@", "true" if can_edit else "false")
+            .replace("@DISABLED@", disabled)
+            .replace("@OPTIONS@", options)
+        )
+        return Response(
+            body=render_page(
+                "Zones & Rules",
+                body,
+                user=principal["user"],
+                csrf=principal.get("csrf", ""),
+                active="zones",
+            )
+        )
+
     def _page_settings(self, request, match, principal) -> Response:
         safe = self._safe_config_toml()
+        can_edit = has_permission(principal.get("role"), "settings.edit")
+        disabled = "" if can_edit else " disabled"
+        profiles = []
+        for name, profile in sorted((self.config.profiles or {}).items()):
+            profiles.append("<li><strong>%s</strong></li>" % escape(name))
+        schedules = []
+        for name, schedule in sorted((self.config.schedules or {}).items()):
+            schedules.append(
+                "<li><strong>%s</strong>: %s %s-%s &rarr; profile %s</li>"
+                % (
+                    escape(name),
+                    escape(schedule.days),
+                    escape(schedule.start),
+                    escape(schedule.end),
+                    escape(schedule.profile),
+                )
+            )
+        profile_html = (
+            "<ul>%s</ul>" % "".join(profiles) if profiles else '<p class="muted">No profiles defined.</p>'
+        ) + (
+            "<ul>%s</ul>" % "".join(schedules) if schedules else '<p class="muted">No schedules defined.</p>'
+        )
+        field = lambda path, label, kind="text", extra="": (
+            '<label>%s <input data-config-path="%s" data-type="%s" type="%s"%s></label>'
+            % (
+                escape(label),
+                escape(path),
+                escape(kind),
+                "number" if kind == "number" else ("checkbox" if kind == "bool" else "text"),
+                extra,
+            )
+        )
+
+        def checkbox(path, label):
+            return (
+                '<label class="checkbox"><input type="checkbox" data-config-path="%s" data-type="bool"> %s</label>'
+                % (escape(path), escape(label))
+            )
+
+        def select(path, label, options):
+            opts = "".join(
+                '<option value="%s">%s</option>' % (escape(value), escape(value))
+                for value in options
+            )
+            return '<label>%s <select data-config-path="%s">%s</select></label>' % (
+                escape(label),
+                escape(path),
+                opts,
+            )
+
+        essentials = (
+            '<form data-settings-essentials class="stack-page">'
+            '<div class="settings-actions"><button type="submit" class="primary"%s>Save essentials</button>'
+            '<span data-settings-feedback class="muted" role="status"></span>'
+            '<span class="spacer"></span><a href="/models">Model manager</a></div>'
+            '<section class="settings-section"><h2>Recording</h2><div class="form-grid">'
+            + checkbox("record.enabled", "Enable recording")
+            + select("record.mode", "Mode", ("continuous", "motion", "event", "off"))
+            + select("record.codec", "Codec", ("copy", "h264"))
+            + field("record.segment_s", "Segment length (s)", "number", ' min="1" max="3600" step="1"')
+            + field("record.pre_capture_s", "Pre-capture (s)", "number", ' min="0" max="300" step="1"')
+            + field("record.post_capture_s", "Post-capture (s)", "number", ' min="0" max="300" step="1"')
+            + field("record.continuous_days", "Continuous retention (days)", "number", ' min="0" step="0.5"')
+            + field("record.motion_days", "Motion retention (days)", "number", ' min="0" step="0.5"')
+            + field("record.event_days", "Event retention (days)", "number", ' min="0" step="0.5"')
+            + field("record.max_size_gb", "Quota (GB, 0 = unlimited)", "number", ' min="0" step="1"')
+            + field("record.min_free_gb", "Minimum free disk (GB)", "number", ' min="0" step="1"')
+            + field("record.cleanup_interval_s", "Cleanup interval (s)", "number", ' min="1" step="60"')
+            + field("record.dir", "Recordings directory")
+            + field("record.cache_dir", "Cache directory")
+            + field("record.rtsp_transport", "RTSP transport", "text", ' pattern="tcp|udp"')
+            + checkbox("record.audio", "Record audio by default")
+            + "</div></section>"
+            '<section class="settings-section"><h2>Media and acceleration</h2><div class="form-grid">'
+            + field("record.ffmpeg_bin", "FFmpeg binary path (empty = autodetect)")
+            + select(
+                "hardware.decode",
+                "Hardware decode",
+                ("auto", "none", "nvdec", "qsv", "vaapi", "d3d11va", "videotoolbox"),
+            )
+            + select(
+                "inference.device",
+                "Inference device",
+                ("auto", "cpu", "cuda", "openvino", "directml", "coreml", "rocm"),
+            )
+            + field("inference.analysis_fps", "Analysis FPS", "number", ' min="0.1" max="60" step="0.1"')
+            + field("inference.queue_size", "Inference queue", "number", ' min="1" max="64" step="1"')
+            + "</div></section>"
+            '<section class="settings-section"><h2>Detection and motion</h2><div class="form-grid">'
+            + checkbox("motion.enabled", "Motion detection")
+            + select("motion.algorithm", "Motion algorithm", ("mog2", "running_avg", "frame_diff"))
+            + field("motion.threshold_pct", "Motion threshold (%)", "number", ' min="0" max="100" step="0.1"')
+            + field("motion.min_duration_frames", "Motion min frames", "number", ' min="1" max="120" step="1"')
+            + select(
+                "face.detector",
+                "Face backend",
+                ("none", "dlib_cnn", "dlib_hog", "insightface"),
+            )
+            + checkbox("detection.enabled", "Object detection")
+            + field("detection.model", "Object model")
+            + field("detection.min_score", "Object score threshold", "number", ' min="0" max="1" step="0.01"')
+            + "</div></section>"
+            '<section class="settings-section"><h2>Privacy, backup and remote view</h2><div class="form-grid">'
+            + checkbox("privacy.encrypt_embeddings", "Encrypt face embeddings at rest (next launch)")
+            + checkbox("privacy.blur_export_default", "Blur faces in exported clips by default")
+            + checkbox("backup.enabled", "Automatic SQLite backups")
+            + field("backup.interval_hours", "Backup interval (hours)", "number", ' min="0.1" max="720" step="0.5"')
+            + field("backup.keep", "Backups to keep", "number", ' min="1" max="365" step="1"')
+            + checkbox("restream.enabled", "Enable optional go2rtc WebRTC sidecar")
+            + field("restream.api_port", "go2rtc API port", "number", ' min="1" max="65535" step="1"')
+            + "</div></section>"
+            '<section class="settings-section"><h2>Web/API</h2><div class="form-grid">'
+            + checkbox("api.enabled", "Enable local web UI/API")
+            + field("api.listen", "Listen address (HOST:PORT)")
+            + "</div></section>"
+            "</form>"
+        )
         body = (
-            '<p class="muted">Edit TOML directly, or use <code>vigil config set</code>. '
-            "Unknown keys are rejected. Secrets are stored in the vault.</p>"
-            '<form data-settings-form class="stack">'
-            "<textarea spellcheck=\"false\">%s</textarea>"
-            '<div class="row"><button type="submit">Save and apply</button>'
-            '<span data-settings-feedback class="muted"></span></div></form>'
-            % escape(safe)
+            '<p class="muted">Changes are validated before writing and preserve profiles, '
+            "schedules, includes and vault-stored secrets. Secrets are never prefilled.</p>"
+            '<div data-settings-tabs>'
+            '<div class="tabs" role="tablist">'
+            '<button type="button" class="tab-button active" data-settings-tab="essentials" role="tab" aria-selected="true">Essentials</button>'
+            '<button type="button" class="tab-button" data-settings-tab="advanced" role="tab" aria-selected="false">Advanced (TOML)</button>'
+            '<button type="button" class="tab-button" data-settings-tab="profiles" role="tab" aria-selected="false">Profiles &amp; schedules</button>'
+            "</div>"
+            '<section class="tab-panel" data-settings-panel="essentials">%s</section>'
+            '<section class="tab-panel" data-settings-panel="advanced" hidden>'
+            '<p class="muted">Raw TOML remains available for advanced fields. Unknown keys are '
+            "rejected. Secrets stay in the vault.</p>"
+            '<form data-settings-form class="stack wide">'
+            '<textarea spellcheck="false"%s>%s</textarea>'
+            '<div class="row"><button type="submit" class="primary"%s>Save TOML and apply</button>'
+            '<span data-settings-toml-feedback class="muted"></span></div></form></section>'
+            '<section class="tab-panel" data-settings-panel="profiles" hidden>'
+            '<div class="settings-section"><h2>Defined profiles and schedules</h2>%s'
+            '<p class="muted">Edit profiles and schedules in the Advanced TOML tab; Essentials '
+            'saves never drop them. Polygon zones and detection rules are edited on the '
+            '<a href="/zones">Zones &amp; Rules</a> page.</p></div></section>'
+            "</div>"
+            '<script src="/static/settings.js" defer></script>'
+            % (essentials, disabled, escape(safe), disabled, profile_html)
         )
         return Response(
             body=render_page(
@@ -1260,18 +1906,262 @@ class WebApp:
             )
         )
 
+    def _page_models(self, request, match, principal) -> Response:
+        body = (
+            '<p class="muted">Model weights are never bundled. Each download requires '
+            "explicit license acceptance and is verified against a pinned SHA-256 and "
+            "size. Model files live under the local models directory.</p>"
+            '<div data-models-page data-accept-license-required="true" class="models-page">Loading model status…</div>'
+            '<noscript><p class="error">JavaScript is required to fetch or verify models.</p></noscript>'
+            '<script src="/static/models.js" defer></script>'
+        )
+        return Response(
+            body=render_page(
+                "Models",
+                body,
+                user=principal["user"],
+                csrf=principal.get("csrf", ""),
+                active="models",
+            )
+        )
+
+    def _models_payload(self) -> Dict[str, Any]:
+        from ..paths import models_for
+
+        root = models_for(self.config, self.context.data_path)
+        models = []
+        for item in model_manager.list_models(root):
+            model_id = str(item.get("id") or item.get("name") or "")
+            installed = bool(item.get("installed"))
+            if installed:
+                verdict = model_manager.verify_model(model_id, root)
+            else:
+                verdict = {"ok": False, "reason": "not installed"}
+            models.append(
+                {
+                    "id": model_id,
+                    "name": model_id,
+                    "kind": item.get("kind", ""),
+                    "filename": item.get("filename", ""),
+                    "installed": installed,
+                    "verified": bool(verdict.get("ok")),
+                    "reason": str(verdict.get("reason") or ""),
+                    "license": item.get("license", ""),
+                    "notice": item.get("notice", ""),
+                    "size_bytes": int(item.get("size_bytes") or 0),
+                    "source": str(item.get("source") or ""),
+                    "fetched_path": str(item.get("fetched_path") or ""),
+                    "fetch_command": item.get("fetch_command", ""),
+                }
+            )
+        face_status = getattr(getattr(self.context, "backend", None), "status", None)
+        if face_status is None:
+            face_status = getattr(self.context, "status", None)
+        detector = getattr(self.context, "object_detector", None)
+        detection_status = getattr(detector, "status", None)
+        return {
+            "models": models,
+            "backends": {
+                "face": {
+                    "available": bool(getattr(face_status, "available", False)),
+                    "detector": getattr(face_status, "detector", ""),
+                    "provider": getattr(face_status, "provider", ""),
+                    "model": getattr(face_status, "model", ""),
+                    "reason": getattr(face_status, "reason", "not available"),
+                },
+                "detection": {
+                    "available": bool(getattr(detection_status, "available", False)),
+                    "provider": getattr(detection_status, "provider", ""),
+                    "model": getattr(detection_status, "model", ""),
+                    "reason": getattr(detection_status, "reason", "not configured"),
+                },
+            },
+        }
+
+    def _api_models(self, request, match, principal) -> Response:
+        return _json_response(self._models_payload())
+
+    def _api_models_fetch(self, request, match, principal) -> Response:
+        from ..paths import models_for
+
+        data = request.json_dict()
+        model_id = str(data.get("id") or data.get("name") or "").strip()
+        if not model_id:
+            raise HTTPError(400, "model id is required")
+        entry = model_manager.MODEL_REGISTRY.get(model_id)
+        if entry is None:
+            raise HTTPError(400, "unknown model: %s" % model_id)
+        if data.get("accept_license") is not True:
+            raise HTTPError(
+                400,
+                "accept_license=true is required after reading the license notice for %s"
+                % model_id,
+            )
+        root = models_for(self.config, self.context.data_path)
+        try:
+            result = model_manager.fetch_model(
+                model_id,
+                root,
+                accept_license=True,
+            )
+        except model_manager.ModelLicenseError as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        except (model_manager.ModelError, OSError) as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        payload = dict(result)
+        payload["ok"] = True
+        payload["id"] = model_id
+        payload["license"] = str(payload.get("license") or entry.get("license") or "")
+        payload["path"] = str(payload.get("path") or "")
+        payload["notice_path"] = str(payload.get("notice_path") or "")
+        self._audit(
+            request,
+            "models.fetch",
+            target=model_id,
+            detail={"kind": entry.get("kind"), "license": entry.get("license")},
+        )
+        return _json_response(payload)
+
+    def _api_models_verify(self, request, match, principal) -> Response:
+        from ..paths import models_for
+
+        data = request.json_dict() if request.body else {}
+        target = str(data.get("id") or data.get("name") or "").strip() if isinstance(data, dict) else ""
+        root = models_for(self.config, self.context.data_path)
+        if target:
+            if target not in model_manager.MODEL_REGISTRY:
+                raise HTTPError(400, "unknown model: %s" % target)
+            ids = [target]
+        else:
+            ids = list(model_manager.MODEL_REGISTRY)
+        results = []
+        for model_id in ids:
+            verdict = model_manager.verify_model(model_id, root)
+            entry = model_manager.MODEL_REGISTRY.get(model_id) or {}
+            results.append(
+                {
+                    "id": model_id,
+                    "name": model_id,
+                    "kind": entry.get("kind", ""),
+                    "installed": bool(verdict.get("ok")),
+                    "verified": bool(verdict.get("ok")),
+                    "reason": str(verdict.get("reason") or ""),
+                    "path": str(verdict.get("path") or ""),
+                    "license": entry.get("license", ""),
+                    "notice": entry.get("notice", ""),
+                }
+            )
+        self._audit(
+            request,
+            "models.verify",
+            target=target,
+            detail={"count": len(results)},
+        )
+        return _json_response(
+            {
+                "ok": all(item["verified"] for item in results) if target else all(
+                    item["verified"] for item in results if item["installed"]
+                ),
+                "models": results,
+            }
+        )
+
+    def _api_models_remove(self, request, match, principal) -> Response:
+        from ..paths import models_for
+
+        data = request.json_dict()
+        model_id = str(data.get("id") or data.get("name") or "").strip()
+        if not model_id:
+            raise HTTPError(400, "model id is required")
+        root = models_for(self.config, self.context.data_path)
+        try:
+            result = model_manager.remove_model(model_id, root)
+        except model_manager.ModelError as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        self._audit(request, "models.remove", target=model_id)
+        payload = dict(result)
+        payload["id"] = model_id
+        return _json_response(payload)
+
     def _page_notifications(self, request, match, principal) -> Response:
         channels = self.config.notifications.channels
-        channel_rows = [
-            [
-                escape(item.id or item.type),
-                escape(item.type),
-                escape("yes" if item.enabled else "no"),
-                escape(", ".join(item.events) or "all"),
-                escape(item.cooldown_s),
-            ]
-            for item in channels
-        ]
+        can_edit = has_permission(principal.get("role"), "settings.edit")
+        channel_cards = []
+        for item in channels:
+            cid = escape(item.id or item.type)
+            actions = ""
+            edit_form = ""
+            if can_edit:
+                actions = (
+                    '<button type="button" data-channel-test="%s">Send test</button>'
+                    '<button type="button" data-api-action="/api/notifications/channels/%s" '
+                    'data-method="PATCH" data-body=\'{"enabled": %s}\'>%s</button>'
+                    '<button type="button" class="danger" data-api-action="/api/notifications/channels/%s" '
+                    'data-method="DELETE" data-confirm="Delete notification channel %s?">Delete</button>'
+                    % (
+                        cid,
+                        cid,
+                        "false" if item.enabled else "true",
+                        "Disable" if item.enabled else "Enable",
+                        cid,
+                        cid,
+                    )
+                )
+                edit_form = (
+                    '<details><summary>Edit destination</summary>'
+                    '<form data-channel-edit="%s" class="channel-row-form">'
+                    '<label>URL <input name="url" value="%s" placeholder="https://..."></label>'
+                    '<label>Secret / token <input name="secret" type="password" value="" '
+                    'placeholder="Leave blank to keep stored secret" autocomplete="new-password"></label>'
+                    '<label>Cooldown (s) <input name="cooldown_s" type="number" min="0" step="1" value="%s"></label>'
+                    '<div class="actions"><button type="submit" class="primary">Save channel</button>'
+                    '<span class="channel-secret-note">Changing the destination requires re-entering the secret.</span></div>'
+                    "</form></details>"
+                    % (cid, escape(redact_text(item.url or "")), escape(item.cooldown_s))
+                )
+            channel_cards.append(
+                '<article class="channel-card" data-channel-id="%s">'
+                '<div class="channel-card-head"><h3>%s</h3>'
+                '<span class="badge %s">%s</span></div>'
+                '<div class="muted small">type: %s &middot; events: %s &middot; cooldown: %ss</div>'
+                '<div class="source mono">%s</div>'
+                '<div class="actions">%s<span class="muted small" data-channel-test-status></span></div>%s'
+                "</article>"
+                % (
+                    cid,
+                    cid,
+                    "ok" if item.enabled else "muted",
+                    "enabled" if item.enabled else "disabled",
+                    escape(item.type),
+                    escape(", ".join(item.events) or "all"),
+                    escape(item.cooldown_s),
+                    escape(redact_text(item.url or item.ntfy_url or item.smtp_host or item.mqtt_host or "")),
+                    actions,
+                    edit_form,
+                )
+            )
+        channels_html = (
+            '<div class="channel-grid">%s</div>' % "".join(channel_cards)
+            if channel_cards
+            else '<div class="empty-state">No notification channels configured.</div>'
+        )
+        create_form = ""
+        if can_edit:
+            create_form = (
+                '<div class="panel" data-channel-create><h2 class="flush-top">Add channel</h2>'
+                '<form data-api-form="/api/notifications/channels" data-method="POST" class="form-grid stack">'
+                '<label>ID <input name="id" pattern="[a-z0-9][a-z0-9_\\-]*" placeholder="hook (or auto)"></label>'
+                '<label>Type <select name="type"><option value="webhook">webhook</option>'
+                '<option value="ntfy">ntfy</option><option value="telegram">telegram</option>'
+                '<option value="smtp">smtp</option><option value="mqtt">mqtt</option></select></label>'
+                '<label>Destination URL <input name="url" placeholder="https://example.test/hook"></label>'
+                '<label>Secret / token <input name="secret" type="password" value="" autocomplete="new-password"></label>'
+                '<label>Events <input name="events" placeholder="stranger, motion (blank = all)"></label>'
+                '<label>Cooldown (s) <input name="cooldown_s" type="number" min="0" value="0"></label>'
+                '<label class="checkbox"><input type="checkbox" name="enabled" checked> Enabled</label>'
+                '<div class="actions"><button type="submit" class="primary">Add channel</button></div>'
+                "</form></div>"
+            )
         deliveries = self.context.reader.notifications(limit=100)
         delivery_rows = [
             [
@@ -1284,10 +2174,13 @@ class WebApp:
             for row in deliveries
         ]
         body = (
-            "<h2>Channels</h2>"
-            + table(["Channel", "Type", "Enabled", "Events", "Cooldown"], channel_rows)
-            + "<h2>Delivery log</h2>"
-            + table(["Time", "Channel", "Status", "Reason", "Attempts"], delivery_rows)
+            '<div class="stack-page">%s<h2>Channels</h2>%s'
+            '<h2>Delivery log</h2>%s</div>'
+            % (
+                create_form,
+                channels_html,
+                table(["Time", "Channel", "Status", "Reason", "Attempts"], delivery_rows),
+            )
         )
         return Response(
             body=render_page(
@@ -1314,41 +2207,123 @@ class WebApp:
 
     def _page_users(self, request, match, principal) -> Response:
         users = self.auth_store.list_users()
-        user_rows = [
-            [
-                escape(item["id"]),
-                escape(item["username"]),
-                escape(item["role"]),
-                escape("yes" if item["enabled"] else "no"),
-            ]
-            for item in users
-        ]
+        user_cards = []
+        for item in users:
+            uid = int(item["id"])
+            role = str(item.get("role") or "viewer")
+            options = "".join(
+                '<option value="%s"%s>%s</option>'
+                % (value, " selected" if value == role else "", value)
+                for value in ("viewer", "operator", "admin")
+            )
+            totp_enabled = bool(item.get("totp_enabled"))
+            if totp_enabled:
+                totp_controls = (
+                    '<form data-totp-disable data-user-id="%d" class="row">'
+                    '<label>Authenticator or recovery code <input name="code" required autocomplete="one-time-code"></label>'
+                    '<button type="submit" class="danger">Disable 2FA</button></form>'
+                    % uid
+                )
+            else:
+                totp_controls = (
+                    '<button type="button" data-totp-setup="%d">Set up 2FA</button>'
+                    '<div data-totp-result="%d" hidden></div>' % (uid, uid)
+                )
+            edit_form = (
+                '<details data-user-edit="%d"><summary>Edit user</summary>'
+                '<form data-api-form="/api/auth/users/%d" data-method="PATCH" class="form-grid">'
+                '<label>Role <select name="role">%s</select></label>'
+                '<label>New password <input name="password" type="password" minlength="8" '
+                'placeholder="Leave blank to keep current password" autocomplete="new-password"></label>'
+                '<label class="checkbox"><input type="checkbox" name="enabled"%s> Enabled</label>'
+                '<div class="actions"><button type="submit" class="primary">Save user</button></div>'
+                "</form>"
+                '<div class="panel tight"><h3>Two-factor authentication (TOTP) '
+                '<span class="badge %s">%s</span></h3>%s</div>'
+                "</details>"
+                % (
+                    uid,
+                    uid,
+                    options,
+                    " checked" if item.get("enabled", 1) else "",
+                    "ok" if totp_enabled else "muted",
+                    "enabled" if totp_enabled else "off",
+                    totp_controls,
+                )
+            )
+            user = principal.get("user") or {}
+            own_id = int(user.get("id") or user.get("user_id") or 0)
+            delete_button = (
+                '<button type="button" class="danger" data-user-delete '
+                'data-api-action="/api/auth/users/%d" data-method="DELETE" '
+                'data-confirm="Delete user %s?">Delete user</button>'
+                % (uid, escape(item.get("username")))
+                if uid != own_id
+                else ""
+            )
+            user_cards.append(
+                '<article class="person-card"><div class="person-card-head">'
+                "<h3>%s</h3>"
+                '<span class="badge %s">%s</span></div>'
+                '<div class="muted small">User #%d &middot; %s</div>'
+                '<div class="actions">%s</div>%s</article>'
+                % (
+                    escape(item.get("username")),
+                    "ok" if item.get("enabled", 1) else "muted",
+                    "enabled" if item.get("enabled", 1) else "disabled",
+                    uid,
+                    escape(role),
+                    delete_button,
+                    edit_form,
+                )
+            )
         keys = self.auth_store.list_api_keys()
-        key_rows = [
-            [
-                escape(item["id"]),
-                escape(item["name"]),
-                escape(item["prefix"]),
-                escape(item["role"]),
-                escape("revoked" if item.get("revoked_at") else "active"),
-            ]
-            for item in keys
-        ]
+        key_rows = []
+        for item in keys:
+            kid = int(item["id"])
+            status = "revoked" if item.get("revoked_at") else "active"
+            key_rows.append(
+                [
+                    escape(kid),
+                    escape(item["name"]),
+                    escape(item["prefix"]),
+                    escape(item["role"]),
+                    escape(status),
+                    (
+                        '<button type="button" class="danger" data-key-revoke '
+                        'data-api-action="/api/auth/api-keys/%d" data-method="DELETE" '
+                        'data-confirm="Revoke API key %s?">Revoke</button>'
+                        % (kid, escape(item["name"]))
+                        if status == "active"
+                        else ""
+                    ),
+                ]
+            )
         body = (
-            '<form data-api-form="/api/auth/users" data-method="POST" class="row">'
-            '<label>Username <input name="username" required></label>'
-            '<label>Password <input name="password" type="password" required minlength="8"></label>'
+            '<div class="stack-page">'
+            '<div class="panel"><h2 class="flush-top">Add user</h2>'
+            '<form data-api-form="/api/auth/users" data-method="POST" class="form-grid">'
+            '<label>Username <input name="username" required minlength="3"></label>'
+            '<label>Password <input name="password" type="password" required minlength="8" autocomplete="new-password"></label>'
             '<label>Role <select name="role"><option value="viewer">viewer</option>'
             '<option value="operator">operator</option><option value="admin">admin</option></select></label>'
-            '<button type="submit">Add user</button></form>'
-            + table(["ID", "Username", "Role", "Enabled"], user_rows)
-            + '<h2>API keys</h2>'
-            '<form data-api-form="/api/auth/api-keys" data-method="POST" class="row">'
+            '<div class="actions align-end"><button type="submit" class="primary">Add user</button></div>'
+            "</form></div>"
+            '<h2>Users</h2><div class="people-grid">%s</div>'
+            '<h2>API keys</h2>'
+            '<div class="panel"><form data-api-key-form class="form-grid">'
             '<label>Name <input name="name" required></label>'
             '<label>Role <select name="role"><option value="viewer">viewer</option>'
             '<option value="operator">operator</option><option value="admin">admin</option></select></label>'
-            '<button type="submit">Create key</button></form>'
-            + table(["ID", "Name", "Prefix", "Role", "Status"], key_rows)
+            '<label>Scopes <input name="scopes" placeholder="people.view, events.view (blank = role)"></label>'
+            '<div class="actions align-end"><button type="submit" class="primary">Create API key</button></div>'
+            "</form>"
+            '<pre data-key-token hidden></pre></div>'
+            "%s</div>"
+            % (
+                "".join(user_cards) if user_cards else '<div class="empty-state">No users.</div>',
+                table(["ID", "Name", "Prefix", "Role", "Status", "Action"], key_rows),
+            )
         )
         return Response(
             body=render_page(
@@ -1858,8 +2833,90 @@ class WebApp:
         self._audit(request, "people.photo", target=str(pid), detail={"count": len(results)})
         return _json_response({"results": results})
 
+    def _api_person_photo_delete(self, request, match, principal) -> Response:
+        pid = int(match.group(1))
+        image_id = int(match.group(2))
+        if self.context.reader.person(pid) is None:
+            raise HTTPError(404, "person not found")
+        row = next(
+            (
+                item
+                for item in self.context.people_store.images(pid)
+                if int(item.get("id") or 0) == image_id
+            ),
+            None,
+        )
+        if row is None:
+            raise HTTPError(404, "photo not found")
+        root = Path(people_dir(self.config, self.context.data_path)).resolve()
+        target = Path(str(row.get("path") or ""))
+        if not str(target):
+            raise HTTPError(400, "photo path is invalid")
+        try:
+            resolved = target.resolve()
+            if resolved.parent != root:
+                raise HTTPError(400, "photo path is outside the people directory")
+        except HTTPError:
+            raise
+        except OSError as err:
+            raise HTTPError(400, _safe_error("invalid photo path: %s" % err))
+        if target.is_symlink() or resolved.is_symlink():
+            raise HTTPError(400, "photo path is a symlink")
+        try:
+            self.context.embeddings.remove_image(image_id)
+        except Exception:
+            pass
+        deleted = self.context.people_store.delete_image(pid, image_id)
+        if deleted is None:
+            raise HTTPError(404, "photo not found")
+        if resolved.is_file():
+            try:
+                resolved.unlink()
+            except OSError as err:
+                raise HTTPError(500, _safe_error("could not delete photo: %s" % err))
+        self.context.rebuild_gallery()
+        self.context.refresh_people_state()
+        self._audit(request, "people.photo.delete", target=str(pid), detail={"image_id": image_id})
+        return _json_response({"deleted": True, "id": image_id, "person_id": pid})
+
     def _api_clusters(self, request, match, principal) -> Response:
         return _json_response(self.cluster_store.list(200))
+
+    def _api_cluster_crop(self, request, match, principal) -> Response:
+        from sqlalchemy import select
+
+        from ..storage.schema import event as event_table
+
+        cluster_id = int(match.group(1))
+        if self.cluster_store.get(cluster_id) is None:
+            raise HTTPError(404, "cluster not found")
+        with self.context.database.engine.connect() as conn:
+            row = conn.execute(
+                select(event_table.c.snapshot_id)
+                .where(
+                    event_table.c.unknown_cluster_id == cluster_id,
+                    event_table.c.snapshot_id.is_not(None),
+                )
+                .order_by(event_table.c.ts_start.desc())
+                .limit(1)
+            ).first()
+        if row is None or row[0] is None:
+            raise HTTPError(404, "no snapshot for this cluster")
+        snapshot = self.context.reader.snapshot(int(row[0]))
+        if snapshot is None:
+            raise HTTPError(404, "snapshot not found")
+        path = resolve_under(
+            snapshots_dir(self.config, self.context.data_path),
+            str(snapshot.get("path") or ""),
+        )
+        if path is None or not path.is_file():
+            raise HTTPError(404, "snapshot file is missing")
+        self._audit(request, "clusters.crop", target=str(cluster_id))
+        return Response(
+            file=path,
+            file_size=path.stat().st_size,
+            content_type="image/jpeg",
+        )
 
     def _api_cluster_merge(self, request, match, principal) -> Response:
         source_id = int(match.group(1))
@@ -1974,11 +3031,211 @@ class WebApp:
             "enabled": camera.enabled,
             "analysis_stream": camera.analysis_stream,
             "record_stream": camera.record_stream,
+            "detect_stream": camera.detect_stream,
+            "live_stream": camera.live_stream,
+            "profile": camera.profile,
+            "rtsp_transport": camera.rtsp_transport,
+            "snapshot_enabled": camera.snapshot_enabled,
             "state": getattr(state, "value", state) if state is not None else None,
         }
 
     def _api_cameras(self, request, match, principal) -> Response:
         return _json_response([self._camera_summary(camera) for camera in self.config.cameras])
+
+    @staticmethod
+    def _validate_zones(raw_zones) -> List[ZoneConfig]:
+        if not isinstance(raw_zones, list):
+            raise HTTPError(400, "zones must be a list")
+        zones: List[ZoneConfig] = []
+        names = set()
+        for item in raw_zones:
+            if not isinstance(item, dict):
+                raise HTTPError(400, "each zone must be an object")
+            try:
+                zone = ZoneConfig.model_validate(item)
+            except Exception as err:
+                raise HTTPError(400, _safe_error(str(err)))
+            if zone.name in names:
+                raise HTTPError(400, "duplicate zone name: %s" % zone.name)
+            names.add(zone.name)
+            points = [(float(x), float(y)) for x, y in zone.points]
+            if len(points) < 3:
+                raise HTTPError(400, "a zone needs at least 3 points")
+            area = 0.0
+            for index in range(len(points)):
+                x1, y1 = points[index]
+                x2, y2 = points[(index + 1) % len(points)]
+                area += x1 * y2 - x2 * y1
+            if abs(area) / 2.0 < 1e-6:
+                raise HTTPError(400, "zone polygon is degenerate")
+
+            def cross(a, b, c):
+                return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+            def on_segment(a, b, point):
+                return (
+                    min(a[0], b[0]) - 1e-12 <= point[0] <= max(a[0], b[0]) + 1e-12
+                    and min(a[1], b[1]) - 1e-12 <= point[1] <= max(a[1], b[1]) + 1e-12
+                )
+
+            def segments_intersect(a, b, c, d):
+                d1, d2 = cross(c, d, a), cross(c, d, b)
+                d3, d4 = cross(a, b, c), cross(a, b, d)
+                if ((d1 > 0 and d2 < 0) or (d1 < 0 and d2 > 0)) and (
+                    (d3 > 0 and d4 < 0) or (d3 < 0 and d4 > 0)
+                ):
+                    return True
+                if abs(d1) <= 1e-12 and on_segment(c, d, a):
+                    return True
+                if abs(d2) <= 1e-12 and on_segment(c, d, b):
+                    return True
+                if abs(d3) <= 1e-12 and on_segment(a, b, c):
+                    return True
+                if abs(d4) <= 1e-12 and on_segment(a, b, d):
+                    return True
+                return False
+
+            count = len(points)
+            for i in range(count):
+                a = points[i]
+                b = points[(i + 1) % count]
+                for j in range(i + 1, count):
+                    if j == i or (j + 1) % count == i or (i + 1) % count == j:
+                        continue
+                    c = points[j]
+                    d = points[(j + 1) % count]
+                    if segments_intersect(a, b, c, d):
+                        raise HTTPError(400, "zone polygon must not self-intersect")
+            zones.append(zone)
+        return zones
+
+    def _api_camera_zones(self, request, match, principal) -> Response:
+        camera_id = str(match.group(1))
+        try:
+            camera = self.config.camera(camera_id)
+        except KeyError as err:
+            raise HTTPError(404, "camera not found") from err
+        return _json_response(
+            {
+                "camera_id": camera.id,
+                "zones": [zone.model_dump(mode="json") for zone in camera.zones],
+                "config_schema": int(self.config.schema),
+            }
+        )
+
+    def _api_camera_zones_save(self, request, match, principal) -> Response:
+        camera_id = str(match.group(1))
+        data = request.json_dict()
+        raw_zones = data.get("zones") if isinstance(data, dict) else None
+        if raw_zones is None and isinstance(request.json_body, list):
+            raw_zones = request.json_body
+        zones = self._validate_zones(raw_zones)
+        candidate = self.config.model_copy(deep=True)
+        try:
+            index = next(
+                i for i, camera in enumerate(candidate.cameras) if camera.id == camera_id
+            )
+        except StopIteration as err:
+            raise HTTPError(404, "camera not found") from err
+        candidate.cameras[index] = candidate.cameras[index].model_copy(
+            update={"zones": zones}
+        )
+        try:
+            candidate = VigilConfig.model_validate(candidate.model_dump(mode="python"))
+        except Exception as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        self._save_config_model(candidate, request)
+        saved = self.config.camera(camera_id)
+        self._audit(
+            request,
+            "cameras.zones",
+            target=camera_id,
+            detail={"zones": len(saved.zones)},
+        )
+        return _json_response(
+            {
+                "ok": True,
+                "validated": True,
+                "camera_id": camera_id,
+                "zones": [zone.model_dump(mode="json") for zone in saved.zones],
+                "config_schema": int(self.config.schema),
+            }
+        )
+
+    def _api_rules(self, request, match, principal) -> Response:
+        return _json_response(
+            [rule.model_dump(mode="json") for rule in self.config.rules]
+        )
+
+    def _api_rule_create(self, request, match, principal) -> Response:
+        data = request.json_dict()
+        try:
+            rule = RuleConfig.model_validate(data)
+        except Exception as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        if any(item.name == rule.name for item in self.config.rules):
+            raise HTTPError(409, "rule name already exists")
+        candidate = self.config.model_copy(deep=True)
+        candidate.rules.append(rule)
+        try:
+            candidate = VigilConfig.model_validate(candidate.model_dump(mode="python"))
+        except Exception as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        self._save_config_model(candidate, request)
+        self._audit(request, "rules.create", target=rule.name)
+        return _json_response(
+            self.config.rules[-1].model_dump(mode="json"), status=201
+        )
+
+    def _api_rule_update(self, request, match, principal) -> Response:
+        name = unquote(str(match.group(1)))
+        data = request.json_dict()
+        candidate = self.config.model_copy(deep=True)
+        index = next(
+            (i for i, item in enumerate(candidate.rules) if item.name == name),
+            None,
+        )
+        if index is None:
+            raise HTTPError(404, "rule not found")
+        existing = candidate.rules[index]
+        payload = existing.model_dump(mode="python")
+        payload.update({key: value for key, value in data.items() if key != "_csrf"})
+        try:
+            updated = RuleConfig.model_validate(payload)
+        except Exception as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        if updated.name != name and any(
+            item.name == updated.name for item in candidate.rules if item.name != name
+        ):
+            raise HTTPError(409, "rule name already exists")
+        candidate.rules[index] = updated
+        try:
+            candidate = VigilConfig.model_validate(candidate.model_dump(mode="python"))
+        except Exception as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        self._save_config_model(candidate, request)
+        self._audit(
+            request,
+            "rules.update",
+            target=updated.name,
+            detail={"previous_name": name},
+        )
+        return _json_response(updated.model_dump(mode="json"))
+
+    def _api_rule_delete(self, request, match, principal) -> Response:
+        name = unquote(str(match.group(1)))
+        candidate = self.config.model_copy(deep=True)
+        remaining = [item for item in candidate.rules if item.name != name]
+        if len(remaining) == len(candidate.rules):
+            raise HTTPError(404, "rule not found")
+        candidate.rules = remaining
+        try:
+            candidate = VigilConfig.model_validate(candidate.model_dump(mode="python"))
+        except Exception as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        self._save_config_model(candidate, request)
+        self._audit(request, "rules.delete", target=name)
+        return _json_response({"deleted": True, "name": name})
 
     def _api_camera_save(self, request, match, principal) -> Response:
         data = request.json_dict()
@@ -1990,7 +3247,16 @@ class WebApp:
             except KeyError as err:
                 raise HTTPError(404, "camera not found") from err
             payload = old.model_dump(mode="python")
-            payload.update({key: value for key, value in data.items() if value is not None})
+            updates = {
+                key: value for key, value in data.items() if value is not None
+            }
+            if "source" in updates:
+                raw_source = str(updates.get("source") or "").strip()
+                # Blank, vault or masked source on an edit means "unchanged".
+                # A stale masked value must never replace a stored credential.
+                if raw_source in ("", "vault", MASKED_SECRET) or "***" in raw_source:
+                    updates.pop("source", None)
+            payload.update(updates)
             try:
                 updated = CameraConfig.model_validate(payload)
             except Exception as err:
@@ -2414,6 +3680,43 @@ class WebApp:
             return _json_response({"enabled": False, "available": False, "mode": "mjpeg"})
         return _json_response(manager.status())
 
+    def _restream_proxy(self, request, match, principal) -> Response:
+        from .restream_proxy import ProxyError, proxy_request
+
+        camera_id = str(match.group(1))
+        rest = str(match.group(2) or "")
+        if not any(camera.id == camera_id for camera in self.config.cameras):
+            raise HTTPError(404, "camera not found")
+        if not self.config.restream.enabled:
+            raise HTTPError(
+                503, "go2rtc restream is disabled; MJPEG fallback is active"
+            )
+        manager = getattr(self.context, "restream", None)
+        status = manager.status() if manager is not None else {}
+        if not status.get("running"):
+            raise HTTPError(
+                503, "go2rtc sidecar is not running; use the MJPEG fallback"
+            )
+        query_string = urlencode(request.query, doseq=True)
+        try:
+            result = proxy_request(
+                method=request.method,
+                camera_id=camera_id,
+                rest=rest,
+                query_string=query_string,
+                headers=request.headers,
+                body=request.body,
+                api_port=int(self.config.restream.api_port),
+            )
+        except ProxyError as err:
+            raise HTTPError(err.status, _safe_error(err.message))
+        return Response(
+            status=result.status,
+            content_type=result.content_type,
+            headers=result.headers,
+            stream=result.stream,
+        )
+
     def _api_camera_restream(self, request, match, principal) -> Response:
         camera_id = str(match.group(1))
         if camera_id not in list(getattr(self.context.manager, "camera_ids", []) or []):
@@ -2433,6 +3736,260 @@ class WebApp:
 
     def _api_notifications(self, request, match, principal) -> Response:
         return _json_response(self.context.reader.notifications(limit=200))
+
+    def _api_notification_channels(self, request, match, principal) -> Response:
+        items = []
+        for channel in self.config.notifications.channels:
+            item = channel.model_dump(mode="json")
+            _mask_channel_dict(item)
+            items.append(item)
+        return _json_response(items)
+
+    @staticmethod
+    def _reject_stale_secret_payload(data: Dict[str, Any]) -> None:
+        for name in _SECRET_FIELDS:
+            if data.get(name) == MASKED_SECRET:
+                raise HTTPError(
+                    400,
+                    "a masked secret cannot be submitted for a new or changed destination; re-enter it",
+                )
+        headers = data.get("headers")
+        if isinstance(headers, dict):
+            for key, value in headers.items():
+                if value == MASKED_SECRET:
+                    raise HTTPError(
+                        400,
+                        "a masked header secret cannot be submitted for a new or changed destination; re-enter it",
+                    )
+
+    def _api_notification_channel_create(self, request, match, principal) -> Response:
+        data = request.json_dict()
+        self._reject_stale_secret_payload(data)
+        payload = {
+            key: value
+            for key, value in data.items()
+            if key not in ("_csrf",)
+        }
+        if not str(payload.get("id") or "").strip():
+            payload["id"] = "channel-%d" % (
+                len(self.config.notifications.channels) + 1
+            )
+        for list_field in ("events", "cameras", "smtp_to"):
+            if isinstance(payload.get(list_field), str):
+                payload[list_field] = [
+                    item.strip()
+                    for item in str(payload[list_field]).split(",")
+                    if item.strip()
+                ]
+        try:
+            channel = ChannelConfig.model_validate(payload)
+        except Exception as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        if any(
+            item.id == channel.id
+            for item in self.config.notifications.channels
+        ):
+            raise HTTPError(409, "notification channel id already exists")
+        candidate = self.config.model_copy(deep=True)
+        candidate.notifications.channels.append(channel)
+        self._save_config_model(candidate, request)
+        saved = next(
+            (
+                item
+                for item in self.config.notifications.channels
+                if item.id == channel.id
+            ),
+            channel,
+        )
+        result = saved.model_dump(mode="json")
+        _mask_channel_dict(result)
+        self._audit(
+            request,
+            "notifications.channel.create",
+            target=channel.id,
+            detail={"type": channel.type},
+        )
+        return _json_response(result, status=201)
+
+    def _api_notification_channel_update(self, request, match, principal) -> Response:
+        channel_id = str(match.group(1))
+        existing = next(
+            (
+                item
+                for item in self.config.notifications.channels
+                if item.id == channel_id
+            ),
+            None,
+        )
+        if existing is None:
+            raise HTTPError(404, "notification channel not found")
+        data = request.json_dict()
+        if "id" in data and str(data.get("id") or "") != channel_id:
+            raise HTTPError(400, "channel id cannot be changed")
+        payload = existing.model_dump(mode="python")
+        incoming = {
+            key: value for key, value in data.items() if key not in ("id", "_csrf")
+        }
+        for list_field in ("events", "cameras", "smtp_to"):
+            if isinstance(incoming.get(list_field), str):
+                incoming[list_field] = [
+                    item.strip()
+                    for item in str(incoming[list_field]).split(",")
+                    if item.strip()
+                ]
+        headers_in = incoming.pop("headers", None)
+        payload.update(incoming)
+        if isinstance(headers_in, dict):
+            headers = dict(existing.headers or {})
+            for header_name, header_value in headers_in.items():
+                if header_value in ("", MASKED_SECRET):
+                    if header_name in headers:
+                        headers[header_name] = headers[header_name]
+                    else:
+                        headers.pop(header_name, None)
+                elif header_value is None:
+                    headers.pop(header_name, None)
+                else:
+                    headers[header_name] = header_value
+            payload["headers"] = headers
+        # Blank or masked secret fields mean unchanged on the same destination.
+        for name in _SECRET_FIELDS:
+            if name in incoming and incoming.get(name) in ("", MASKED_SECRET, None):
+                payload[name] = getattr(existing, name)
+        try:
+            updated = ChannelConfig.model_validate(payload)
+        except Exception as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        if _channel_destination(updated) != _channel_destination(existing):
+            missing = []
+            for name in _SECRET_FIELDS:
+                old_value = getattr(existing, name)
+                if not old_value:
+                    continue
+                if incoming.get(name) in (None, "", MASKED_SECRET):
+                    missing.append(name)
+            old_headers = existing.headers if isinstance(existing.headers, dict) else {}
+            new_headers_in = headers_in if isinstance(headers_in, dict) else {}
+            for header_name, old_value in old_headers.items():
+                if not old_value:
+                    continue
+                if not any(
+                    token in str(header_name).lower()
+                    for token in _SENSITIVE_HEADER_HINTS
+                ):
+                    continue
+                supplied = new_headers_in.get(header_name)
+                if supplied in (None, "", MASKED_SECRET):
+                    missing.append("header.%s" % header_name)
+            if missing:
+                raise HTTPError(
+                    400,
+                    "changing the destination requires re-entering secret(s): %s"
+                    % ", ".join(missing),
+                )
+        candidate = self.config.model_copy(deep=True)
+        for index, item in enumerate(candidate.notifications.channels):
+            if item.id == channel_id:
+                candidate.notifications.channels[index] = updated
+                break
+        self._save_config_model(candidate, request)
+        saved = next(
+            (
+                item
+                for item in self.config.notifications.channels
+                if item.id == channel_id
+            ),
+            updated,
+        )
+        result = saved.model_dump(mode="json")
+        _mask_channel_dict(result)
+        self._audit(
+            request,
+            "notifications.channel.update",
+            target=channel_id,
+            detail={"type": saved.type},
+        )
+        return _json_response(result)
+
+    def _api_notification_channel_delete(self, request, match, principal) -> Response:
+        channel_id = str(match.group(1))
+        candidate = self.config.model_copy(deep=True)
+        remaining = [
+            item
+            for item in candidate.notifications.channels
+            if item.id != channel_id
+        ]
+        if len(remaining) == len(candidate.notifications.channels):
+            raise HTTPError(404, "notification channel not found")
+        candidate.notifications.channels = remaining
+        self._save_config_model(candidate, request)
+        try:
+            secrets_store = self.context.secrets
+            for name in _SECRET_FIELDS:
+                secrets_store.delete("channel:%s:%s" % (channel_id, name))
+            for header_name in ("Authorization", "Cookie", "X-Api-Key", "X-API-Key"):
+                secrets_store.delete(
+                    "channel:%s:header:%s" % (channel_id, header_name)
+                )
+        except Exception:
+            log.exception(
+                "could not remove notification channel secrets",
+                extra={"event": "notifications.secret_cleanup_failed"},
+            )
+        self._audit(
+            request, "notifications.channel.delete", target=channel_id
+        )
+        return _json_response({"deleted": True, "id": channel_id})
+
+    def _api_notification_channel_test(self, request, match, principal) -> Response:
+        from ..storage.schema import notification as notification_table
+
+        channel_id = str(match.group(1))
+        channel = next(
+            (
+                item
+                for item in self.config.notifications.channels
+                if item.id == channel_id
+            ),
+            None,
+        )
+        if channel is None:
+            raise HTTPError(404, "notification channel not found")
+        message = {
+            "title": "Vigil test notification",
+            "body": "Test notification for channel %s." % channel_id,
+            "event": "test",
+        }
+        result = dispatch_channel(channel, message)
+        now = time.time()
+        with self.context.database.engine.begin() as conn:
+            conn.execute(
+                notification_table.insert().values(
+                    event_id=None,
+                    channel=channel_id[:32],
+                    status=str(result.status)[:32],
+                    reason=(str(result.reason)[:64] if result.reason else None),
+                    created_at=now,
+                    attempts=int(result.attempts or 0),
+                    error=(str(result.error)[:2000] if result.error else None),
+                    updated_at=now,
+                )
+            )
+        payload = {
+            "ok": str(result.status) in ("delivered", "disabled"),
+            "channel": channel_id,
+            "status": result.status,
+            "reason": result.reason,
+            "attempts": int(result.attempts or 0),
+            "error": result.error,
+        }
+        self._audit(
+            request,
+            "notifications.channel.test",
+            target=channel_id,
+            detail={"status": result.status, "reason": result.reason},
+        )
+        return _json_response(payload)
 
     def _api_diagnostics(self, request, match, principal) -> Response:
         return _json_response(self._diagnostics_report())
@@ -2530,6 +4087,13 @@ class WebApp:
                 temp_path.unlink()
             except OSError:
                 pass
+        stale = _stale_channel_secret_errors(candidate, self.config)
+        if stale:
+            raise HTTPError(
+                400,
+                "re-enter notification secrets after changing destination: %s"
+                % ", ".join(stale),
+            )
         _restore_config_secrets(candidate, self.config)
         check = candidate.model_copy(deep=True)
         try:
@@ -2581,6 +4145,13 @@ class WebApp:
                 candidate = VigilConfig.model_validate(raw)
             except Exception as err:
                 raise HTTPError(400, _safe_error(str(err)))
+            stale = _stale_channel_secret_errors(candidate, self.config)
+            if stale:
+                raise HTTPError(
+                    400,
+                    "re-enter notification secrets after changing destination: %s"
+                    % ", ".join(stale),
+                )
             _restore_config_secrets(candidate, self.config)
             check = candidate.model_copy(deep=True)
             resolve_camera_sources(check, self.context.secrets)
@@ -2676,7 +4247,8 @@ class WebApp:
 
     def _api_user_delete(self, request, match, principal) -> Response:
         user_id = int(match.group(1))
-        if user_id == int((principal.get("user") or {}).get("id") or 0):
+        user = principal.get("user") or {}
+        if user_id == int(user.get("id") or user.get("user_id") or 0):
             raise HTTPError(400, "cannot delete your own account")
         existing = self.auth_store.get_user(user_id)
         if (
@@ -2722,6 +4294,67 @@ class WebApp:
         self.auth_store.revoke_api_key(key_id)
         self._audit(request, "api_keys.revoke", target=str(key_id))
         return _json_response({"revoked": True, "id": key_id})
+
+    def _totp_target(self, request, principal):
+        data = request.json_dict()
+        user = principal.get("user") or {}
+        own_id = int(user.get("id") or user.get("user_id") or 0)
+        target = int(data.get("user_id") or own_id)
+        if target != own_id and not has_permission(
+            principal.get("role"), "users.manage"
+        ):
+            raise HTTPError(403, "cannot manage another user's two-factor settings")
+        if self.auth_store.get_user(target) is None:
+            raise HTTPError(404, "user not found")
+        return target, data
+
+    def _api_totp_setup(self, request, match, principal) -> Response:
+        target, _data = self._totp_target(request, principal)
+        try:
+            result = self.auth_store.start_totp_enrollment(target)
+        except ValueError as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        self._audit(request, "users.totp.setup", target=str(target))
+        return _json_response(result)
+
+    def _api_totp_confirm(self, request, match, principal) -> Response:
+        target, data = self._totp_target(request, principal)
+        code = str(data.get("code") or "").strip()
+        if not code:
+            raise HTTPError(400, "authenticator code is required")
+        try:
+            recovery = self.auth_store.confirm_totp_enrollment(target, code)
+        except ValueError as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        self._audit(request, "users.totp.enable", target=str(target))
+        return _json_response(
+            {"ok": True, "user_id": target, "recovery_codes": recovery}
+        )
+
+    def _api_totp_disable(self, request, match, principal) -> Response:
+        target, data = self._totp_target(request, principal)
+        status = self.auth_store.totp_status(target)
+        code = str(data.get("code") or "").strip()
+        if status.get("enabled"):
+            if not code:
+                raise HTTPError(400, "authenticator or recovery code is required")
+            if not self.auth_store.verify_totp(target, code):
+                raise HTTPError(400, "invalid authenticator code")
+        self.auth_store.disable_totp(target)
+        self._audit(request, "users.totp.disable", target=str(target))
+        return _json_response({"ok": True, "user_id": target, "totp_enabled": False})
+
+    def _api_totp_recovery(self, request, match, principal) -> Response:
+        target, data = self._totp_target(request, principal)
+        code = str(data.get("code") or "").strip()
+        if not code or not self.auth_store.verify_totp(target, code):
+            raise HTTPError(400, "valid authenticator code is required")
+        try:
+            codes = self.auth_store.regenerate_recovery_codes(target)
+        except ValueError as err:
+            raise HTTPError(400, _safe_error(str(err)))
+        self._audit(request, "users.totp.recovery", target=str(target))
+        return _json_response({"ok": True, "user_id": target, "recovery_codes": codes})
 
     def _api_audit(self, request, match, principal) -> Response:
         limit = max(1, min(1000, int(request.query_one("limit", "200") or 200)))
@@ -2883,8 +4516,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._security_headers(response)
             self.send_header("Connection", "close")
             self.end_headers()
-            if not head:
-                response.stream(self, head)
+            response.stream(self, head)
             self.close_connection = True
             return
         if response.file is not None:

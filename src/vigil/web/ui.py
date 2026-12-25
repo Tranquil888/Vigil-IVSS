@@ -22,7 +22,9 @@ def _nav_links(user: Optional[Dict]) -> List[tuple]:
     if role in ("admin", "operator"):
         links.extend(
             [
+                ("zones", "/zones", "Zones & Rules"),
                 ("notifications", "/notifications", "Notifications"),
+                ("models", "/models", "Models"),
                 ("diagnostics", "/diagnostics", "Diagnostics"),
             ]
         )
@@ -49,34 +51,13 @@ def render_page(
     login: bool = False,
     notice: str = "",
 ) -> str:
-    nav = ""
-    if user is not None and not login:
-        items = "".join(
-            '<a href="%s"%s>%s</a>'
-            % (
-                href,
-                ' class="active"' if key == active else "",
-                escape(label),
-            )
-            for key, href, label in _nav_links(user)
-        )
-        nav = (
-            '<header class="topbar"><div class="brand">Vigil</div>'
-            '<nav>%s</nav>'
-            '<form method="post" action="/logout" class="logout">'
-            '<input type="hidden" name="_csrf" value="%s">'
-            '<span class="who">%s (%s)</span>'
-            '<button type="submit" class="link-button">Sign out</button>'
-            "</form></header>"
-            % (items, escape(csrf), escape(user.get("username")), escape(user.get("role")))
-        )
     notice_html = (
         '<div class="notice" role="status">%s</div>' % escape(notice)
         if notice
         else ""
     )
-    return (
-        "<!doctype html>\n"
+    head = (
+        '<!doctype html>\n'
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="csrf-token" content="%s">'
@@ -86,18 +67,63 @@ def render_page(
         '<link rel="apple-touch-icon" href="/static/icon.svg">'
         "<title>%s · Vigil</title>"
         '<link rel="stylesheet" href="/static/app.css">'
-        "</head><body>%s<main class=\"page\">"
-        "<h1>%s</h1>%s%s</main>"
-        '<script src="/static/app.js" defer></script>'
-        "</body></html>"
+        "</head>"
+        % (escape(csrf), escape(title))
+    )
+    if user is None or login:
+        shell = (
+            '<body class="auth-page"><main class="auth-shell">'
+            '<div class="auth-brand"><span class="brand-badge">V</span> Vigil</div>'
+            '<section class="auth-card"><h1>%s</h1>%s%s</section>'
+            "</main>"
+            '<script src="/static/app.js" defer></script></body></html>'
+        ) % (escape(title), notice_html, body)
+        return head + shell
+    items = "".join(
+        '<a href="%s"%s><span class="nav-mark" aria-hidden="true"></span>%s</a>'
         % (
+            href,
+            ' class="active" aria-current="page"' if key == active else "",
+            escape(label),
+        )
+        for key, href, label in _nav_links(user)
+    )
+    username = str(user.get("username") or "")
+    initial = escape((username or "?")[:1].upper())
+    nav = (
+        '<div class="app-shell">'
+        '<aside class="sidebar">'
+        '<a class="brand" href="/live" aria-label="Vigil live view">'
+        '<span class="brand-badge">V</span><span>Vigil</span></a>'
+        '<nav class="side-nav" aria-label="Main navigation">%s</nav>'
+        '<div class="sidebar-foot">'
+        '<div class="user-chip"><span class="user-avatar" aria-hidden="true">%s</span>'
+        '<div><div class="who">%s</div><div class="role">%s</div></div></div>'
+        '<form method="post" action="/logout" class="logout">'
+        '<input type="hidden" name="_csrf" value="%s">'
+        '<button type="submit" class="link-button">Sign out</button>'
+        "</form></div></aside>"
+        '<div class="main-shell">'
+        '<header class="page-head"><div><h1>%s</h1></div>'
+        '<span class="local-pill">Local · no cloud</span></header>'
+        '<main class="page">%s%s</main>'
+        "</div></div>"
+        % (
+            items,
+            initial,
+            escape(username),
+            escape(user.get("role")),
             escape(csrf),
-            escape(title),
-            nav,
             escape(title),
             notice_html,
             body,
         )
+    )
+    return (
+        head
+        + "<body>"
+        + nav
+        + '<script src="/static/app.js" defer></script></body></html>'
     )
 
 

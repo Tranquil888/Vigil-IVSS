@@ -6,6 +6,15 @@
   }
   const meta = document.querySelector('meta[name="csrf-token"]');
   const csrf = meta ? meta.content : "";
+  const startLiveStreams = () => {
+    for (const image of document.querySelectorAll("[data-live-src]")) {
+      if (!image.getAttribute("src")) image.setAttribute("src", image.dataset.liveSrc);
+    }
+  };
+  // Start long-lived MJPEG responses after the document load event so the page
+  // becomes interactive immediately and automated navigation does not block.
+  if (document.readyState === "complete") startLiveStreams();
+  else window.addEventListener("load", startLiveStreams, { once: true });
   async function api(method, url, body) {
     const init = { method, headers: { "X-CSRF-Token": csrf, "Accept": "application/json" }, credentials: "same-origin" };
     if (body instanceof FormData) {
@@ -29,12 +38,17 @@
   }
   function formPayload(form) {
     const data = {};
-    for (const [key, value] of new FormData(form).entries()) {
-      if (key === "_csrf") continue;
-      if (value instanceof File) continue;
-      if (data[key] === undefined) data[key] = value;
-      else if (Array.isArray(data[key])) data[key].push(value);
-      else data[key] = [data[key], value];
+    for (const element of Array.from(form.elements)) {
+      if (!element.name || element.disabled || element.name === "_csrf") continue;
+      if (element.type === "file") continue;
+      if (element.type === "submit" || element.type === "button") continue;
+      if (element.type === "radio" && !element.checked) continue;
+      let value;
+      if (element.type === "checkbox") value = Boolean(element.checked);
+      else value = element.value;
+      if (data[element.name] === undefined) data[element.name] = value;
+      else if (Array.isArray(data[element.name])) data[element.name].push(value);
+      else data[element.name] = [data[element.name], value];
     }
     return data;
   }
@@ -73,20 +87,155 @@
     }
   });
   const onvifResults = document.querySelector("[data-onvif-results]");
+  const onvifProfilesResults = document.querySelector("[data-onvif-profiles-results]");
   const onvifStatus = document.querySelector("[data-onvif-status]");
-  const showOnvif = (label, data) => {
-    if (onvifStatus) onvifStatus.textContent = label;
-    if (onvifResults) {
-      onvifResults.hidden = false;
-      onvifResults.textContent = JSON.stringify(data, null, 2);
+  const textNode = (tag, className, value) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (value !== undefined && value !== null) node.textContent = String(value);
+    return node;
+  };
+  const hostFromXaddr = (xaddr) => {
+    try {
+      const parsed = new URL(String(xaddr).split(" ")[0]);
+      return parsed.host;
+    } catch (err) {
+      return String(xaddr || "").split(" ")[0].replace(/^[a-z]+:\/\//i, "").split("/")[0];
     }
+  };
+  const fillCameraForm = (details) => {
+    const form = document.querySelector("[data-camera-create]");
+    if (!form) return;
+    for (const [name, value] of Object.entries(details)) {
+      const input = form.querySelector('[name="' + name + '"]');
+      if (input && value !== undefined && value !== null) input.value = String(value);
+    }
+    form.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+  const renderDiscovered = (devices) => {
+    if (!onvifResults) return;
+    onvifResults.textContent = "";
+    onvifResults.hidden = !devices || !devices.length;
+    if (!devices || !devices.length) {
+      if (onvifStatus) onvifStatus.textContent = "No ONVIF devices discovered on this network.";
+      return;
+    }
+    if (onvifStatus) onvifStatus.textContent = "Discovered " + devices.length + " device(s).";
+    for (const device of devices) {
+      const xaddr = (device.xaddrs || [])[0] || "";
+      const host = hostFromXaddr(xaddr);
+      const card = textNode("article", "card");
+      card.append(textNode("h3", "", host || "ONVIF device"));
+      const types = (device.types || []).join(", ");
+      const scopes = (device.scopes || []).join(" ");
+      const nameMatch = scopes.match(/name=([^&\s]+)/i);
+      const modelMatch = scopes.match(/hardware=([^&\s]+)/i);
+      card.append(textNode("div", "muted small", types));
+      if (scopes) card.append(textNode("div", "muted small path", scopes));
+      const actions = textNode("div", "actions");
+      const profileButton = textNode("button", "", "Load profiles");
+      profileButton.type = "button";
+      const hostInput = document.querySelector('[data-onvif-profiles] [name="host"]');
+      profileButton.addEventListener("click", () => {
+        if (hostInput) {
+          hostInput.value = host;
+          hostInput.focus();
+        }
+      });
+      const addButton = textNode("button", "primary", "Use host");
+      addButton.type = "button";
+      addButton.dataset.onvifAdd = "1";
+      addButton.addEventListener("click", () => {
+        const slug = (nameMatch ? nameMatch[1] : host).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "camera";
+        fillCameraForm({
+          id: slug.slice(0, 40),
+          name: (nameMatch && decodeURIComponent(nameMatch[1])) || modelMatch?.[1] || host || "ONVIF camera",
+          source: "onvif://" + host,
+        });
+      });
+      actions.append(profileButton, addButton);
+      card.append(actions);
+      onvifResults.append(card);
+    }
+  };
+  const renderProfiles = (payload) => {
+    if (!onvifProfilesResults) return;
+    onvifProfilesResults.textContent = "";
+    const profiles = (payload && payload.profiles) || [];
+    onvifProfilesResults.hidden = !profiles.length;
+    if (!profiles.length) {
+      if (onvifStatus) onvifStatus.textContent = "No media profiles returned by the device.";
+      return;
+    }
+    const device = (payload && payload.device) || {};
+    const form = document.querySelector("[data-onvif-profiles]");
+    const host = form ? form.querySelector('[name="host"]').value.trim() : "";
+    const username = form ? form.querySelector('[name="username"]').value : "";
+    const password = form ? form.querySelector('[name="password"]').value : "";
+    const encodedUser = encodeURIComponent(username);
+    const encodedPass = encodeURIComponent(password);
+    const authority = username ? encodedUser + (password ? ":" + encodedPass : "") + "@" + host : host;
+    const model = device.model || device.manufacturer || host;
+    const card = textNode("article", "card");
+    card.append(textNode("h3", "", model + " — " + profiles.length + " profile(s)"));
+    const select = document.createElement("select");
+    select.dataset.onvifProfileSelect = "1";
+    for (const profile of profiles) {
+      const option = document.createElement("option");
+      option.value = profile.token;
+      option.textContent = (profile.name || profile.token) + " (" + profile.token + (profile.width ? ", " + profile.width + "×" + profile.height : "") + ")";
+      select.append(option);
+    }
+    const label = textNode("label", "", "Media profile");
+    label.append(select);
+    const actions = textNode("div", "actions");
+    const addButton = textNode("button", "primary", "Add camera from profile");
+    addButton.type = "button";
+    addButton.dataset.onvifAdd = "1";
+    addButton.addEventListener("click", async () => {
+      const token = select.value;
+      const chosen = profiles.find((item) => item.token === token) || profiles[0];
+      const base = (host.split(":")[0] || "onvif").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "onvif";
+      let cameraId = base.slice(0, 36);
+      addButton.disabled = true;
+      try {
+        let attempt = 0;
+        while (attempt < 20) {
+          const candidate = attempt === 0 ? cameraId : cameraId + "-" + (attempt + 1);
+          const suffix = chosen && String(chosen.token || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 12);
+          try {
+            await api("POST", "/api/cameras", {
+              id: candidate,
+              name: model + (chosen && chosen.name ? " — " + chosen.name : ""),
+              source: "onvif://" + authority,
+            });
+            window.location.reload();
+            return;
+          } catch (err) {
+            if (/already exists/i.test(String(err.message || err)) || attempt > 0) {
+              attempt += 1;
+              continue;
+            }
+            throw err;
+          }
+        }
+      } catch (err) {
+        if (onvifStatus) onvifStatus.textContent = "Error: " + (err.message || err);
+      } finally {
+        addButton.disabled = false;
+      }
+    });
+    actions.append(addButton);
+    card.append(label, actions);
+    onvifProfilesResults.append(card);
   };
   const discoverButton = document.querySelector("[data-onvif-discover]");
   if (discoverButton) {
     discoverButton.addEventListener("click", async () => {
       if (onvifStatus) onvifStatus.textContent = "Discovering…";
       try {
-        showOnvif("Discovered devices", await api("POST", "/api/onvif/discover", {}));
+        const devices = await api("POST", "/api/onvif/discover", {});
+        renderDiscovered(devices);
       } catch (err) {
         if (onvifStatus) onvifStatus.textContent = "Error: " + (err.message || err);
       }
@@ -96,8 +245,11 @@
   if (profilesForm) {
     profilesForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (onvifStatus) onvifStatus.textContent = "Loading profiles…";
       try {
-        showOnvif("Device profiles", await api("POST", "/api/onvif/profiles", formPayload(profilesForm)));
+        const payload = await api("POST", "/api/onvif/profiles", formPayload(profilesForm));
+        if (onvifStatus) onvifStatus.textContent = "Profiles loaded.";
+        renderProfiles(payload);
       } catch (err) {
         if (onvifStatus) onvifStatus.textContent = "Error: " + (err.message || err);
       }
@@ -145,7 +297,9 @@
     settingsForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       const textarea = settingsForm.querySelector("textarea");
-      const feedback = document.querySelector("[data-settings-feedback]");
+      const feedback =
+        settingsForm.querySelector("[data-settings-toml-feedback]") ||
+        document.querySelector("[data-settings-toml-feedback]");
       try {
         await api("POST", "/api/config", { toml: textarea.value });
         if (feedback) feedback.textContent = "Configuration saved and applied.";
@@ -154,6 +308,127 @@
       }
     });
   }
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (form.matches("[data-channel-edit]")) {
+      event.preventDefault();
+      const channelId = form.dataset.channelEdit;
+      const body = formPayload(form);
+      if (body.cooldown_s !== undefined) body.cooldown_s = Number(body.cooldown_s) || 0;
+      try {
+        await api("PATCH", "/api/notifications/channels/" + encodeURIComponent(channelId), body);
+        window.location.reload();
+      } catch (err) {
+        window.alert(err.message || String(err));
+      }
+      return;
+    }
+    if (form.matches("[data-api-key-form]")) {
+      event.preventDefault();
+      const payload = formPayload(form);
+      const scopes = String(payload.scopes || "").split(",").map((item) => item.trim()).filter(Boolean);
+      if (scopes.length) payload.scopes = scopes;
+      else delete payload.scopes;
+      try {
+        const result = await api("POST", "/api/auth/api-keys", payload);
+        const output = document.querySelector("[data-key-token]");
+        if (output) {
+          output.hidden = false;
+          output.textContent = "Copy this API key now; it is shown once:\n" + (result.token || "");
+        }
+        form.reset();
+      } catch (err) {
+        window.alert(err.message || String(err));
+      }
+    }
+  });
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-channel-test]");
+    if (!button) return;
+    event.preventDefault();
+    const channelId = button.dataset.channelTest;
+    const card = button.closest("[data-channel-id]");
+    const status = card ? card.querySelector("[data-channel-test-status]") : null;
+    button.disabled = true;
+    if (status) status.textContent = "Sending test…";
+    try {
+      const result = await api("POST", "/api/notifications/channels/" + encodeURIComponent(channelId) + "/test", {});
+      if (status) {
+        status.textContent = "Test result: " + result.status + (result.reason ? " (" + result.reason + ")" : "");
+      }
+    } catch (err) {
+      if (status) status.textContent = "Error: " + (err.message || err);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-totp-setup]");
+    if (!button) return;
+    event.preventDefault();
+    const uid = button.dataset.totpSetup;
+    const container = document.querySelector('[data-totp-result="' + uid + '"]');
+    button.disabled = true;
+    try {
+      const data = await api("POST", "/api/auth/totp/setup", { user_id: Number(uid) });
+      if (!container) return;
+      container.hidden = false;
+      container.textContent = "";
+      container.append(textNode("p", "muted", "Add this secret to your authenticator app, then confirm with a 6-digit code."));
+      container.append(textNode("pre", "mono", "Secret: " + data.secret + "\n" + data.otpauth_uri));
+      const form = document.createElement("form");
+      form.dataset.totpConfirm = uid;
+      form.className = "row";
+      const label = textNode("label", "", "Authenticator code");
+      const input = document.createElement("input");
+      input.name = "code";
+      input.required = true;
+      input.inputMode = "numeric";
+      input.autocomplete = "one-time-code";
+      label.append(input);
+      const submit = textNode("button", "primary", "Confirm 2FA");
+      submit.type = "submit";
+      form.append(label, submit);
+      container.append(form);
+    } catch (err) {
+      window.alert(err.message || String(err));
+    } finally {
+      button.disabled = false;
+    }
+  });
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (form.matches("[data-totp-confirm]")) {
+      event.preventDefault();
+      const uid = Number(form.dataset.totpConfirm);
+      const code = (form.querySelector('input[name="code"]').value || "").trim();
+      try {
+        const data = await api("POST", "/api/auth/totp/confirm", { user_id: uid, code });
+        const container = document.querySelector('[data-totp-result="' + uid + '"]');
+        if (container) {
+          container.textContent = "";
+          container.append(textNode("p", "notice", "2FA enabled. Save these single-use recovery codes now:"));
+          container.append(textNode("pre", "mono", (data.recovery_codes || []).join("\n")));
+        }
+      } catch (err) {
+        window.alert(err.message || String(err));
+      }
+      return;
+    }
+    if (form.matches("[data-totp-disable]")) {
+      event.preventDefault();
+      const uid = Number(form.dataset.userId);
+      const code = (form.querySelector('input[name="code"]').value || "").trim();
+      try {
+        await api("POST", "/api/auth/totp/disable", { user_id: uid, code });
+        window.location.reload();
+      } catch (err) {
+        window.alert(err.message || String(err));
+      }
+    }
+  });
   const playback = document.querySelector("[data-playback]");
   if (playback) {
     const list = document.querySelector("[data-playback-list]");
@@ -231,7 +506,8 @@
       const camera = playback.querySelector('[name="camera"]').value;
       const startValue = playback.querySelector('[name="start"]').value;
       const endValue = playback.querySelector('[name="end"]').value;
-      const endMs = endValue ? parseTime(endValue) : Date.now() / 1000;
+      let endMs = endValue ? parseTime(endValue) : Date.now() / 1000;
+      if (endValue && endValue.length === 16) endMs += 59.999;
       const startMs = startValue ? parseTime(startValue) : endMs - 3600;
       const params = new URLSearchParams({ camera, start: String(startMs), end: String(endMs) });
       try {
@@ -300,7 +576,9 @@
         const startValue = exportForm.querySelector('[name="start"]').value;
         const endValue = exportForm.querySelector('[name="end"]').value;
         const start = parseTime(startValue);
-        const end = parseTime(endValue);
+        let end = parseTime(endValue);
+        // datetime-local without seconds means the entire selected minute.
+        if (end !== null && endValue && endValue.length === 16) end += 59.999;
         if (start === null || end === null) {
           if (status) status.textContent = "Choose export start and end.";
           return;
@@ -319,12 +597,14 @@
           }
           const blob = await response.blob();
           const link = document.createElement("a");
-          link.href = URL.createObjectURL(blob);
+          const objectUrl = URL.createObjectURL(blob);
+          link.href = objectUrl;
           link.download = "vigil-" + camera + "-clip.mp4";
           document.body.append(link);
           link.click();
           link.remove();
-          URL.revokeObjectURL(link.href);
+          // Revoking synchronously can cancel the download in Chromium.
+          window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
           if (status) status.textContent = "Clip exported.";
         } catch (err) {
           if (status) status.textContent = "Error: " + (err.message || err);

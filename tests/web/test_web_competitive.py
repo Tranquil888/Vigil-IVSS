@@ -23,6 +23,7 @@ class Client:
         self.host = host
         self.port = port
         self.cookies = {}
+        self.default_host = None
 
     def request(self, method, path, body=None, headers=None, json_body=None, form=None, files=None):
         headers = dict(headers or {})
@@ -53,6 +54,8 @@ class Client:
             body = str(body).encode("utf-8")
         if self.cookies:
             headers.setdefault("Cookie", "; ".join("%s=%s" % item for item in self.cookies.items()))
+        if self.default_host and not any(key.lower() == "host" for key in headers):
+            headers["Host"] = self.default_host
         connection = http.client.HTTPConnection(self.host, self.port, timeout=10)
         try:
             connection.request(method, path, body=body, headers=headers)
@@ -78,6 +81,15 @@ class Client:
 
     def post(self, path, **kwargs):
         return self.request("POST", path, **kwargs)
+
+    def put(self, path, **kwargs):
+        return self.request("PUT", path, **kwargs)
+
+    def patch(self, path, **kwargs):
+        return self.request("PATCH", path, **kwargs)
+
+    def delete(self, path, **kwargs):
+        return self.request("DELETE", path, **kwargs)
 
 
 def header_map(headers):
