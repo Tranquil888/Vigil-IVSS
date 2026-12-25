@@ -12,6 +12,8 @@ from ..config.models import CameraConfig, VigilConfig
 from ..core.queues import DropOldestQueue, LatestFrame
 from ..core.records import EventRecord, EventType
 from .capture import CameraSupervisor
+from .ffmpeg_source import FFmpegSource
+from .recording import ffmpeg_path
 from .source import (
     VIDEO_SUFFIXES,
     FrameSource,
@@ -285,11 +287,25 @@ def _default_factory(config: VigilConfig):
                     "camera ONVIF profile resolution failed",
                     extra={"event": "camera.onvif_resolve_failed"},
                 )
+        hardware = config.hardware_for(camera)
+        requested_decode = str(hardware.decode or "auto").lower()
+        ffmpeg_binary = ffmpeg_path(config.record.ffmpeg_bin or None)
+        if requested_decode not in ("auto", "none") and ffmpeg_binary:
+            return FFmpegSource(
+                source,
+                mode=requested_decode,
+                width=640,
+                height=360,
+                ffmpeg_bin=ffmpeg_binary,
+                rtsp_transport=camera.rtsp_transport,
+                open_timeout_ms=config.capture_for(camera).open_timeout_ms,
+                buffer_size=config.capture_for(camera).buffer_size,
+            )
         return OpenCVSource(
             source,
             open_timeout_ms=config.capture_for(camera).open_timeout_ms,
             buffer_size=config.capture_for(camera).buffer_size,
-            hw_accel=config.hardware_for(camera).decode,
+            hw_accel=hardware.decode,
         )
 
     return build

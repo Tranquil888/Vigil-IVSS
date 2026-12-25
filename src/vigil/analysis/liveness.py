@@ -75,8 +75,13 @@ class LivenessChecker:
         return {
             "enabled": bool(self.config.enabled),
             "available": bool(self.available),
+            "validated": False,
             "model": self.config.model,
             "reason": self.reason,
+            "caveat": (
+                "No anti-spoofing/liveness model has been validated; "
+                "optical spoofing is possible and the optional hook is not a security guarantee."
+            ),
         }
 
     def _preprocess(self, crop: np.ndarray) -> np.ndarray:

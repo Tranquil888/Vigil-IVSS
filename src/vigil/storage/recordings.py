@@ -243,6 +243,24 @@ class RecordingStore:
             )
             return int(result.rowcount or 0)
 
+    def mark_flags(
+        self,
+        camera_id: str,
+        start_ts: float,
+        end_ts: float,
+        *,
+        has_motion: Optional[bool] = None,
+        has_event: Optional[bool] = None,
+    ) -> int:
+        """Set motion/event flags on every committed row overlapping a range."""
+        return self.mark_overlapping(
+            camera_id,
+            start_ts,
+            end_ts,
+            has_motion=has_motion,
+            has_event=has_event,
+        )
+
     def count(self, camera_id: Optional[str] = None) -> int:
         stmt = select(func.count()).select_from(recording_segment)
         if camera_id:

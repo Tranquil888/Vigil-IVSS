@@ -68,8 +68,9 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "license": "Non-commercial research use only",
         "notice": "InsightFace buffalo_s weights: non-commercial research use only.",
         "audit_required": False,
-        "url": "",
-        "sha256": "",
+        "url": "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_s.zip",
+        "sha256": "d85a87f503f691807cd8bb97128bdf7a0660326cd9cd02657127fa978bab8b5e",
+        "size_bytes": 127_607_557,
         "fetch_command": "scripts/fetch_insightface.py --pack buffalo_s --accept-license",
     },
     "insightface_buffalo_sc": {
@@ -79,8 +80,9 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "license": "Non-commercial research use only",
         "notice": "InsightFace buffalo_sc weights: non-commercial research use only.",
         "audit_required": False,
-        "url": "",
-        "sha256": "",
+        "url": "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_sc.zip",
+        "sha256": "57d31b56b6ffa911c8a73cfc1707c73cab76efe7f13b675a05223bf42de47c72",
+        "size_bytes": 14_969_382,
         "fetch_command": "scripts/fetch_insightface.py --pack buffalo_sc --accept-license",
     },
     "insightface_buffalo_l": {
@@ -90,8 +92,9 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "license": "Non-commercial research use only",
         "notice": "InsightFace buffalo_l weights: non-commercial research use only.",
         "audit_required": False,
-        "url": "",
-        "sha256": "",
+        "url": "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip",
+        "sha256": "80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f",
+        "size_bytes": 288_621_354,
         "fetch_command": "scripts/fetch_insightface.py --pack buffalo_l --accept-license",
     },
     "nanodet_plus_m_1_5x_416": {
@@ -157,12 +160,19 @@ def list_models(models_dir: Path) -> List[Dict[str, Any]]:
             pack_dir = path.parent
             recognizer = "w600k_r50.onnx" if entry["pack"] == "buffalo_l" else "w600k_mbf.onnx"
             installed = path.is_file() and (pack_dir / recognizer).is_file()
+            fetched_path = str(pack_dir) if installed else ""
         else:
             installed = path.is_file()
+            fetched_path = str(path) if installed else ""
         item = dict(entry)
+        item["id"] = name
         item["name"] = name
         item["installed"] = bool(installed)
         item["path"] = str(path)
+        item["fetched_path"] = fetched_path
+        item["source"] = str(entry.get("url") or entry.get("fetch_command") or "")
+        item["size_bytes"] = int(entry.get("size_bytes") or 0)
+        item["verified"] = bool(installed and verify_model(name, root).get("ok"))
         result.append(item)
     return result
 
@@ -174,23 +184,16 @@ def verify_model(name: str, models_dir: Path) -> Dict[str, Any]:
     path = _safe_filename(Path(models_dir), entry["filename"])
     if entry["kind"] == "insightface":
         try:
-            from .analysis.insightface_backend import PACKS, resolve_model_dir
+            from . import model_fetch
 
-            spec = PACKS.get(entry["pack"])
-            pack_dir = resolve_model_dir(Path(models_dir), entry["pack"])
-            if spec is None or pack_dir is None:
-                return {"ok": False, "reason": "model pack is not installed", "path": str(path)}
-            for filename, minimum in (
-                (spec.detector, spec.detector_min_bytes),
-                (spec.recognizer, spec.recognizer_min_bytes),
-            ):
-                candidate = pack_dir / filename
-                if not candidate.is_file() or candidate.stat().st_size < minimum:
-                    return {"ok": False, "reason": "missing or incomplete %s" % filename, "path": str(candidate)}
-            license_file = pack_dir / "MODEL.LICENSE.txt"
-            if not license_file.is_file():
-                return {"ok": False, "reason": "MODEL.LICENSE.txt is missing", "path": str(pack_dir)}
-            return {"ok": True, "reason": "verified", "path": str(pack_dir)}
+            pack = model_fetch.PACKS.get(str(entry.get("pack") or ""))
+            if pack is None:
+                return {
+                    "ok": False,
+                    "reason": "unknown InsightFace model pack",
+                    "path": str(path),
+                }
+            return model_fetch.verify_pack(Path(models_dir), pack)
         except Exception as err:
             return {"ok": False, "reason": str(err), "path": str(path)}
     if not path.is_file():
@@ -274,9 +277,31 @@ def fetch_model(
             "license acceptance is required for %s: %s" % (name, entry["license"])
         )
     if entry["kind"] == "insightface":
-        raise ModelError(
-            "InsightFace packs are fetched with: %s" % entry.get("fetch_command")
-        )
+        from . import model_fetch
+
+        pack = model_fetch.PACKS.get(str(entry.get("pack") or ""))
+        if pack is None:
+            raise ModelError("unknown InsightFace model pack: %s" % entry.get("pack"))
+        try:
+            target = model_fetch.fetch_pack(
+                pack,
+                Path(models_dir),
+                force=True,
+                download_fn=download_fn,
+                quiet=True,
+            )
+        except OSError as err:
+            raise ModelError(str(err)) from err
+        return {
+            "ok": True,
+            "name": str(name),
+            "id": str(name),
+            "path": str(target),
+            "license": entry.get("license"),
+            "notice_path": str(target / model_fetch.MODEL_LICENSE_FILE),
+            "sha256": pack.archive_sha256,
+            "size_bytes": pack.archive_bytes,
+        }
     chosen_url = str(url or entry.get("url") or "")
     chosen_sha = str(sha256 or entry.get("sha256") or "").lower()
     if entry.get("audit_required") and (not url or not sha256):

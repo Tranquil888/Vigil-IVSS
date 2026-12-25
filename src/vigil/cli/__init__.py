@@ -150,6 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     from .backup import register_backup_parser
     from .clusters import register_clusters_parser
     from .models import register_models_parser
+    from .service import register_service_parser
     from .setup import register_setup_parser
 
     register_roles_parser(sub, common)
@@ -160,6 +161,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_setup_parser(sub, common)
     register_models_parser(sub, common)
     register_backup_parser(sub, common)
+    register_service_parser(sub, common)
     return parser
 
 
@@ -228,6 +230,11 @@ def main(
             Path(args.config) if getattr(args, "config", None) else None
         )
         return run_server(config_path, _data_path(args))
+
+    if command == "service":
+        from .service import dispatch_service
+
+        return dispatch_service(args)
 
     if command == "gui":
         config_path = Path(args.config) if getattr(args, "config", None) else None

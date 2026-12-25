@@ -175,10 +175,9 @@ def discover(
             if isinstance(data, str):
                 data = data.encode("utf-8")
             for device in parse_probe_matches(data):
-                key = device.endpoint or (
-                    tuple(device.xaddrs),
-                    device.types,
-                    device.scopes,
+                key = (
+                    tuple(device.xaddrs)
+                    or (device.endpoint or "", device.types, device.scopes)
                 )
                 if key in seen:
                     continue

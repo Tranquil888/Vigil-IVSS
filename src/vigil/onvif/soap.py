@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import datetime
+import hashlib
 import math
+import os
+import re
 import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Tuple
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 from .errors import OnvifError
 from .models import OnvifProfile
@@ -15,6 +20,17 @@ DEVICE_NS = "http://www.onvif.org/ver10/device/wsdl"
 MEDIA_NS = "http://www.onvif.org/ver10/media/wsdl"
 PTZ_NS = "http://www.onvif.org/ver20/ptz/wsdl"
 SCHEMA_NS = "http://www.onvif.org/ver10/schema"
+WSSE_NS = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
+WSU_NS = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"
+PASSWORD_TEXT_TYPE = (
+    "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordText"
+)
+PASSWORD_DIGEST_TYPE = (
+    "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest"
+)
+BASE64_ENCODING_TYPE = (
+    "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary"
+)
 
 DEVICE_INFO_KEYS = (
     "manufacturer",
@@ -271,6 +287,98 @@ def parse_services(data) -> Dict[str, str]:
 
 def parse_presets(data) -> List[Dict[str, str]]:
     return presets_from_root(parse_soap(data))
+
+
+def _xml_attr(value: str) -> str:
+    text = str(value)
+    return '"' + text.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;") + '"'
+
+
+def wsse_username_token_header(
+    username: str,
+    password: str,
+    *,
+    nonce: Optional[bytes] = None,
+    created: Optional[str] = None,
+    digest: bool = False,
+) -> str:
+    """Build a WS-Security UsernameToken ``wsse:Security`` header.
+
+    PasswordText (with nonce/created) is the interoperable default for ONVIF
+    devices; ``digest=True`` computes the standard PasswordDigest.
+    """
+    nonce_bytes = nonce if nonce is not None else os.urandom(16)
+    created_text = created or (
+        datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    nonce_b64 = base64.b64encode(nonce_bytes).decode("ascii")
+    user_text = escape(str(username or ""))
+    if digest:
+        password_type = PASSWORD_DIGEST_TYPE
+        raw = hashlib.sha1(
+            nonce_bytes + created_text.encode("utf-8") + str(password or "").encode("utf-8")
+        ).digest()
+        secret_text = escape(base64.b64encode(raw).decode("ascii"))
+    else:
+        password_type = PASSWORD_TEXT_TYPE
+        secret_text = escape(str(password or ""))
+    return (
+        '<wsse:Security xmlns:wsse="%s" xmlns:wsu="%s">'
+        "<wsse:UsernameToken>"
+        "<wsse:Username>%s</wsse:Username>"
+        "<wsse:Password Type=%s>%s</wsse:Password>"
+        "<wsse:Nonce EncodingType=%s>%s</wsse:Nonce>"
+        "<wsu:Created>%s</wsu:Created>"
+        "</wsse:UsernameToken>"
+        "</wsse:Security>"
+        % (
+            WSSE_NS,
+            WSU_NS,
+            user_text,
+            _xml_attr(password_type),
+            secret_text,
+            _xml_attr(BASE64_ENCODING_TYPE),
+            escape(nonce_b64),
+            escape(created_text),
+        )
+    )
+
+
+ws_security_header = wsse_username_token_header
+
+
+def inject_wsse_header(
+    body_xml: str,
+    username: str,
+    password: str,
+    *,
+    digest: bool = False,
+    nonce: Optional[bytes] = None,
+    created: Optional[str] = None,
+) -> str:
+    """Insert a WS-Security header into an existing SOAP envelope."""
+    text = str(body_xml or "")
+    security = wsse_username_token_header(
+        username,
+        password,
+        nonce=nonce,
+        created=created,
+        digest=digest,
+    )
+    if "<wsse:Security" in text:
+        return text
+    header_match = re.search(r"</([A-Za-z0-9_.-]+:)?Header\s*>", text)
+    if header_match:
+        return text[: header_match.start()] + security + text[header_match.start() :]
+    envelope_match = re.search(r"<((?:[A-Za-z0-9_.-]+:)?Envelope)\b[^>]*>", text)
+    if not envelope_match:
+        return text
+    prefix = ""
+    if ":" in envelope_match.group(1):
+        prefix = envelope_match.group(1).split(":", 1)[0] + ":"
+    insertion = "<%sHeader>%s</%sHeader>" % (prefix, security, prefix)
+    end = envelope_match.end()
+    return text[:end] + insertion + text[end:]
 
 
 def _envelope(body: str) -> str:

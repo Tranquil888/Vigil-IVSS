@@ -197,7 +197,7 @@ class AppContext:
 
         self.database = Database(db_path(config, self.data_path)).create()
         self.reader = Reader(self.database.path)
-        self.auth_store = AuthStore(self.database.engine)
+        self.auth_store = AuthStore(self.database.engine, secret_store=self.secrets)
         self.audit_store = AuditStore(self.database.engine)
         self.cluster_store = ClusterStore(self.database.engine)
         self.roles = RoleStore(self.database.engine)
@@ -335,6 +335,7 @@ class AppContext:
         self.clips = ClipService(
             self.recording_store,
             recordings_dir(config, self.data_path),
+            ffmpeg_bin=config.record.ffmpeg_bin or None,
             blur_backend=self.backend,
             blur_backend_factory=redaction_factory,
         )
@@ -513,6 +514,7 @@ class AppContext:
             self.recordings.config = self.config
         self.storage_manager.reconfigure(self.config, root=root)
         self.clips.root = root
+        self.clips._ffmpeg_bin = self.config.record.ffmpeg_bin or None
         restream_signature = _restream_signature(self.config, self.data_path)
         if restream_signature != self._restream_signature:
             self.restream.reconfigure(self.config)

@@ -42,7 +42,7 @@ def test_schema_v6_has_new_tables_and_version(engine):
         version = conn.exec_driver_sql(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
         ).scalar()
-    assert version == SCHEMA_VERSION == "6"
+    assert version == SCHEMA_VERSION == "7"
 
 
 def test_schema_migrates_notification_columns_on_existing_db(tmp_path):

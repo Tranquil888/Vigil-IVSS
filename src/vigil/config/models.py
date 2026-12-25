@@ -85,6 +85,28 @@ class ApiConfig(Section):
     setup_token: str = ""
     trust_proxy: bool = False
     max_body_bytes: int = Field(default=16 * 1024 * 1024, ge=1024, le=64 * 1024 * 1024)
+    # Extra Host header names accepted when the listener is non-loopback.
+    # Empty keeps the historical loopback behavior; non-loopback still rejects
+    # unknown DNS names unless listed here (DNS-rebinding hardening).
+    allowed_hosts: List[str] = Field(default_factory=list, max_length=64)
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def allowed_hosts_are_hostnames(cls, values: List[str]) -> List[str]:
+        cleaned: List[str] = []
+        for value in values:
+            text = str(value or "").strip().lower()
+            if not text:
+                continue
+            if "://" in text or "/" in text or any(
+                ord(char) < 32 or ord(char) == 127 for char in text
+            ):
+                raise ValueError(
+                    "allowed_hosts entries must be bare hostnames or IPs without scheme/path"
+                )
+            if text not in cleaned:
+                cleaned.append(text)
+        return cleaned
 
     @field_validator("listen")
     @classmethod
@@ -229,6 +251,17 @@ class RecordConfig(Section):
     post_capture_s: float = Field(default=10.0, ge=0, le=300)
     cleanup_interval_s: float = Field(default=3600.0, ge=1, le=86400)
     rtsp_transport: Literal["tcp", "udp"] = "tcp"
+    # Explicit path to an FFmpeg executable. Empty means autodetect: env
+    # VIGIL_FFMPEG, a frozen bundle's ffmpeg, then PATH. Never shell-expanded.
+    ffmpeg_bin: str = Field(default="", max_length=1024)
+
+    @field_validator("ffmpeg_bin")
+    @classmethod
+    def ffmpeg_bin_is_a_literal_path(cls, value: str) -> str:
+        text = str(value or "").strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in text):
+            raise ValueError("ffmpeg_bin must be a literal path without control characters")
+        return text
 
 
 class FaceHardwareConfig(Section):
@@ -286,6 +319,17 @@ class RestreamConfig(Section):
     api_port: int = Field(default=1984, ge=1, le=65535)
     rtsp_port: int = Field(default=8554, ge=1, le=65535)
     webrtc_port: int = Field(default=8555, ge=1, le=65535)
+    # Optional public host/IP advertised for WebRTC ICE candidates when the
+    # browser reaches Vigil through a LAN address or reverse proxy.
+    public_host: str = Field(default="", max_length=255)
+
+    @field_validator("public_host")
+    @classmethod
+    def public_host_is_literal(cls, value: str) -> str:
+        text = str(value or "").strip()
+        if "://" in text or "/" in text or any(ord(c) < 32 or ord(c) == 127 for c in text):
+            raise ValueError("public_host must be a hostname or IP without scheme or path")
+        return text
 
 
 class LivenessConfig(Section):

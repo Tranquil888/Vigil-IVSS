@@ -27,7 +27,7 @@ from sqlalchemy.engine import Engine
 
 from ..permissions import private_dir, private_file
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 
 EXPECTED_TABLES = frozenset(
     {
@@ -46,6 +46,7 @@ EXPECTED_TABLES = frozenset(
         "user",
         "session",
         "api_key",
+        "user_recovery_code",
         "audit_log",
     }
 )
@@ -253,6 +254,21 @@ user = Table(
     Column("created_at", Float, nullable=False),
     Column("updated_at", Float, nullable=False),
     Column("last_login_at", Float, nullable=True),
+    Column("totp_secret_enc", Text, nullable=True),
+    Column("totp_enabled", Integer, nullable=False, default=0),
+    Column("totp_last_step", Integer, nullable=True),
+)
+
+user_recovery_code = Table(
+    "user_recovery_code",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", Integer, ForeignKey("user.id", ondelete="CASCADE"), nullable=False),
+    Column("code_hash", String(64), nullable=False),
+    Column("used_at", Float, nullable=True),
+    Column("created_at", Float, nullable=False),
+    Index("ix_user_recovery_code_user", "user_id"),
+    Index("ix_user_recovery_code_hash", "code_hash"),
 )
 
 session = Table(
@@ -385,6 +401,12 @@ NOTIFICATION_MIGRATIONS = (
     ("updated_at", "FLOAT NOT NULL DEFAULT 0"),
 )
 
+USER_MIGRATIONS = (
+    ("totp_secret_enc", "TEXT"),
+    ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
+    ("totp_last_step", "INTEGER"),
+)
+
 
 def _migrate_table_columns(engine: Engine, table_name: str, migrations) -> None:
     with engine.connect() as conn:
@@ -468,6 +490,7 @@ def create_schema(engine: Engine) -> Engine:
     _ensure_indexes(engine)
     _migrate_person_columns(engine)
     _migrate_table_columns(engine, "notification", NOTIFICATION_MIGRATIONS)
+    _migrate_table_columns(engine, "user", USER_MIGRATIONS)
     # create_all does not add columns to an existing table; create indexes that
     # reference migrated columns only after those columns exist.
     _ensure_indexes(engine)

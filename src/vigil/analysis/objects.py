@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -148,6 +148,123 @@ class ObjectDetectorStatus:
     provider: str = ""
     model: str = ""
     labels: Tuple[str, ...] = ()
+
+
+@dataclass
+class ObjectTrack:
+    id: int
+    label: str
+    rect: Rect
+    first_seen: float
+    last_seen: float
+    observations: int = 1
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "object_track_id": self.id,
+            "label": self.label,
+            "rect": list(self.rect),
+            "first_seen": self.first_seen,
+            "last_seen": self.last_seen,
+            "observations": self.observations,
+        }
+
+
+class ObjectTracker:
+    """Small per-camera, class-aware IoU tracker for object events.
+
+    Detection labels never merge across classes, stable ids follow an object
+    across frames, and stale tracks are closed explicitly after a time gap.
+    """
+
+    def __init__(self, iou_threshold: float = 0.3, max_gap_s: float = 1.0) -> None:
+        self.iou_threshold = float(iou_threshold)
+        self.max_gap_s = float(max_gap_s)
+        self._tracks: Dict[str, Dict[int, ObjectTrack]] = {}
+        self._next_id = 1
+
+    def update(
+        self,
+        camera_id: str,
+        detections: Sequence[ObjectDetection],
+        now: float,
+    ) -> List[ObjectTrack]:
+        camera = str(camera_id)
+        tracks = self._tracks.setdefault(camera, {})
+        now = float(now)
+        candidates = []
+        for detection_index, detection in enumerate(detections):
+            for track in tracks.values():
+                if track.label != detection.label:
+                    continue
+                overlap = _iou(detection.rect, track.rect)
+                if overlap >= self.iou_threshold:
+                    candidates.append((overlap, detection_index, track.id))
+        candidates.sort(reverse=True)
+        matched_detections = set()
+        matched_tracks = set()
+        assignments: Dict[int, ObjectTrack] = {}
+        for overlap, detection_index, track_id in candidates:
+            if detection_index in matched_detections or track_id in matched_tracks:
+                continue
+            detection = detections[detection_index]
+            track = tracks[track_id]
+            track.rect = detection.rect
+            track.last_seen = now
+            track.observations += 1
+            matched_detections.add(detection_index)
+            matched_tracks.add(track_id)
+            assignments[detection_index] = track
+        for detection_index, detection in enumerate(detections):
+            if detection_index in assignments:
+                continue
+            track = ObjectTrack(
+                id=self._next_id,
+                label=detection.label,
+                rect=detection.rect,
+                first_seen=now,
+                last_seen=now,
+                observations=1,
+            )
+            self._next_id += 1
+            tracks[track.id] = track
+            assignments[detection_index] = track
+        return [replace(assignments[index]) for index in range(len(detections))]
+
+    def close_stale(self, camera_id: Any, now: Optional[float] = None) -> List[ObjectTrack]:
+        if now is None:
+            # Compatibility: close across all cameras at timestamp camera_id.
+            stamp = float(camera_id)
+            closed: List[ObjectTrack] = []
+            for camera in list(self._tracks):
+                closed.extend(self._close_camera(camera, stamp))
+            return closed
+        return self._close_camera(str(camera_id), float(now))
+
+    def _close_camera(self, camera: str, now: float) -> List[ObjectTrack]:
+        tracks = self._tracks.get(camera, {})
+        stale = [
+            track
+            for track in tracks.values()
+            if now - track.last_seen > self.max_gap_s
+        ]
+        for track in stale:
+            tracks.pop(track.id, None)
+        return [replace(track) for track in stale]
+
+    def close_all(self, camera_id: Optional[str] = None) -> List[ObjectTrack]:
+        if camera_id is not None:
+            closed = [replace(track) for track in self._tracks.pop(str(camera_id), {}).values()]
+            return closed
+        closed = []
+        for camera in list(self._tracks):
+            closed.extend(self.close_all(camera))
+        return closed
+
+    def active_count(self, camera_id: Optional[str] = None) -> int:
+        if camera_id is not None:
+            return len(self._tracks.get(str(camera_id), {}))
+        return sum(len(tracks) for tracks in self._tracks.values())
 
 
 def event_label_for(label: str) -> str:

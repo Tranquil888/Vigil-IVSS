@@ -34,7 +34,7 @@ from .decisions import (
     decide_tracklet,
 )
 from .gallery import Gallery
-from .objects import ObjectDetection, event_label_for, person_gate
+from .objects import ObjectDetection, ObjectTracker, event_label_for, person_gate
 from .quality import assess_quality
 from .rules import RuleEngine
 from .tracker import IouTracker, Track
@@ -164,6 +164,8 @@ class InferenceWorker(threading.Thread):
         self._clock = clock
         self._trackers: Dict[str, IouTracker] = {}
         self._states: Dict[Tuple[str, int], _TrackState] = {}
+        self._object_tracker = ObjectTracker(iou_threshold=0.3, max_gap_s=1.0)
+        self._object_track_last: Dict[Tuple[str, str, int], float] = {}
         self._stop_event = threading.Event()
         self._finalised = False
         self._lock = threading.Lock()
@@ -480,34 +482,64 @@ class InferenceWorker(threading.Thread):
             return []
         wall = float(frame.wall_time)
         cooldown = float(getattr(detection_config, "event_cooldown_s", 5.0))
-        grouped: Dict[str, List[ObjectDetection]] = {}
-        for obj in objects:
-            grouped.setdefault(event_label_for(obj.label), []).append(obj)
+        self._object_tracker.iou_threshold = float(
+            getattr(self._face, "track_iou", 0.3)
+        )
+        self._object_tracker.max_gap_s = max(
+            1.0, float(getattr(self._face, "track_max_gap_s", 1.0))
+        )
+        self._object_tracker.close_stale(frame.camera_id, wall)
+        tracks = self._object_tracker.update(frame.camera_id, objects, wall)
+        grouped: Dict[str, List[Tuple[ObjectDetection, Any]]] = {}
+        for obj, track in zip(objects, tracks):
+            grouped.setdefault(event_label_for(obj.label), []).append((obj, track))
         events: List[EventRecord] = []
+        stale_cutoff = wall - max(1.0, float(cooldown) * 4.0)
+        if len(self._object_track_last) > 4096:
+            self._object_track_last = {
+                key: value
+                for key, value in self._object_track_last.items()
+                if value >= stale_cutoff
+            }
         for event_type, found in grouped.items():
-            key = (frame.camera_id, event_type)
-            last = self._object_last.get(key)
-            if last is not None and wall - last < cooldown:
+            active = []
+            for obj, track in found:
+                key = (frame.camera_id, event_type, int(track.id))
+                last = self._object_track_last.get(key)
+                if last is not None and wall - last < cooldown:
+                    continue
+                active.append((obj, track))
+            if not active:
                 continue
-            self._object_last[key] = wall
-            best = max(found, key=lambda item: item.score)
+            for _obj, track in active:
+                self._object_track_last[
+                    (frame.camera_id, event_type, int(track.id))
+                ] = wall
+            best_obj, best_track = max(active, key=lambda pair: pair[0].score)
             events.append(
                 EventRecord(
                     camera_id=frame.camera_id,
                     type=event_type,
                     ts_start=wall,
                     ts_end=wall,
-                    score=float(best.score),
+                    score=float(best_obj.score),
                     detail={
-                        "label": best.label,
-                        "count": len(found),
+                        "label": best_obj.label,
+                        "count": len(active),
+                        "object_track_id": int(best_track.id),
+                        "track_first_seen": float(best_track.first_seen),
+                        "track_last_seen": float(best_track.last_seen),
+                        "track_new": bool(best_track.observations == 1),
                         "objects": [
                             {
                                 "label": item.label,
                                 "score": round(float(item.score), 3),
                                 "rect": list(item.rect),
+                                "object_track_id": int(track.id),
+                                "first_seen": float(track.first_seen),
+                                "last_seen": float(track.last_seen),
                             }
-                            for item in found[:20]
+                            for item, track in active[:20]
                         ],
                     },
                 )

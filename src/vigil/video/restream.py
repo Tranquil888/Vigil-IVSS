@@ -156,22 +156,31 @@ class Go2RtcManager:
 
     def camera_endpoint(self, camera_id: str) -> Dict[str, Any]:
         status = self.status()
-        api_port = int(self.config.restream.api_port)
+        available = bool(self.enabled and status.get("running"))
+        safe_camera = str(camera_id or "")
+        relative = (
+            "/restream/%s/stream.html?src=%s" % (safe_camera, safe_camera)
+            if available
+            else ""
+        )
         return {
             "camera_id": camera_id,
             "mode": status["mode"],
             "fallback": "mjpeg",
             "mjpeg_url": "/api/cameras/%s/live.mjpg" % camera_id,
-            "available": status["running"],
-            "api_url": "http://127.0.0.1:%d" % api_port,
-            "stream_page_local": (
-                "http://127.0.0.1:%d/stream.html?src=%s" % (api_port, camera_id)
-                if status["running"]
-                else ""
-            ),
+            "available": available,
+            # Browser clients always receive a relative same-origin URL served
+            # by Vigil's authenticated proxy; the sidecar stays loopback-only.
+            "stream_page": ("/restream/%s/stream.html" % safe_camera) if available else "",
+            "stream_page_local": relative,
+            "proxy_base": ("/restream/%s" % safe_camera) if available else "",
+            "public_host": str(self.config.restream.public_host or ""),
             "note": (
-                "The sidecar is loopback-only; use a local browser or an "
-                "authenticated reverse proxy. MJPEG works through Vigil on all clients."
+                "Restream is proxied by Vigil on the same origin with session "
+                "authentication; go2rtc stays on loopback. MJPEG is the "
+                "built-in fallback. WebRTC media may require UDP/TCP "
+                "%d reachable between browser and server."
+                % int(self.config.restream.webrtc_port)
             ),
         }
 

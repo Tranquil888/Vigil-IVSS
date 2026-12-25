@@ -93,6 +93,21 @@ def _ffmpeg_hwaccels():
         return []
 
 
+def _liveness_report(context) -> Dict[str, Any]:
+    status = getattr(getattr(context, "liveness_checker", None), "status", None)
+    report = dict(status) if isinstance(status, dict) else {
+        "enabled": False,
+        "available": False,
+        "reason": "not configured",
+    }
+    report.setdefault("validated", False)
+    report.setdefault(
+        "caveat",
+        "No anti-spoofing/liveness model has been validated; optical spoofing is possible.",
+    )
+    return report
+
+
 def _object_report(context) -> Dict[str, Any]:
     detector = getattr(context, "object_detector", None)
     status = getattr(detector, "status", None)
@@ -146,10 +161,7 @@ def build_report(context) -> Dict[str, Any]:
             "can_embed": bool(getattr(getattr(context, "backend", None), "can_embed", False)),
         },
         "objects": _object_report(context),
-        "liveness": (
-            getattr(getattr(context, "liveness_checker", None), "status", None)
-            or {"enabled": False, "available": False, "reason": "not configured"}
-        ),
+        "liveness": _liveness_report(context),
         "database": {
             "events": _count(reader, "count_events"),
             "notifications": _count(reader, "count_notifications"),
@@ -166,6 +178,7 @@ def build_report(context) -> Dict[str, Any]:
             "bundle": "THIRD_PARTY_LICENSES.md",
             "models": model_notices(),
         },
+        "media": {},
         "recording": {},
         "storage": {},
         "restream": (
@@ -209,6 +222,19 @@ def build_report(context) -> Dict[str, Any]:
         }
 
     if config is not None:
+        try:
+            from .video.recording import media_report
+
+            report["media"] = media_report(config)
+        except Exception as err:
+            report["media"] = {
+                "ffmpeg_path": None,
+                "ffmpeg_source": "none",
+                "ffmpeg_version": "",
+                "pyav_available": False,
+                "record_backends": {},
+                "error": str(err),
+            }
         report["config"] = {
             "cameras": [camera.id for camera in config.cameras],
             "enabled_cameras": [camera.id for camera in config.cameras if camera.enabled],
@@ -233,10 +259,7 @@ def build_report(context) -> Dict[str, Any]:
                 "cuda": getattr(status, "cuda", None),
             },
             "objects": report.get("objects") or {},
-            "liveness": (
-                getattr(getattr(context, "liveness_checker", None), "status", None)
-                or {"enabled": config.liveness.enabled, "available": False}
-            ),
+            "liveness": _liveness_report(context),
             "video_decode": {
                 "configured": config.hardware.decode,
                 "recording_backend": report["recording"].get("mode")
@@ -289,6 +312,15 @@ def build_report(context) -> Dict[str, Any]:
                 )
             if mode == "unavailable":
                 warnings.append("recording is enabled but no recording backend is available")
+            for camera_id, backend in (report.get("media") or {}).get(
+                "record_backends", {}
+            ).items():
+                if backend.get("mode") == "opencv_reencode":
+                    warnings.append(
+                        "camera %s uses OpenCV re-encode fallback (mp4v) because no "
+                        "FFmpeg/PyAV stream-copy backend is available; browser playback may fail"
+                        % camera_id
+                    )
             if config.record.min_free_gb <= 0:
                 warnings.append("record.min_free_gb is 0; disk-full emergency deletion is disabled")
         if config.detection.enabled and not report["objects"].get("available"):
@@ -354,6 +386,29 @@ def format_report(report: Dict[str, Any]) -> str:
     lines.append("  cuDNN      %s" % _fmt(backend.get("cudnn")))
     lines.append("  embedding  %s" % _fmt(backend.get("can_embed")))
     lines.append("  reason     %s" % _fmt(backend.get("reason")))
+
+    media = report.get("media") or {}
+    if media:
+        lines.append("")
+        lines.append("Media")
+        lines.append(
+            "  ffmpeg     %s (%s)"
+            % (_fmt(media.get("ffmpeg_path") or "not found"), _fmt(media.get("ffmpeg_source")))
+        )
+        if media.get("ffmpeg_version"):
+            lines.append("  version    %s" % _fmt(media.get("ffmpeg_version")))
+        lines.append("  PyAV       %s" % _fmt(media.get("pyav_available")))
+        for camera_id, backend in (media.get("record_backends") or {}).items():
+            lines.append(
+                "  record %-10s %s (%s)"
+                % (
+                    camera_id,
+                    _fmt(backend.get("mode")),
+                    "available" if backend.get("available") else "unavailable",
+                )
+            )
+            if backend.get("reason"):
+                lines.append("    %s" % backend.get("reason"))
 
     objects = report.get("objects") or {}
     lines.append("")

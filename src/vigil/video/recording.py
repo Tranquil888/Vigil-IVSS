@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -58,14 +59,118 @@ class SegmentInfo:
     mode: str = ""
 
 
-def ffmpeg_path(explicit: Optional[str] = None) -> Optional[str]:
-    if explicit is not None:
-        return str(explicit) if str(explicit).strip() else None
-    configured = os.environ.get("VIGIL_FFMPEG", "").strip()
+@dataclass(frozen=True)
+class FFmpegResolution:
+    path: Optional[str]
+    source: str
+
+
+def _bundled_ffmpeg_candidates() -> List[Path]:
+    """Return ffmpeg locations shipped beside or inside a frozen bundle."""
+    if not getattr(sys, "frozen", False):
+        return []
+    executable = Path(sys.executable)
+    roots: List[Path] = [executable.parent]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.append(Path(meipass))
+    names = ("ffmpeg.exe", "ffmpeg") if os.name == "nt" else ("ffmpeg",)
+    candidates: List[Path] = []
+    for root in roots:
+        for subdir in ("", "_internal", "_internal/bin", "bin", "ffmpeg"):
+            folder = root / subdir if subdir else root
+            for name in names:
+                candidate = folder / name
+                # Never follow a symlink outside the bundle root for a bundled
+                # executable lookup.
+                if candidate.is_file() and candidate not in candidates:
+                    try:
+                        candidate.resolve().relative_to(root.resolve())
+                    except (OSError, ValueError):
+                        continue
+                    candidates.append(candidate)
+    return candidates
+
+
+def ffmpeg_resolution(explicit: Optional[str] = None) -> FFmpegResolution:
+    """Resolve FFmpeg in priority order: config → env → bundle → PATH."""
+    configured = str(explicit or "").strip()
     if configured:
-        candidate = Path(configured)
-        return str(candidate) if candidate.is_file() else None
-    return shutil.which("ffmpeg")
+        candidate = Path(configured).expanduser()
+        if candidate.is_file():
+            return FFmpegResolution(str(candidate), "config")
+    env_value = os.environ.get("VIGIL_FFMPEG", "").strip()
+    if env_value:
+        candidate = Path(env_value).expanduser()
+        if candidate.is_file():
+            return FFmpegResolution(str(candidate), "env")
+    for candidate in _bundled_ffmpeg_candidates():
+        return FFmpegResolution(str(candidate), "bundled")
+    found = shutil.which("ffmpeg")
+    if found:
+        return FFmpegResolution(str(found), "path")
+    return FFmpegResolution(None, "none")
+
+
+def ffmpeg_path(explicit: Optional[str] = None) -> Optional[str]:
+    return ffmpeg_resolution(explicit).path
+
+
+def _probe_ffmpeg_version(binary: str) -> str:
+    """Best-effort short version probe; never called during config validation."""
+    try:
+        completed = subprocess.run(
+            [str(binary), "-version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=2.0,
+        )
+        text = (getattr(completed, "stdout", b"") or b"").decode("utf-8", "replace")
+        first = text.splitlines()[0].strip() if text.splitlines() else ""
+        return first[:200]
+    except Exception:
+        return ""
+
+
+def media_report(
+    config: Optional[VigilConfig],
+    *,
+    ffmpeg_bin: Optional[str] = None,
+    probe_version: bool = True,
+) -> Dict[str, object]:
+    explicit = (
+        str(ffmpeg_bin).strip()
+        if ffmpeg_bin is not None and str(ffmpeg_bin).strip()
+        else (
+            str(config.record.ffmpeg_bin or "").strip()
+            if config is not None
+            else ""
+        )
+    )
+    resolved = ffmpeg_resolution(explicit or None)
+    version = _probe_ffmpeg_version(resolved.path) if resolved.path and probe_version else ""
+    backends: Dict[str, Dict[str, object]] = {}
+    if config is not None:
+        for camera in config.cameras:
+            record_config = config.record_for(camera)
+            candidate = (
+                str(record_config.ffmpeg_bin or "").strip()
+                or explicit
+                or None
+            )
+            status = backend_status(record_config, record_config, candidate)
+            backends[camera.id] = {
+                "mode": status.mode,
+                "available": bool(status.available),
+                "reason": status.reason,
+            }
+    return {
+        "ffmpeg_path": resolved.path,
+        "ffmpeg_source": resolved.source,
+        "ffmpeg_version": version,
+        "pyav_available": bool(pyav_available()),
+        "record_backends": backends,
+    }
 
 
 def pyav_available() -> bool:
@@ -88,9 +193,12 @@ def backend_status(
     if not config.enabled or config.mode == "off":
         return BackendStatus("off", False, "recording is disabled in config")
     if config.codec == "copy":
-        if ffmpeg_path(ffmpeg_bin):
+        binary = ffmpeg_path(ffmpeg_bin)
+        if binary:
             return BackendStatus(
-                "ffmpeg_copy", True, "system FFmpeg stream copy is available"
+                "ffmpeg_copy",
+                True,
+                "FFmpeg stream copy is available at %s" % binary,
             )
         if pyav_available():
             return BackendStatus(
@@ -297,6 +405,112 @@ class OpenCVSegmentWriter:
         return [info] if info is not None else []
 
 
+@dataclass(frozen=True)
+class SegmentDecision:
+    keep: bool
+    has_motion: bool = False
+    has_event: bool = False
+
+
+class ActivityWindow:
+    """Thread-safe event horizon used to gate stream-copy segments.
+
+    Each event keeps segments overlapping ``[event_start - pre_capture_s,
+    event_end + post_capture_s]``. This covers split segments at a 10 s
+    boundary because both adjacent segments intersect the expanded window.
+    """
+
+    def __init__(
+        self,
+        pre_capture_s: float = 5.0,
+        post_capture_s: float = 10.0,
+        *,
+        max_events: int = 4096,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._pre_capture_s = max(0.0, float(pre_capture_s))
+        self._post_capture_s = max(0.0, float(post_capture_s))
+        self._settings: Dict[str, tuple] = {}
+        self._events: Dict[str, List[tuple]] = {}
+        self._max_events = max(16, int(max_events))
+
+    def configure(self, camera_id: str, pre_capture_s: float, post_capture_s: float) -> None:
+        with self._lock:
+            self._settings[str(camera_id)] = (
+                max(0.0, float(pre_capture_s)),
+                max(0.0, float(post_capture_s)),
+            )
+
+    def limits(self, camera_id: str) -> tuple:
+        with self._lock:
+            return self._settings.get(
+                str(camera_id), (self._pre_capture_s, self._post_capture_s)
+            )
+
+    def record(
+        self,
+        camera_id: str,
+        kind: str,
+        ts_start: float,
+        ts_end: Optional[float] = None,
+    ) -> None:
+        start = float(ts_start)
+        end = max(start, float(ts_end)) if ts_end is not None else start
+        normalized = "motion" if str(kind) == "motion" else "event"
+        key = str(camera_id)
+        with self._lock:
+            events = self._events.setdefault(key, [])
+            events.append((normalized, start, end))
+            if len(events) > self._max_events:
+                del events[: len(events) - self._max_events]
+
+    def evaluate(self, camera_id: str, start_ts: float, end_ts: float) -> SegmentDecision:
+        start = float(start_ts)
+        end = max(start, float(end_ts))
+        key = str(camera_id)
+        with self._lock:
+            pre, post = self._settings.get(
+                key, (self._pre_capture_s, self._post_capture_s)
+            )
+            events = list(self._events.get(key, ()))
+        has_motion = False
+        has_event = False
+        for kind, ev_start, ev_end in events:
+            window_start = ev_start - pre
+            window_end = ev_end + post
+            if end >= window_start and start <= window_end:
+                if kind == "motion":
+                    has_motion = True
+                else:
+                    has_event = True
+        return SegmentDecision(has_motion or has_event, has_motion, has_event)
+
+    def should_keep(self, camera_id: str, start_ts: float, end_ts: float) -> bool:
+        return self.evaluate(camera_id, start_ts, end_ts).keep
+
+    def recent(self, camera_id: str, now: float, window_s: Optional[float] = None) -> bool:
+        """True when an event horizon currently covers ``now`` (fallback gate)."""
+        key = str(camera_id)
+        with self._lock:
+            pre, post = self._settings.get(
+                key, (self._pre_capture_s, self._post_capture_s)
+            )
+            events = list(self._events.get(key, ()))
+        if window_s is not None:
+            post = max(post, float(window_s))
+        for _kind, ev_start, ev_end in events:
+            if ev_start - pre <= now <= ev_end + post:
+                return True
+        return False
+
+    def clear(self, camera_id: Optional[str] = None) -> None:
+        with self._lock:
+            if camera_id is None:
+                self._events.clear()
+            else:
+                self._events.pop(str(camera_id), None)
+
+
 class CameraRecorder(threading.Thread):
     def __init__(
         self,
@@ -312,6 +526,7 @@ class CameraRecorder(threading.Thread):
         clock: Callable[[], float] = time.time,
         backoff_s: float = 0.5,
         gate: Optional[Callable[[], bool]] = None,
+        segment_gate: Optional[Callable[[str, float, float], object]] = None,
     ) -> None:
         super().__init__(
             name="vigil-record-%s" % camera.id, daemon=True
@@ -321,14 +536,17 @@ class CameraRecorder(threading.Thread):
         self.record_config = record_config
         self.recordings_root = Path(recordings_root)
         self.cache_root = Path(cache_root)
-        self._ffmpeg_bin = ffmpeg_bin
+        configured_bin = str(ffmpeg_bin or "").strip() or str(record_config.ffmpeg_bin or "").strip()
+        self._ffmpeg_bin = configured_bin or None
         self._on_segment = on_segment
         self._capture_factory = capture_factory
         self._clock = clock
         self._gate = gate
+        self._segment_gate = segment_gate
+        self._gate_post_s = max(0.0, float(record_config.post_capture_s))
         self._backoff_s = max(0.05, float(backoff_s))
         self._stop_event = threading.Event()
-        self.backend = backend_status(record_config, record_config, ffmpeg_bin)
+        self.backend = backend_status(record_config, record_config, self._ffmpeg_bin)
         self._state_lock = threading.Lock()
         self._state = "idle"
         self._reason = ""
@@ -357,6 +575,27 @@ class CameraRecorder(threading.Thread):
         with self._state_lock:
             self._state = state
             self._reason = reason
+
+    def _segment_decision(self, start_ts: float, end_ts: float) -> SegmentDecision:
+        if self._segment_gate is None:
+            return SegmentDecision(True)
+        try:
+            result = self._segment_gate(self.camera.id, float(start_ts), float(end_ts))
+        except Exception:
+            log.exception(
+                "recording segment gate failed; keeping segment",
+                extra={"event": "record.gate_failed", "camera_id": self.camera.id},
+            )
+            return SegmentDecision(True)
+        if isinstance(result, SegmentDecision):
+            return result
+        if isinstance(result, bool):
+            return SegmentDecision(result)
+        try:
+            keep, has_motion, has_event = result
+            return SegmentDecision(bool(keep), bool(has_motion), bool(has_event))
+        except Exception:
+            return SegmentDecision(bool(result))
 
     def request_stop(self) -> None:
         self._stop_event.set()
@@ -574,12 +813,13 @@ class CameraRecorder(threading.Thread):
         )
         if not files:
             return
-        now = time.time()
+        wall_now = time.time()
+        clock_now = float(self._clock())
         for index, path in enumerate(files):
             is_latest = index == len(files) - 1
             if is_latest and not force:
                 try:
-                    if now - path.stat().st_mtime < 1.0:
+                    if wall_now - path.stat().st_mtime < 1.0:
                         continue
                 except OSError:
                     continue
@@ -603,6 +843,23 @@ class CameraRecorder(threading.Thread):
                 start + max(1.0, float(self.record_config.segment_s)),
                 float(mtime),
             )
+            has_motion = False
+            has_event = False
+            if self._segment_gate is not None:
+                # Hold finalized stream-copy segments in cache through the
+                # post-capture horizon so an event arriving just after a
+                # segment boundary can retain both adjacent segments.
+                if not force and clock_now < end + self._gate_post_s:
+                    continue
+                decision = self._segment_decision(start, end)
+                if not decision.keep:
+                    try:
+                        path.unlink()
+                    except OSError:
+                        log.exception("could not discard idle gated segment")
+                    continue
+                has_motion = decision.has_motion
+                has_event = decision.has_event
             relative = relative_segment_path(
                 self.camera.id, start, existing=set()
             )
@@ -638,6 +895,8 @@ class CameraRecorder(threading.Thread):
                     size_bytes=int(size),
                     codec="copy",
                     mode="ffmpeg_copy",
+                    has_motion=has_motion,
+                    has_event=has_event,
                 )
             )
 
@@ -670,6 +929,67 @@ class CameraRecorder(threading.Thread):
             video_out = None
             audio_out = None
             streams = {}
+            pending: List[tuple] = []
+
+            def publish_segment(
+                temp_path: Path,
+                seg_start: float,
+                seg_end: float,
+                size: int,
+                decision: SegmentDecision,
+            ) -> None:
+                relative = relative_segment_path(
+                    self.camera.id, seg_start, existing=set()
+                )
+                final_path = self.recordings_root / Path(relative)
+                private_dir(final_path.parent)
+                try:
+                    if final_path.exists():
+                        relative = relative_segment_path(
+                            self.camera.id,
+                            seg_start,
+                            existing={relative},
+                        )
+                        final_path = self.recordings_root / Path(relative)
+                    os.replace(str(temp_path), str(final_path))
+                    private_file(final_path, 0o600)
+                except OSError:
+                    log.exception("could not finalize pyav segment")
+                    return
+                self._commit(
+                    SegmentInfo(
+                        camera_id=self.camera.id,
+                        path=Path(relative).as_posix(),
+                        abs_path=str(final_path),
+                        start_ts=float(seg_start),
+                        end_ts=float(seg_end),
+                        size_bytes=int(size),
+                        codec="copy",
+                        mode="pyav_copy",
+                        has_motion=bool(decision.has_motion),
+                        has_event=bool(decision.has_event),
+                    )
+                )
+
+            def decide_pending(force: bool = False) -> None:
+                now = float(self._clock())
+                for item in list(pending):
+                    temp_path, seg_start, seg_end, size = item
+                    if not force and now < seg_end + self._gate_post_s:
+                        continue
+                    pending.remove(item)
+                    if not temp_path.exists():
+                        continue
+                    decision = self._segment_decision(seg_start, seg_end)
+                    if decision.keep:
+                        publish_segment(
+                            temp_path, seg_start, seg_end, size, decision
+                        )
+                    else:
+                        try:
+                            temp_path.unlink()
+                        except OSError:
+                            log.exception("could not discard idle pyav segment")
 
             def open_segment():
                 nonlocal output, temp, start, video_out, audio_out, streams
@@ -684,48 +1004,71 @@ class CameraRecorder(threading.Thread):
                     streams[audio_in] = audio_out
                 start = float(self._clock())
 
-            def close_segment():
+            def close_segment(force: bool = False):
                 nonlocal output, temp
                 if output is None or temp is None:
                     return
+                seg_temp = temp
+                seg_start = start
+                seg_end = float(self._clock())
                 try:
                     output.close()
                 finally:
                     output = None
-                    if temp.exists():
-                        relative = relative_segment_path(
-                            self.camera.id, start, existing=set()
-                        )
-                        final_path = self.recordings_root / Path(relative)
-                        private_dir(final_path.parent)
-                        try:
-                            size = temp.stat().st_size
-                            os.replace(str(temp), str(final_path))
-                            private_file(final_path, 0o600)
-                        except OSError:
-                            log.exception("could not finalize pyav segment")
-                        else:
-                            self._commit(
-                                SegmentInfo(
-                                    camera_id=self.camera.id,
-                                    path=Path(relative).as_posix(),
-                                    abs_path=str(final_path),
-                                    start_ts=start,
-                                    end_ts=float(self._clock()),
-                                    size_bytes=int(size),
-                                    codec="copy",
-                                    mode="pyav_copy",
-                                )
-                            )
                     temp = None
+                if not seg_temp.exists():
+                    return
+                try:
+                    size = seg_temp.stat().st_size
+                except OSError:
+                    return
+                if self._segment_gate is None:
+                    publish_segment(
+                        seg_temp, seg_start, seg_end, size, SegmentDecision(True)
+                    )
+                elif force or float(self._clock()) >= seg_end + self._gate_post_s:
+                    decision = self._segment_decision(seg_start, seg_end)
+                    if decision.keep:
+                        publish_segment(
+                            seg_temp, seg_start, seg_end, size, decision
+                        )
+                    else:
+                        try:
+                            seg_temp.unlink()
+                        except OSError:
+                            log.exception("could not discard idle pyav segment")
+                else:
+                    pending.append((seg_temp, seg_start, seg_end, size))
 
             open_segment()
+            is_file = Path(target).suffix.lower() in VIDEO_SUFFIXES
+            pace_origin_pts = None
+            pace_origin_wall = None
             try:
                 for packet in container.demux(video_in, *([audio_in] if audio_in else [])):
                     if self._stop_event.is_set():
                         break
                     if packet.dts is None:
                         continue
+                    if is_file and packet.pts is not None:
+                        try:
+                            pts_seconds = float(packet.pts) * float(
+                                video_in.time_base
+                            )
+                        except Exception:
+                            pts_seconds = None
+                        if pts_seconds is not None:
+                            if pace_origin_pts is None:
+                                pace_origin_pts = pts_seconds
+                                pace_origin_wall = time.monotonic()
+                            else:
+                                delay = (
+                                    pace_origin_wall
+                                    + (pts_seconds - pace_origin_pts)
+                                    - time.monotonic()
+                                )
+                                if delay > 0 and self._stop_event.wait(min(delay, 0.5)):
+                                    break
                     if float(self._clock()) - start >= self.record_config.segment_s:
                         close_segment()
                         open_segment()
@@ -734,8 +1077,11 @@ class CameraRecorder(threading.Thread):
                         continue
                     packet.stream = out_stream
                     output.mux(packet)
+                    if pending:
+                        decide_pending()
             finally:
-                close_segment()
+                close_segment(force=True)
+                decide_pending(force=True)
         finally:
             container.close()
         if not self._stop_event.is_set():
@@ -752,14 +1098,21 @@ class RecordingManager:
         recorder_factory: Optional[Callable[..., CameraRecorder]] = None,
         ffmpeg_bin: Optional[str] = None,
         bus=None,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self.config = config
         self.data_path = Path(data_path)
         self._bus = bus
+        self._clock = clock
         self._queue = None
         self._activity_needed = False
         self._activity_lock = threading.Lock()
         self._activity = {}
+        self._camera_modes: Dict[str, str] = {}
+        self.activity_window = ActivityWindow(
+            pre_capture_s=float(config.record.pre_capture_s),
+            post_capture_s=float(config.record.post_capture_s),
+        )
         self._own_engine = None
         if store is None:
             self._own_engine = create_schema(
@@ -773,6 +1126,17 @@ class RecordingManager:
         self._running = False
         self._build()
 
+    def _effective_ffmpeg_bin(self, record_config: Optional[RecordConfig] = None) -> Optional[str]:
+        explicit = str(self._ffmpeg_bin or "").strip()
+        if explicit:
+            return explicit
+        if record_config is not None:
+            configured = str(record_config.ffmpeg_bin or "").strip()
+            if configured:
+                return configured
+        configured = str(self.config.record.ffmpeg_bin or "").strip()
+        return configured or None
+
     def _sync_activity_subscription(self, active: bool) -> None:
         if self._bus is None:
             return
@@ -783,6 +1147,7 @@ class RecordingManager:
             self._queue = None
             with self._activity_lock:
                 self._activity.clear()
+            self.activity_window.clear()
 
     @property
     def recordings_root(self) -> Path:
@@ -796,18 +1161,57 @@ class RecordingManager:
         if self._queue is None:
             return
         while True:
-            record = self._queue.get(timeout=0)
+            try:
+                record = self._queue.get(timeout=0)
+            except Exception:
+                break
             if record is None:
                 break
             camera_id = getattr(record, "camera_id", None)
             event_type = str(getattr(record, "type", "") or "")
-            ts = getattr(record, "ts_end", None) or getattr(record, "ts_start", None)
-            if not camera_id or ts is None:
+            raw_start = getattr(record, "ts_start", None)
+            raw_end = getattr(record, "ts_end", None)
+            if raw_start is None:
+                raw_start = raw_end
+            if not camera_id or raw_start is None:
                 continue
+            ts_start = float(raw_start)
+            ts_end = max(ts_start, float(raw_end)) if raw_end is not None else ts_start
+            kind = "motion" if event_type == "motion" else "event"
+            self.activity_window.record(camera_id, kind, ts_start, ts_end)
             with self._activity_lock:
-                self._activity[(camera_id, "motion" if event_type == "motion" else "event")] = max(
-                    float(ts), float(self._activity.get((camera_id, "motion" if event_type == "motion" else "event"), 0.0))
+                self._activity[(camera_id, kind)] = max(
+                    ts_end, float(self._activity.get((camera_id, kind), 0.0))
                 )
+            # Retroactively flag rows already committed before the event was
+            # observed (for example an event slightly after a boundary).
+            mark_flags = getattr(self.store, "mark_flags", None)
+            if callable(mark_flags):
+                pre, post = self.activity_window.limits(camera_id)
+                try:
+                    if kind == "motion":
+                        mark_flags(
+                            camera_id,
+                            ts_start - pre,
+                            ts_end + post,
+                            has_motion=True,
+                        )
+                    else:
+                        mark_flags(
+                            camera_id,
+                            ts_start - pre,
+                            ts_end + post,
+                            has_event=True,
+                        )
+                except Exception:
+                    log.exception(
+                        "could not mark overlapping recording segments",
+                        extra={"event": "record.mark_failed", "camera_id": camera_id},
+                    )
+
+    def segment_gate(self, camera_id: str, start_ts: float, end_ts: float) -> SegmentDecision:
+        self._drain_activity()
+        return self.activity_window.evaluate(camera_id, start_ts, end_ts)
 
     def _should_record(self, camera_id: str, mode: str) -> bool:
         if mode in ("continuous", "", None):
@@ -815,52 +1219,86 @@ class RecordingManager:
         if mode == "off":
             return False
         self._drain_activity()
-        now = time.time()
+        now = float(self._clock())
         window = 10.0
-        with self._activity_lock:
-            motion_ts = self._activity.get((camera_id, "motion"), 0.0)
-            event_ts = self._activity.get((camera_id, "event"), 0.0)
-        if mode == "motion":
-            return now - motion_ts <= window
-        if mode == "event":
-            return now - event_ts <= window
-        return True
+        try:
+            camera = self.config.camera(camera_id)
+            window = max(window, float(self.config.record_for(camera).post_capture_s))
+        except Exception:
+            pass
+        return self.activity_window.recent(camera_id, now, window_s=window)
 
     def _build(self) -> None:
         self._recorders = []
+        self._camera_modes = {}
         needs_activity = False
         factory = self._recorder_factory or CameraRecorder
         for camera in self.config.cameras:
             if not camera.enabled:
                 continue
             record_config = self.config.record_for(camera)
-            effective = record_config
-            if record_config.mode in ("motion", "event"):
-                # Gate-capable recording uses the frame writer so motion/event
-                # modes do not record continuously; stream copy stays for
-                # continuous mode.
-                effective = record_config.model_copy(update={"codec": "h264"})
-            status = backend_status(effective, effective, self._ffmpeg_bin)
+            self._camera_modes[camera.id] = record_config.mode
+            self.activity_window.configure(
+                camera.id,
+                record_config.pre_capture_s,
+                record_config.post_capture_s,
+            )
+            ffmpeg_bin = self._effective_ffmpeg_bin(record_config)
+            status = backend_status(record_config, record_config, ffmpeg_bin)
             if not status.available:
                 continue
             gate = None
-            if effective.mode in ("motion", "event"):
+            segment_gate = None
+            if record_config.mode in ("motion", "event"):
                 needs_activity = True
-                gate = lambda cid=camera.id, mode=effective.mode: self._should_record(cid, mode)
-            self._recorders.append(
-                factory(
+                if status.mode in ("ffmpeg_copy", "pyav_copy"):
+                    # Stream-copy workers always record to cache and the
+                    # manager decides after the post-capture horizon; never
+                    # force an OpenCV H.264 re-encode for gating.
+                    segment_gate = self.segment_gate
+                else:
+                    gate = lambda cid=camera.id, mode=record_config.mode: self._should_record(cid, mode)
+                    log.warning(
+                        "camera %s uses OpenCV %s fallback for %s recording; "
+                        "browser playback may be unavailable",
+                        camera.id,
+                        status.mode,
+                        record_config.mode,
+                        extra={"event": "record.fallback", "camera_id": camera.id},
+                    )
+            kwargs = {
+                "ffmpeg_bin": ffmpeg_bin,
+                "on_segment": self._on_segment,
+                "gate": gate,
+                "clock": self._clock,
+            }
+            if segment_gate is not None:
+                kwargs["segment_gate"] = segment_gate
+            try:
+                recorder = factory(
                     self.config,
                     camera,
-                    effective,
+                    record_config,
                     self.recordings_root,
                     self.cache_root,
-                    ffmpeg_bin=self._ffmpeg_bin,
-                    on_segment=self._on_segment,
-                    gate=gate,
+                    **kwargs,
                 )
-            )
+            except TypeError as err:
+                if segment_gate is not None and "segment_gate" in str(err):
+                    kwargs.pop("segment_gate", None)
+                    recorder = factory(
+                        self.config,
+                        camera,
+                        record_config,
+                        self.recordings_root,
+                        self.cache_root,
+                        **kwargs,
+                    )
+                else:
+                    raise
+            self._recorders.append(recorder)
         self._activity_needed = needs_activity
-        self._sync_activity_subscription(needs_activity and self._running)
+        self._sync_activity_subscription(needs_activity)
 
     def _on_segment(self, info: SegmentInfo) -> None:
         self.store.add(
@@ -927,7 +1365,9 @@ class RecordingManager:
 
     def status(self) -> dict:
         config = self.config.record
-        status = backend_status(config, config, self._ffmpeg_bin)
+        status = backend_status(
+            config, config, self._effective_ffmpeg_bin(config)
+        )
         return {
             "mode": status.mode,
             "available": status.available,

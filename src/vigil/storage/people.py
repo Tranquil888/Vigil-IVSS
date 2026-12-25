@@ -169,6 +169,21 @@ class PeopleStore:
             )
             return [dict(row._mapping) for row in rows]
 
+    def delete_image(self, person_id: int, image_id: int) -> Optional[Dict[str, Any]]:
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                select(person_image).where(
+                    person_image.c.id == int(image_id),
+                    person_image.c.person_id == int(person_id),
+                )
+            ).first()
+            if row is None:
+                return None
+            conn.execute(
+                delete(person_image).where(person_image.c.id == int(image_id))
+            )
+            return dict(row._mapping)
+
     def find_image(self, person_id: int, sha256: str) -> Optional[Dict[str, Any]]:
         with self.engine.connect() as conn:
             row = conn.execute(

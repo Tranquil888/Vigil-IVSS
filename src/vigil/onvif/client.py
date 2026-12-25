@@ -25,6 +25,7 @@ from .soap import (
     device_get_services_body,
     device_information_from_root,
     encoder_configs_from_root,
+    inject_wsse_header,
     media_get_profiles_body,
     media_get_stream_uri_body,
     media_get_video_encoder_configurations_body,
@@ -92,6 +93,8 @@ class OnvifClient:
         port: Optional[int] = None,
         tls: bool = False,
         endpoint: Optional[str] = None,
+        auth_mode: str = "digest",
+        wsse_digest: bool = False,
     ) -> None:
         raw_host = str(host or "").strip()
         if not raw_host:
@@ -136,6 +139,13 @@ class OnvifClient:
         self.timeout = float(timeout)
         self._username = str(username or "")
         self._password = str(password or "")
+        selected_mode = str(auth_mode or "digest").strip().lower()
+        if selected_mode not in ("digest", "wsse", "ws-security", "auto", "none"):
+            raise OnvifError("ONVIF auth_mode must be digest, wsse, auto or none")
+        if selected_mode == "ws-security":
+            selected_mode = "wsse"
+        self.auth_mode = selected_mode
+        self._wsse_digest = bool(wsse_digest)
         self._services_cache = None  # type: Optional[Dict[str, str]]
 
         netloc = hostname
@@ -162,11 +172,18 @@ class OnvifClient:
             for origin in (_origin(self.base_url), _origin(self.device_url))
             if origin is not None
         }
-        handlers = [
-            urllib.request.HTTPDigestAuthHandler(self._password_manager),
-            urllib.request.HTTPBasicAuthHandler(self._password_manager),
-            _NoRedirectHandler(),
-        ]
+        handlers = []
+        if self.auth_mode in ("digest", "auto") and self._username:
+            handlers.extend(
+                [
+                    urllib.request.HTTPDigestAuthHandler(self._password_manager),
+                    urllib.request.HTTPBasicAuthHandler(self._password_manager),
+                ]
+            )
+        elif not self._username and self.auth_mode != "wsse":
+            # No credentials configured: still allow unauthenticated devices.
+            pass
+        handlers.append(_NoRedirectHandler())
         if self.tls:
             handlers.append(
                 urllib.request.HTTPSHandler(context=_default_ssl_context())
@@ -186,8 +203,17 @@ class OnvifClient:
     def _call(self, url: str, body_xml: str):
         if not url:
             raise OnvifError("ONVIF service URL is missing")
+        if not self._username and self.auth_mode == "wsse":
+            raise OnvifError("ONVIF WS-Security auth requires a username and password")
         if _origin(url) not in self._allowed_origins:
             raise OnvifError("ONVIF service URL points to a different host")
+        if self._username and self.auth_mode == "wsse":
+            body_xml = inject_wsse_header(
+                str(body_xml),
+                self._username,
+                self._password,
+                digest=self._wsse_digest,
+            )
         data = body_xml.encode("utf-8") if isinstance(body_xml, str) else bytes(body_xml)
         headers = {
             "Content-Type": "application/soap+xml; charset=utf-8",
@@ -196,7 +222,7 @@ class OnvifClient:
         request = urllib.request.Request(
             url, data=data, headers=headers, method="POST"
         )
-        if self._username:
+        if self._username and self.auth_mode in ("digest", "auto"):
             try:
                 self._password_manager.add_password(
                     None, url, self._username, self._password
