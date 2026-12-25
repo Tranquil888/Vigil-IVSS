@@ -146,7 +146,7 @@ _COMPONENTS: List[Dict[str, Any]] = [
         "Apache-2.0 OR BSD-3-Clause",
         "https://github.com/pyca/cryptography",
         "Fernet camera secret vault on POSIX",
-        requirement=">=42",
+        requirement=">=50,<52",
         distribution="bundled wheel",
     ),
     _component(
@@ -206,6 +206,15 @@ _COMPONENTS: List[Dict[str, Any]] = [
         "Optional ONNX inference provider (CPU/CUDA/OpenVINO/DirectML/CoreML)",
         requirement=">=1.16",
         distribution="optional insightface/onnx extra",
+        optional=True,
+    ),
+    _component(
+        "paho-mqtt",
+        "EPL-2.0 OR Apache-2.0",
+        "https://github.com/eclipse-paho/paho.mqtt.python",
+        "Optional MQTT/Home Assistant notification channel",
+        requirement=">=2.0",
+        distribution="optional mqtt extra",
         optional=True,
     ),
     _component(

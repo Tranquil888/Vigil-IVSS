@@ -36,10 +36,10 @@ class MiniSmtpServer(threading.Thread):
                 break
             self._clients.append(connection)
             threading.Thread(
-                target=self._handle, args=(connection,), daemon=True
+                target=self._serve_client, args=(connection,), daemon=True
             ).start()
 
-    def _handle(self, connection: socket.socket) -> None:
+    def _serve_client(self, connection: socket.socket) -> None:
         connection.settimeout(2.0)
         stream = connection.makefile("rwb", buffering=0)
 

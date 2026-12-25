@@ -112,6 +112,14 @@ HTTPS, verifies its pinned SHA256 and extracted member sizes, and installs only
 the detector and recognizer under `<models dir>/insightface/<pack>/`. It never
 runs from the application: missing packs degrade to motion-only events.
 
+Local verification on 25 December 2026 with the real `buffalo_sc` pack
+(14.3 MB archive, fetched to a temporary directory and not bundled): the
+backend reported ready with `CPUExecutionProvider` and `can_embed=True`, and
+with `device="auto"` selected `CUDAExecutionProvider` with `cuda=True`; a blank
+96x96 frame returned no faces. The provider selector also supports explicit
+`openvino`, `directml`/`dml`, `coreml`, `rocm` and `xnnpack` device choices
+with CPU fallback notes when unavailable.
+
 At the end of 2026, InsightFace 2.x introduced `raccoon_s`/`raccoon_l` and
 requires Python 3.10+. Vigil requires Python 3.12+, supports the widely
 mirrored `buffalo_*` v0.7 release packs and was verified locally with

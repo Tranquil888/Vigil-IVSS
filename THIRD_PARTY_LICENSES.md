@@ -48,6 +48,7 @@ SOFTWARE.
 | dlib | Boost Software License 1.0 | optional dlib extra / user-installed | https://github.com/davisking/dlib |
 | InsightFace | MIT code; pretrained model packs are non-commercial research only | optional insightface extra; no weights bundled | https://github.com/deepinsight/insightface |
 | onnxruntime | MIT | optional insightface/onnx extra | https://github.com/microsoft/onnxruntime |
+| paho-mqtt | EPL-2.0 OR Apache-2.0 | optional mqtt extra | https://github.com/eclipse-paho/paho.mqtt.python |
 | alembic | MIT | development extra | https://alembic.sqlalchemy.org/ |
 | pytest | MIT | development extra only | https://pytest.org/ |
 | PyInstaller | GPL-2.0-or-later WITH bootloader-exception | development extra only | https://pyinstaller.org/ |
