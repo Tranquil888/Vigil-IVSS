@@ -24,9 +24,13 @@ regardless of host distribution.
 Base/server dependencies are `opencv-python-headless>=4.9,<6`, `numpy>=1.26,<3`
 (NumPy 2.x on Python 3.13+), `pydantic>=2.7`, `SQLAlchemy>=2.0`,
 `tomlkit>=0.12`, `psutil>=5.9`, and `cryptography>=50,<52`. PySide6 is only in the
-`gui` extra; the local web/API uses the Python standard library. The optional
-`record` extra adds PyAV on Python 3.12+, with system FFmpeg and an OpenCV
-fallback available at runtime.
+`gui` extra; the local web/API uses the Python standard library.
+
+The installer and the default Docker image include Debian's `ffmpeg` package
+and install `.[record,onnx,mqtt]` (PyAV, ONNX Runtime CPU and paho-mqtt). That
+gives fresh installs H.264 stream-copy recording, browser-playable MP4s and
+model fetching without a second setup step; the loose `av` package is still an
+optional extra for source installs. No model weights are bundled.
 
 `dlib` is not on PyPI as a Linux wheel. The installer builds dlib 20.0.1 from
 source with `DLIB_NO_GUI_SUPPORT=ON`; it needs a C++17 compiler, CMake,
@@ -265,3 +269,19 @@ ownership and private runtime-state checks. RTSP ingest was verified locally
 with MediaMTX and FFmpeg, and dlib 20.0.1 built CPU-only on Ubuntu 24.04 and
 imported as `dlib_hog`. The clean-VM Windows run and physical 1080p camera
 run remain manual release checks.
+
+## Optional go2rtc WebRTC/MSE sidecar
+
+MJPEG live view works with no sidecar. For optional WebRTC/MSE, fetch a
+pinned MIT-licensed go2rtc binary explicitly (never at runtime):
+
+```sh
+python scripts/fetch_go2rtc.py --dest bin --platform linux --accept-license
+```
+
+Set `[restream] enabled = true` and `binary = "/opt/vigil/bin/go2rtc"`.
+go2rtc binds loopback only. Remote browsers open Vigil's authenticated
+same-origin `/restream/<camera>/stream.html`, which the HTTP proxy relays to
+loopback go2rtc; MJPEG remains the fallback. WebSocket upgrade requests return
+501 from the stdlib proxy, so direct WebRTC/MSE signaling needs an HTTPS
+reverse proxy to go2rtc plus reachable WebRTC media ports.

@@ -27,6 +27,8 @@ is missing; they never crash the process and never silently claim a provider.
 | `onnx` | `onnxruntime>=1.16` | Optional object/liveness model inference. Provider-specific wheels: `onnxruntime-gpu` (CUDA), `onnxruntime-openvino` + `openvino` (OpenVINO; native libs auto-discovered on Windows), `onnxruntime-directml` (DirectML). |
 | `mqtt` | `paho-mqtt>=2.0` | Optional MQTT/Home Assistant notification channel; missing package reports unavailable with a clear reason. |
 | `dev` | pytest, pytest-cov, pyinstaller, alembic, pip-audit, cyclonedx-bom | Development/packaging only, never bundled. |
+| `winservice` | `pywin32>=306` (Windows only) | Optional Windows service wrapper (`vigil service ...`); reverse-engineer/pywin32 PSF-2.0. |
+| `browsertest` | `playwright>=1.40` | Development/test only: browser E2E and visual screenshots; never bundled at runtime. |
 
 ## Pinning and the version matrix
 
@@ -38,6 +40,14 @@ holds lower bounds for the CI matrix. CI exercises:
 - Headless Linux jobs assert Qt is not importable and run non-GUI tests;
   Windows `cpu-tests` runs the full suite (including offscreen GUI tests) and
   `linux-gui` runs GUI tests with Qt libraries installed.
+- The Docker image installs Debian's `ffmpeg` package and defaults
+  `VIGIL_EXTRAS` to `[record,onnx,mqtt]` (PyAV, ONNX Runtime, paho-mqtt), so a
+  fresh container records browser-playable H.264 stream copy, not `mp4v`.
+- `deploy/install_linux.sh` installs `ffmpeg` with its apt prerequisites and
+  installs `.[record,onnx,mqtt]` in the service venv (plus the optional
+  `insightface` extra when its license is accepted). The Windows release build
+  installs `.[gui,record,onnx,mqtt]`; the frozen bundle includes PyAV and a
+  `vigil-cli.exe` console entry alongside `Vigil.exe`.
 - Lower-bound `constraints/min.txt` job on Python 3.12; recommended
   `constraints/recommended.txt` on the Windows 3.12-3.14 matrix.
 - Optional InsightFace CPU smoke with the verified compact pack.
@@ -48,7 +58,11 @@ test. Every optional dependency must degrade visibly:
 - missing dlib/InsightFace/ONNX Runtime: recognition or detection disabled with
   a reason in Diagnostics and `vigil doctor`;
 - missing PyAV and FFmpeg: recording reports an explicit backend status and
-  uses the OpenCV re-encode fallback when available;
+  uses the OpenCV re-encode fallback when available. That fallback writes
+  `mp4v`, which Chromium/Firefox often cannot play; Diagnostics/doctor warns
+  explicitly. `record.ffmpeg_bin` selects an explicit literal binary path;
+  otherwise resolution is `VIGIL_FFMPEG`, a frozen bundle's `ffmpeg`, then
+  `PATH`.
 - missing CUDA/cuDNN: CPU/fallback provider reported honestly.
 
 ## Distribution and licenses

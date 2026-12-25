@@ -130,7 +130,7 @@ schema is created at startup by `storage.schema.create_schema`.
   keep these transactions short and never put them on capture/display paths.
   Event/notification inserts still go through the single writer thread.
 
-Tables (schema v6):
+Tables (schema v7):
 
 | Table | Holds |
 |---|---|
@@ -146,7 +146,8 @@ Tables (schema v6):
 | `unknown_cluster` | centroid, first and last seen, visit count |
 | `notification` | delivery channel, status, reason, attempts, error, updated_at |
 | `recording_segment` | camera, path, start/end timestamps, size, codec, flags, lock/state |
-| `user` | local accounts, scrypt password hash, role, enabled, timestamps |
+| `user` | local accounts, scrypt password hash, role, enabled, timestamps, encrypted TOTP secret/state |
+| `user_recovery_code` | hashed single-use TOTP recovery codes with used timestamp |
 | `session` | hashed session token, CSRF token, user, expiry, last seen |
 | `api_key` | hashed API key, prefix, role, scopes, expiry/revocation |
 | `audit_log` | timestamp, user, action, target, detail, IP |

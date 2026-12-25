@@ -67,9 +67,20 @@ through config/API/logs to lower-privileged roles or arbitrary destinations.
   for setup; restrict admin/API-key access accordingly.
 - Camera credentials passed to FFmpeg argv are visible to local processes on
   the same host; use OS process isolation/service accounts where required.
-- No TOTP/2FA yet (P1); session TTL/lockout and API-key revocation cover the
-  baseline. `pip-audit --strict` reports no known vulnerabilities for the
-  audited clean Python 3.12 environment.
+- TOTP/2FA is implemented per user (RFC 6238, ±1 window, replay prevention,
+  encrypted secret, single-use recovery codes) with an optional second login
+  factor. SSO/OIDC and organization-wide enforced 2FA policy remain future
+  work. Session TTL/lockout and API-key revocation cover the baseline.
+  `pip-audit --strict` reports no known vulnerabilities for the audited clean
+  Python 3.12 environment.
+- Non-loopback listeners validate the Host header against loopback names,
+  literal IPs and `api.allowed_hosts` to blunt DNS rebinding; configure
+  `allowed_hosts` for every reverse-proxy hostname.
+- The loopback go2rtc sidecar is reached only through Vigil's authenticated
+  same-origin `/restream/<camera>/...` proxy; cookies and hop headers are
+  stripped. Stdlib HTTP proxy WebSocket upgrades return an explicit 501
+  rather than pretending MSE/WebRTC works; MJPEG is the fallback and direct
+  HTTPS reverse proxy to go2rtc is required for WebSocket signaling.
 
 ## Verification
 

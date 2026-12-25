@@ -786,6 +786,12 @@ First 30/60/90 days:
 
 ## 13. Implementation checkpoint v3.0.0 (25 December 2026)
 
+> **Updated remaining-work plan (25 December 2026, after v3.2.0):**
+> [competitive-plan-remaining.md](competitive-plan-remaining.md) is the
+> actionable v3.3–v3.6 backlog (default media stack, gated stream-copy recording,
+> browser E2E, web UI/remote restream, Windows service, hardware decode, RTSP
+> soak evidence, physical ONVIF, model validation, TOTP, docs closure).
+
 > Sections 13.1-13.4 are the historical v3.0.0 checkpoint retained for audit
 > trail. Their gap columns and "next steps" are superseded by section 13.5
 > (v3.1.0 software completion) and 13.6 (final review re-validation); do not

@@ -101,7 +101,9 @@ Put a TLS reverse proxy in front before LAN exposure and set
    `source = "vault"`. `{stream}` is replaced by `analysis_stream`/`main`/`sub`.
 4. **Configure recording and storage.** In `[record]` set `enabled = true`,
    `mode = "continuous"` (stream copy, lowest CPU), or `"motion"`/`"event"`
-   (gated; currently uses the OpenCV re-encode path and is more CPU-heavy),
+   (stream-copy segments gated by pre/post-capture windows; only if neither
+   FFmpeg nor PyAV is available does it fall back to the CPU-heavy OpenCV
+   re-encode with `mp4v`, which Diagnostics warns about),
    retention days, `max_size_gb`, `min_free_gb`, and `pre_capture_s`/
    `post_capture_s` for event clips. Size the disk first with
    `vigil sizing --cameras N --bitrate-mbps M --days D` or the web sizing API.
@@ -121,8 +123,10 @@ Put a TLS reverse proxy in front before LAN exposure and set
    **Notifications** page/delivery log for real attempt/status/error evidence.
 8. **Users and audit.** Create `operator` and `viewer` accounts, use API keys
    with narrow scopes for automation, review **Audit**, and keep the last
-   enabled admin. No TOTP/2FA yet; use strong unique passwords and loopback/TLS
-   exposure.
+   enabled admin. TOTP/2FA (authenticator code plus single-use recovery codes)
+   is available per user; also use strong unique passwords and loopback/TLS
+   exposure, and configure `api.allowed_hosts` for non-loopback reverse-proxy
+   hostnames.
 9. **Backups and upgrade safety.** Enable `[backup] enabled = true` or run
    `vigil backup create`; verify with `vigil backup verify`; restore with
    `vigil backup restore` (staged and applied at next startup with a
@@ -172,11 +176,11 @@ pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
 | Segment | Typical scale | Fit | Honest reasoning |
 |---|---|---|---|
 | Home lab / privacy-conscious household | 1–4 cams | **Good** | Local-first, no cloud/telemetry, simple web UI, face recognition optional, 24/7 stream-copy recording, PWA/mobile browser. Needs a local always-on machine and disk. |
-| Small office / clinic / studio | 4–16 cams | **Conditional** | Viable if you keep camera count modest, use sub-streams for analysis, calibrate face thresholds on-site, provide consent/signage, and test a real camera/network pilot. Windows/Linux install works; 2FA and enterprise SSO are absent; motion/event recording re-encode can load CPU; object/rules/liveness need your own validated models. |
+| Small office / clinic / studio | 4–16 cams | **Conditional** | Viable if you keep camera count modest, use sub-streams for analysis, calibrate face thresholds on-site, provide consent/signage, and test a real camera/network pilot. Windows/Linux install works; per-user TOTP/2FA is available but enterprise SSO is absent; motion/event recording stays stream-copy with gating (OpenCV fallback is CPU-heavy); object/rules/liveness need your own validated models. |
 | Retail / small warehouse | 8–16 cams + event alerts | **Conditional** | Recording/playback/export and webhook/MQTT/email alerts fit; object detection/rules are initial (NanoDet unvalidated in-app, no polygon editor UI), no physical ONVIF/PTZ certification, no 64+ camera proof. Use for loss/incident review, not for life-safety or high-stakes automated enforcement. |
 | Residential multi-site / property management | 16+ sites | **Poor** | No multi-site/failover/central federation, no mobile native apps, no cloud; each site is a separate local deployment. |
 | Legal / evidence chain-of-custody | Any | **Conditional/Poor** | Exports, hashes on snapshots, audit logs, retention and DSR tooling exist, but there is no certified forensic chain-of-custody, signed export manifest, tamper-evident log or legal validation. Use as an operational supplement only with your own procedures/counsel. |
-| Enterprise VMS / large campus / critical infrastructure | 64–1000+ cams | **Poor** | Not an enterprise VMS: no failover/multi-site, no enterprise integrations/federation, no certified 24h T3/T4 soak, no physical ONVIF matrix, no SSO/2FA, no vendor support. |
+| Enterprise VMS / large campus / critical infrastructure | 64–1000+ cams | **Poor** | Not an enterprise VMS: no failover/multi-site, no enterprise integrations/federation, no certified 24h T3/T4 soak, no physical ONVIF matrix, no enterprise SSO, no vendor support. |
 | OEM / SDK recognition module | 1–16 cams per box | **Conditional** | The local HTTP API/auth/recording/notification stack and calibrated face pipeline can be embedded for local-first pilots; public API stability/OpenAPI and headless model licensing for commercial InsightFace use still need commercial terms. |
 
 ### What is deliberately not claimed
@@ -187,9 +191,12 @@ pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
 - No physical ONVIF/RTSP camera/PTZ interoperability certification; virtual
   devices and fixtures pass.
 - No validated liveness/spoof-rejection model or accuracy claim; optional hook
-  only.
-- No TOTP/2FA, SSO, multi-site failover, native mobile apps, semantic search,
-  LPR, audio analytics or polygon rule editor UI.
+  only. Optical spoofing is possible; Diagnostics/doctor report
+  `validated: false` and the caveat.
+- No SSO, multi-site failover, native mobile apps, semantic search, LPR, audio
+  analytics, or synchronized multi-camera scrub. Per-user TOTP/2FA is available
+  (authenticator code plus single-use recovery codes), and zones/rules have a
+  canvas editor on `/zones`.
 - InsightFace weights are non-commercial research only; dlib/NanoDet/COCO
   terms and FFmpeg/OpenCV LGPL/patent questions require counsel review before
   commercial redistribution.
@@ -213,3 +220,18 @@ pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
    object/rules limitations with the customer.
 8. Only then decide the segment fit and scale; do not assume 64+ camera or
    enterprise parity from this build alone.
+
+## Web UI, TOTP and artifact defaults (post-3.2.0 snapshot)
+
+- Windows release builds install `.[gui,record,onnx,mqtt]`; Docker and the
+  Linux installer install distro FFmpeg and `.[record,onnx,mqtt]`, so fresh
+  installs record copy-mode H.264 rather than `mp4v`.
+- The web UI has a Frigate-like sidebar/density using Vigil's existing colors:
+  Events gallery cards, Live tiles, playback timeline/export, Cameras/People/
+  Users forms, Notifications channel CRUD/test, Models license-gated fetch,
+  and Settings tabs (Essentials + Advanced TOML) preserving includes/profiles
+  and vault secrets.
+- Per-user TOTP/2FA is available (authenticator code + single-use recovery
+  codes); configure `api.allowed_hosts` when listening off loopback.
+- Optional go2rtc remains loopback-only; fetch with `scripts/fetch_go2rtc.py`
+  and use the authenticated `/restream/...` proxy. MJPEG works without it.

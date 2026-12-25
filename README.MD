@@ -24,6 +24,17 @@
 
 Vigil watches cameras on one machine, recognizes people you have enrolled, records and plays back footage, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no cloud account, no telemetry and no cloud service; the only outbound network calls are explicit model downloads and notification channels you configure.
 
+Unreleased post-3.2.0 work in this branch adds harnessed default media stacks
+(Docker/Linux/Windows record+onnx+mqtt extras and diagnostics), stream-copy
+gated motion/event recording, license-gated model fetch in the web UI and
+frozen CLI, a redesigned sidebar/tabbed web UI, camera/people/user/
+notification settings flows, authenticated same-origin restream HTTP proxy,
+TOTP/2FA with schema v7 migration, `allowed_hosts` hardening, FFmpeg hardware
+decode source/probe, class-aware object tracking, and Playwright browser E2E +
+visual review. See [docs/capability-matrix.md](docs/capability-matrix.md) for
+what is verified and what remains unverified; version stays 3.2.0 until a
+release is cut.
+
 Version 3.2.0 is the security-hardened, usability-reviewed release on top of the 3.1.0 NVR/API completion milestone. It fixes the findings from the deep security and performance reviews (channel-scoped vault references, config masking/read-only rendering, login/HTTP hardening, redirect/setup safety, backup/snapshot containment, last-admin/scoped-key rules), speeds up clip redaction and recording/storage cleanup, adds real-world deployment playbooks in [docs/real-world-usage.md](docs/real-world-usage.md), and keeps schema v6/config schema 2 backwards compatible. The 3.1 feature set remains: hardware-decode selection/reporting, optional loopback-only go2rtc WebRTC/MSE restream with MJPEG fallback, verified backup restore and pre-migration backups, event pre/post-roll clips, playback timeline zoom/event markers, PWA shell assets, calibration reports, and an audited hash-pinned NanoDet-Plus object detector (OpenCV Zoo Apache-2.0, user-fetched). See [CHANGELOG.md](CHANGELOG.md), [docs/releases/3.2.0.md](docs/releases/3.2.0.md), [docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md) and the honest **remaining gaps / non-claims** in [docs/competitive-plan.md](docs/competitive-plan.md) section 13.7.
 
 ## Highlights
@@ -186,7 +197,7 @@ $env:QT_QPA_PLATFORM = "offscreen"
 .\.venv\Scripts\python.exe scripts\generate_sbom.py --output dist\vigil.sbom.cdx.json
 ```
 
-The test suite covers configuration v2, queues, SQLite v6 storage, capture backoff, motion zones, tracking, decisions, unknown grouping, recording/storage/clip export, ONVIF, web auth/RBAC/CSRF/media ranges, notifications, objects/rules, batch embeddings, privacy/DSR, the pipeline, GUI pages, live config apply, and the display latency invariant. GUI tests use `QT_QPA_PLATFORM=offscreen` when no display is present. Recordings use system FFmpeg/PyAV stream copy when available and fall back to OpenCV re-encode with explicit status; no FFmpeg/PyAV is required to run the core app. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and pull request guidelines.
+The test suite covers configuration v2, queues, SQLite v7 storage (TOTP/2FA columns and recovery codes), capture backoff, motion zones, tracking, decisions, unknown grouping, recording/storage/clip export, ONVIF, web auth/RBAC/CSRF/media ranges, notifications, objects/rules, batch embeddings, privacy/DSR, the pipeline, GUI pages, live config apply, and the display latency invariant. GUI tests use `QT_QPA_PLATFORM=offscreen` when no display is present. Recordings use system FFmpeg/PyAV stream copy when available and fall back to OpenCV re-encode with explicit status; no FFmpeg/PyAV is required to run the core app. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and pull request guidelines.
 
 Security: the web server binds loopback by default; keep it behind a TLS reverse proxy before LAN exposure. Secrets are stored in the platform vault; API responses and UI exclude passwords/tokens/embeddings. See [SECURITY.md](SECURITY.md) for the threat model.
 

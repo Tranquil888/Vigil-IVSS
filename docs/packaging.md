@@ -7,9 +7,16 @@ it. Models are not bundled.
 ## Build
 
 ```powershell
-python -m pip install -e ".[gui,dev]"
+python -m pip install -e ".[gui,dev,record,onnx,mqtt]"
 .\scripts\build_cpu.ps1
 ```
+
+The bundle includes `Vigil.exe`, `vigil-cli.exe` (headless CLI: `serve`,
+`doctor`, `models`, `config`, ...), PyAV and ONNX Runtime packages when
+installed in the build environment, and no model weights. If the build
+environment has `insightface` installed (the model-license opt-in path) it is
+collected too; users still fetch packs with explicit license acceptance from
+the Models page or `vigil models fetch`.
 
 For a CUDA bundle build (no NVIDIA runtime DLLs are copied unless you
 explicitly opt in):
@@ -67,9 +74,10 @@ frozen app selected the CNN backend on CUDA.
 The spec:
 
 - Builds one directory (`COLLECT`), not a one-file archive.
-- Uses `packaging/entry.py` as the script and `src` as the import path.
+- Uses `packaging/entry.py` as the GUI script and `packaging/cli_entry.py` as
+  the console `vigil-cli.exe` companion, with `src` as the import path.
 - Collects `vigil`, `cv2`, `sqlalchemy`, `pydantic`, `tomlkit`, `psutil`, and
-  `cryptography`.
+  `cryptography`; collects `av` (PyAV) when the record extra is installed.
 - Collects `dlib` only when it imports in the build environment.
 - Collects optional `insightface` and `onnxruntime` packages when the build
   interpreter has them installed; absent packages still build in dlib/motion

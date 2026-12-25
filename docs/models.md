@@ -83,13 +83,16 @@ socket broker (CONNECT/PUBLISH/QoS1 PUBACK, retained HA discovery once, then
 event topic publishes). SMTP delivery was likewise verified against a local
 SMTP socket server in addition to TLS/auth mocks.
 
-## Liveness (optional hook)
+## Liveness (optional, unvalidated hook)
 
 `liveness.enabled` defaults to false and no liveness weights are bundled.
 The adapter accepts a user-supplied local ONNX model whose output is a
-live/spoof score, reports score/reason, and rejects spoofed faces from events
-without claiming perfect anti-spoofing. Missing model/runtime reports an
-explicit unavailable reason.
+live/spoof score, reports score/reason, and can reject a spoof-labelled crop
+from events. **No passive anti-spoofing/liveness model has been validated or
+benchmarked with published FAR/FRR evidence, and the project makes no
+anti-spoofing claim; optical spoofing (printed photos, screens, masks) is
+possible.** Missing model/runtime reports an explicit unavailable reason, and
+Diagnostics/doctor always include the caveat plus `validated: false`.
 
 ## InsightFace packs
 
