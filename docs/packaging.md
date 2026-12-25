@@ -77,6 +77,26 @@ The spec:
 - Disables the console window (`console=False`).
 - Excludes `tkinter`, `legacy`, and `tests`.
 
+## v3.1.0 local build result (25 December 2026)
+
+Built with clean Python 3.12.10, PyInstaller 6.22.3, PySide6 6.12.1,
+onnxruntime 1.32.0 (CPU; model weights still user-fetched), OpenCV
+4.11.0.86 and cryptography 51.0.1. No dlib/CUDA DLLs were present in this
+clean build environment, so the bundle stays in CPU/motion/ONNX mode until
+the user installs matching optional runtimes/models.
+
+- `dist\Vigil` one-directory bundle: 348.9 MB, 16.35 MB `Vigil.exe`.
+- `dist\Vigil-portable-3.1.0.zip`: 133.6 MB,
+  SHA256 `C9DC2017BA2D4527D4B0EFD19D2E54318A779382F4C87245EA470F9671A93E97`.
+- `dist\installer\Vigil-3.1.0-setup.exe` (Inno Setup 6.7.3): 88.6 MB,
+  SHA256 `41E3B52731CA3D7ECBFD1ECD5773AB97032FC217C3EBCE97C2264DCE387675FF`.
+- `scripts\release_check.ps1` passed bundle executable, bundle size, portable
+  zip, installer, isolated offscreen start (alive after 8 s), clean stderr,
+  run log existence and no `app.unhandled` log entry.
+
+Clean-VM install/click-through and code signing remain manual verification
+steps; the installer is unsigned.
+
 ## Result on this machine
 
 Recorded on 16 November 2026:

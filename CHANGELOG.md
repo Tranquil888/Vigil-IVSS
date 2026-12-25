@@ -2,10 +2,13 @@
 
 ## 3.1.0 (2026-12-25)
 
-P0 software-completion update after the 3.0.0 NVR/API milestone. Synthetic
-verification and real CUDA inference/go2rtc checks passed locally; certified
-T1-T4 24-hour soak, Docker/installer builds and physical ONVIF hardware
-interop remain environment-limited external verification items. See
+P0 software-completion update after the 3.0.0 NVR/API milestone. Validation
+now includes clean Python 3.12/3.14 suites, CPU/CUDA/OpenVINO/DirectML ONNX
+inference, real NanoDet and InsightFace model packs, real localhost MQTT/SMTP
+sockets, a real go2rtc binary, synthetic 8-camera soak and 32/64/128-camera
+smokes, a GitHub Actions Docker build/healthcheck, and a built Windows
+portable/installer pair. Certified 1-hour 4MP/T1, 24-hour T3/T4 soak, physical
+ONVIF hardware, macOS/CoreML, and legal review remain external gates. See
 `docs/competitive-plan.md` section 13.5.
 
 ### Added
@@ -32,6 +35,18 @@ interop remain environment-limited external verification items. See
   and decoder handling ONNX Runtime's 6-output export order and stride-64
   head; detection default model switched to the audited NanoDet entry.
 - `Scale Soak` workflow with runner/seconds inputs and least-privilege token.
+- Periodic backup scheduler (`[backup]` enabled/interval_hours/keep), old-copy
+  pruning, status in diagnostics, and tests.
+- Playback scrub slider with seek/play, clickable event markers and segment
+  seek tracking; ONVIF discovery/profile lookup and hold-to-move PTZ controls
+  on the Cameras page.
+- ONNX Runtime provider runtime discovery so `onnxruntime-openvino` finds the
+  installed `openvino` native library directory on Windows; expanded face
+  device selection to `auto/cpu/cuda/cuda:N/openvino/directml/dml/coreml/rocm/
+  xnnpack` with honest CPU fallback notes.
+- Optional `[mqtt]` extra (`paho-mqtt>=2.0`) and real localhost MQTT/SMTP
+  integration tests; license inventory now lists paho-mqtt and cryptography
+  requirement `>=50,<52`.
 
 ### Changed
 
@@ -41,31 +56,54 @@ interop remain environment-limited external verification items. See
 - go2rtc config escapes Windows paths/filters cleanly; failed starts and stops
   clean up private credential-bearing config files and reap child processes.
 - 80-class COCO labels cover the full NanoDet label range.
+- camera shutdown signals all capture/motion workers before joining with one
+  shared deadline (no per-camera timeout warnings at 64-128 cameras).
+- Local-file FFmpeg recording is paced with `-re`; segment end timestamps use
+  file mtime so keyframe-aligned segments do not create false continuity gaps;
+  active-segment finalize retries do not spam logs; force-finalize waits for
+  killed FFmpeg before moving files.
+- Soak evaluation uses post-warmup steady-state RSS growth (reports both raw
+  start-to-end and steady metrics) and reads the segment index after shutdown.
 
 ### Verified locally
 
-- Full suite: 697 passed, 3 skipped (POSIX-only permission tests on Windows).
+- Full suites: legacy Python 3.9 env 701 passed, 3 skipped (POSIX-only); clean
+  Python 3.12.10 venv 689 passed, 15 skipped; clean Python 3.14.0 venv 689
+  passed, 15 skipped (optional dlib/InsightFace model tests skip when those
+  packages/models are absent). Includes offscreen GUI/e2e and real socket tests.
+- Provider matrix: CPU and CUDA ONNX inference ok; DirectML (1.24.4) ok;
+  OpenVINO (1.24.1 + openvino 2025.4.1) ok; dlib CUDA/cuDNN available.
+  CoreML/ROCm platform-unavailable here; XNNPACK not available; TensorRT listed
+  but no runtime tested.
+- Real InsightFace `buffalo_sc` pack: CPU ready/can_embed, `auto` selected CUDA
+  on RTX 3050; blank frame returned no faces.
 - Real NanoDet-Plus 1.5x 416 ONNX on CUDA: 5 detections on a street test image
   (person 0.775, bus 0.642, 3 persons 0.37-0.49), 10.2 ms p50 / 10.8 ms p95.
 - Real go2rtc Windows binary started on loopback via `Go2RtcManager`, parsed
   the generated Windows-path config, served `/api/streams`, and stopped with
   config cleanup.
-- 8-camera synthetic record+analysis smoke: 0 errors, 0.0 s max segment gap,
-  296 inference frames, 88 segments, 1.9% CPU, 151 MB RSS (8 s run; not a
-  24-hour or T1-T4 certification).
-- Provider smoke: CPU and CUDA ONNX inference ok; dlib CUDA/cuDNN available;
-  OpenVINO/DirectML/CoreML/ROCm/XNNPACK not available in this environment.
-- Two virtual ONVIF HTTP devices exercised over real localhost HTTP.
+- Synthetic 8-camera 120 s soak passed: 408 segments, 0.0 s max gap, 4,646
+  inference frames, 17 startup queue drops, 0 errors, 0.9% CPU, steady-state
+  RSS growth -0.14% after 10 s warmup (peak 150.5 MB). 32/64/128-camera short
+  record-only smokes passed with 0 gaps/errors, 16.8/46.1/64.9% CPU and
+  124/124/140 MB RSS. These are short synthetic smokes, not T1-T4
+  certification.
+- GitHub Actions CI on a real Ubuntu runner built the Docker image and
+  smoke-tested `/api/health` successfully (local Docker Desktop's WSL backend
+  was wedged with `context deadline exceeded`). Linux/arm64 headless, Linux
+  GUI, Windows Python 3.12/3.13/3.14, and InsightFace jobs were run in CI.
+- Two virtual ONVIF HTTP devices exercised over real localhost HTTP; real
+  localhost MQTT 3.1.1 and SMTP socket deliveries both passed.
 
 ### Known gaps (not fixed in 3.1.0)
 
-- Certified T1/T2 long runs and T3/T4 24-hour soaks on reference hardware;
-  Docker image build/healthcheck on a real daemon (local daemon unavailable);
-  Windows installer/macOS real-OS builds; physical ONVIF camera/PTZ interop;
-  real provider matrix beyond CPU/CUDA; optional liveness model weights and
-  InsightFace 2.x compatibility; legal-counsel review of model/compliance
-  terms. Do not claim certified 64-128 camera parity until those published
-  results exist. See `docs/competitive-plan.md` section 13.5.
+- Certified T1/T2 1-hour 4MP/15 FPS runs and T3/T4 24-hour soaks on reference
+  hardware; physical ONVIF camera/PTZ interop; macOS/CoreML/VideoToolbox and
+  Linux/AMD ROCm real hardware; Windows clean-VM click-through and code
+  signing; local Docker Desktop WSL backend (CI runner Docker passed); optional
+  liveness model weights and legal-counsel review of model/compliance terms.
+  Do not claim certified 64-128 camera parity until those published results
+  exist. See `docs/competitive-plan.md` section 13.5.
 
 ## 3.0.0 (2026-12-25)
 

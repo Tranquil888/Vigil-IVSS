@@ -2,11 +2,12 @@
 
 Status: v3.1.0 P0 software feature completion update (25 December 2026).
 Section 13.5 records the completed P0 software items and the verification
-evidence available in this environment. Long-duration T1-T4
-reference-hardware/24h soak certification, real Docker/Windows-installer
-builds, physical ONVIF camera testing, and legal review remain external
-verification items; do not claim certified 64-128 camera parity until those
-are published. Constraint: Vigil stays free, open source (MIT), non-profit,
+evidence available in this environment, including CI Docker build/healthcheck
+and built Windows bundle/portable/installer artifacts. Certified 1-hour 4MP
+T1/T2 runs and 24-hour T3/T4 soaks on reference hardware, physical ONVIF
+camera testing, macOS/CoreML hardware, clean-VM click-through/signing and
+legal review remain external verification items; do not claim certified
+64-128 camera parity until those are published. Constraint: Vigil stays free, open source (MIT), non-profit,
 local-first. No paid-tier features, no cloud business, no telemetry.
 "Commercial PC-based NVR scale" means matching the capability and
 single-server scale of products such as Blue Iris, Nx Witness and Synology
@@ -887,39 +888,69 @@ Implemented and test-covered after the v3.0.0 checkpoint:
   GUI/server startup before any database connection opens (CLI commands do not
   swap the live DB), CLI `vigil backup list/create/verify/restore`, web restore
   endpoint/UI; automatic private pre-migration backup when opening an older
-  schema, plus tests. Missing/empty DB backups fail cleanly.
-- **Timeline/clip UX:** playback timeline blocks with zoom, event markers,
-  click-to-play, export form with optional redaction, event clip endpoint with
-  configured pre/post-roll (`pre_capture_s`/`post_capture_s`), people photo
-  upload/delete and cluster merge/promote/delete web actions.
-- **Mobile/PWA and calibration UI:** manifest, service worker, icon, theme
-  metadata and static caching; calibration report API + CLI
-  (`vigil people calibration`) and People-page link; Qt Settings page now
-  explicitly points schema-v2 edits to web UI/TOML.
-- **ONVIF verification:** two virtual ONVIF devices over real localhost HTTP
-  with Basic auth, profiles, stream URI and PTZ commands (`tests/
-  test_competitive_completion.py`), in addition to SOAP fixtures.
-- **Provider/scale verification:** `tools/provider_smoke.py` with tiny ONNX
-  inference reports CPU and CUDA **ok**, dlib CUDA/cuDNN available; OpenVINO/
-  DirectML/CoreML/ROCm/XNNPACK **not_available** in this environment. Eight-
-  camera synthetic smoke (15 s, 640x360, 5 FPS record+analysis): 570 inference
-  frames, 14 queue drops during startup, 168 segments, 0.0 s max segment gap,
-  0 errors. Added manual/scheduled `Scale Soak` workflow; full 24h/T2-T4 runs
-  remain reference-hardware gates. Docker daemon was unavailable locally, so
-  image build/healthcheck remains a real-runner CI item.
-- **Full suite:** 697 passed, 3 skipped (POSIX-only permission tests on
-  Windows), including GUI/e2e; JS syntax checked with Node.
+  schema, plus tests. Missing/empty DB backups fail cleanly. Added the
+  periodic `BackupScheduler` (`[backup]` enabled/interval_hours/keep) with
+  old-copy pruning, diagnostics status and tests.
+- **Timeline/clip UX:** playback timeline blocks with zoom and event markers,
+  scrub slider with segment seek/play, click-to-play, export form with optional
+  redaction, event clip endpoint with configured pre/post-roll
+  (`pre_capture_s`/`post_capture_s`), people photo upload/delete and cluster
+  merge/promote/delete web actions.
+- **ONVIF UI and verification:** Cameras page discovery button, profile lookup
+  form and hold-to-move PTZ controls (plus stop) for ONVIF cameras; two virtual
+  ONVIF devices over real localhost HTTP with Basic auth, profiles, stream URI
+  and PTZ commands (`tests/test_competitive_completion.py`), in addition to
+  SOAP fixtures.
+- **Mobile/PWA and calibration UI:** manifest, service worker (root scope,
+  network-first shell, offline fallback), icon, theme metadata and static
+  caching; calibration report API + CLI (`vigil people calibration`) and
+  People-page link; Qt Settings page now explicitly points schema-v2 edits to
+  web UI/TOML.
+- **Provider/matrix verification:** `tools/provider_smoke.py` with real
+  NanoDet ONNX now reports CPU **ok**, CUDA **ok**, DirectML **ok**
+  (onnxruntime-directml 1.24.4) and OpenVINO **ok** (onnxruntime-openvino
+  1.24.1 + openvino 2025.4.1; native DLL path auto-discovered by
+  `ort_runtime.py`). Face `inference.device` accepts `auto/cpu/cuda/cuda:N/
+  openvino/directml/dml/coreml/rocm/xnnpack` with CPU fallback notes; dlib
+  CUDA/cuDNN available. CoreML/ROCm are platform-unavailable here; XNNPACK not
+  available; TensorRT listed but no runtime tested. Real InsightFace
+  `buffalo_sc` pack verified ready on CPU and auto-selected CUDA; real MQTT
+  (3.1.1 QoS1 + retained HA discovery) and SMTP channels verified over real
+  localhost sockets.
+- **Scale/soak/recording:** synthetic 8-camera 120 s 640x360 5 FPS
+  record+analysis soak passed (408 segments, 0.0 s max gap, 4,646 inference
+  frames, 17 startup drops, 0 errors, 0.9% CPU, steady RSS growth -0.14% after
+  10 s warmup, peak 150.5 MB); 32/64/128-camera short record-only smokes passed
+  with 0 gaps/errors and 124/124/140 MB RSS. Fixed parallel worker shutdown for
+  large camera farms, real-time `-re` pacing for local-file recording,
+  keyframe-safe segment end timestamps, finalize retry noise, and steady-state
+  RSS soak evaluation. These are short synthetic smokes, not T1-T4
+  certification; 1-hour 4MP/T1 and 24-hour T3/T4 reference-hardware runs remain
+  gates.
+- **Docker and Windows packaging:** local Docker Desktop 26.0.0 WSL backend was
+  wedged (`wsl.exe -l -v --all: context deadline exceeded`), but GitHub Actions
+  `CI` `docker-build` on a real Ubuntu runner built the image and smoke-tested
+  `/api/health`. Rebuilt the Windows Python 3.12 PyInstaller bundle (348.9 MB),
+  portable zip (133.6 MB) and Inno Setup 6.7.3 installer (88.6 MB);
+  `release_check.ps1` passed startup/clean-log/artifact checks. Clean-VM
+  click-through and signing remain manual.
+- **Test suites:** legacy Python 3.9 env 701 passed, 3 skipped (POSIX-only);
+  clean Python 3.12.10 and 3.14.0 venvs each 689 passed, 15 skipped (optional
+  dlib/InsightFace model tests skipped when absent); includes GUI/e2e and
+  real socket tests; JS syntax checked with Node. Local `pip-audit --strict`
+  clean after bumping cryptography to `>=50,<52` (clears PYSEC-2026-3552/
+  3553/3554 and GHSA-537c-gmf6-5ccf); CI audits frozen third-party
+  requirements excluding the editable local package.
 
-Updated P0 verdict: the software feature surface for the P0 checklist is now
-implemented (recording/retention/playback/export with timeline/pre-post clips,
-ONVIF discovery/profiles/PTZ with virtual-device verification, web UI/API auth/
-RBAC/audit/PWA, notification channels/rules/log, per-camera decode selection
-with status, audited object detector/person gate/rules, batched face inference,
-WebRTC/MSE via optional go2rtc + MJPEG fallback, face calibration/unknown
-review/DSR/privacy tooling, backup/restore/migrations). Remaining items are
-verification/environment gates rather than missing software paths: certified
-T1/T2 long runs and T3/T4 24h soak on reference hardware, Docker/Windows
-installer build on real OS runners, physical ONVIF camera interop, macOS/
-CoreML/VideoToolbox, optional liveness model weights (P1), InsightFace 2.x
-compatibility, and legal-counsel review of compliance/model terms. Keep the
-market-parity claim qualified until those published results exist.
+Updated P0 verdict: the P0 software feature surface is implemented, and the
+local verification now covers clean Python 3.12/3.14 suites, real
+CPU/CUDA/DirectML/OpenVINO providers, real NanoDet/InsightFace model packs,
+real localhost MQTT/SMTP, real go2rtc, synthetic 8-camera soak plus 32/64/128
+record-only smokes, CI Docker build/healthcheck, and built Windows
+portable/installer artifacts. Remaining items are external verification gates:
+certified T1/T2 1-hour 4MP reference runs and T3/T4 24-hour soaks on reference
+hardware, physical ONVIF camera/PTZ interop, macOS/CoreML/VideoToolbox and
+Linux/AMD ROCm hardware, Windows clean-VM click-through/signing, local Docker
+Desktop WSL backend, optional liveness model weights (P1), and legal-counsel
+review of compliance/model terms. Keep the market-parity claim qualified until
+those published results exist.

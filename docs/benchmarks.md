@@ -43,48 +43,99 @@ new code, and the latency invariant tests remain the blocking regression gate.
 .\dlib-env\Scripts\python.exe tools\disk_calculator.py --cameras 4 --bitrate-mbps 2 --days 30
 ```
 
-## Completion verification (25 December 2026)
+## Completion verification (25 December 2026, v3.1.0)
 
-Measured locally on Windows, Python 3.9 test environment (source compatible
-with 3.12+), 16 logical CPUs, ONNX Runtime GPU 1.19.2:
+Local host: Windows 11 (10.0.22631), 16 logical CPUs, NVIDIA RTX 3050 8 GB,
+68.6 GB RAM, Docker CLI 26.0.0. Local legacy tests run on the repository's
+Python 3.9.23 environment; clean compatibility venvs use Python 3.12.10
+(OpenCV 4.11.0.86, PySide6 6.12.1, cryptography 51.0.1) and Python 3.14.0
+(OpenCV 5.1.0.95, PySide6 6.12.1, cryptography 51.0.1).
 
-- Provider smoke (`tools/provider_smoke.py --onnx-model <nanodet.onnx>`):
-  available providers `TensorrtExecutionProvider`, `CUDAExecutionProvider`,
-  `CPUExecutionProvider`; CPU and CUDA tiny inference both **ok**; OpenVINO,
-  DirectML, CoreML, ROCm and XNNPACK reported **not_available** in this
-  environment (not claimed). dlib probe reports CUDA/cuDNN available.
-- Real NanoDet NanoDet-Plus 1.5x 416 ONNX (SHA256 verified, 3,800,954 bytes):
-  loaded on `CUDAExecutionProvider` with 6 outputs (3 class maps + 3 box maps)
-  and decoded correctly; on a 810x1080 street image it found 5 objects
-  (person 0.775, bus 0.642, three more persons 0.37–0.49) at **10.2 ms p50 /
-  10.8 ms p95** per 416x416 detect after warmup; blank image 0 false
+- **Provider matrix** (`tools/provider_smoke.py --onnx-model <nanodet.onnx>`):
+  CPUExecutionProvider **ok** and CUDAExecutionProvider **ok** with ONNX
+  Runtime GPU 1.19.2; DmlExecutionProvider **ok** with
+  onnxruntime-directml 1.24.4; OpenVINOExecutionProvider **ok** with
+  onnxruntime-openvino 1.24.1 + openvino 2025.4.1 (native `openvino.dll`
+  directory auto-discovered). CoreML/ROCm are platform-unavailable on this
+  Windows/NVIDIA host; XNNPACK is not available in these wheels; TensorRT is
+  listed by the GPU wheel but no TensorRT runtime was exercised. dlib probe
+  reports CUDA/cuDNN available (legacy 68-point landmark file present).
+- **Real NanoDet** NanoDet-Plus 1.5x 416 ONNX (SHA256 verified, 3,800,954
+  bytes): loaded on `CUDAExecutionProvider` with 6 outputs (3 class maps + 3
+  box maps) and decoded correctly; on an 810x1080 street image it found 5
+  objects (person 0.775, bus 0.642, three more persons 0.37-0.49) at **10.2 ms
+  p50 / 10.8 ms p95** per 416x416 detect after warmup; blank image 0 false
   detections. Earlier random 640x480 probe: 33.1 ms p50 / 47.9 ms p95. The
   downloaded test image and model were temporary and are not bundled.
-- 8-camera synthetic `scale_benchmark.py --cameras 8 --seconds 8 --fps 5
-  --width 640 --height 360 --mode record+analysis`: 0 errors, 296 inference
-  frames, 16 queue drops during the startup window, 88 recording segments,
-  0.0 s max segment gap, ~1.9% CPU, 151 MB RSS. This is a smoke measurement,
-  **not** a 1-hour/T1 certification.
-- Actual go2rtc Windows binary (downloaded outside the repository) started
+- **Real InsightFace** `buffalo_sc` pack (14.3 MB archive fetched to a temp
+  directory, not bundled): `CPUExecutionProvider` ready with `can_embed=True`;
+  `device="auto"` selected `CUDAExecutionProvider` with `cuda=True`; blank
+  96x96 frame returned no faces.
+- **Core hot-path benchmark** (`tools/core_benchmark.py`): gallery `min`
+  0.756 ms/query, `top3_mean` 1.434 ms/query; pipeline process 0.247 ms/frame;
+  display tile new 1080p frame 0.014 ms and cached same frame 0.002 ms; DB
+  writer 27,178 events/s (motion no-dedupe) and 4,024 events/s (dedupe);
+  reader indexed queries 1.3-2.1 ms.
+- **8-camera synthetic soak** (`tools/soak_test.py --cameras 8 --seconds 120
+  --fps 5 --width 640 --height 360`): **pass**. 120.4 s, 408 segments (26.5 MB),
+  0.0 s max segment gap, 4,646 inference frames, 17 queue drops during the
+  startup window, 0 errors, 0.9% CPU. RSS rose from 102.4 MB at process start
+  to 149.0 MB at end during one-time warmup; after the 10 s warmup baseline,
+  steady-state growth was **-0.14%** (peak 150.5 MB). This is a 2-minute
+  synthetic run, **not** a 1-hour/T1 certification.
+- **32/64/128-camera record-only smokes** (`scale_benchmark.py --mode record`;
+  local synthetic files paced to real time with FFmpeg `-re`):
+  - 32 cameras, 5 s, 320x180: 96 segments, 0.0 s gap, 0 errors, 16.8% CPU,
+    124.2 MB RSS.
+  - 64 cameras, 4 s, 160x120: 128 segments, 0.0 s gap, 0 errors, 46.1% CPU,
+    124.1 MB RSS (parallel shutdown fix removed per-camera timeout warnings).
+  - 128 cameras, 3 s, 160x120: 491 segments, 0.0 s gap, 0 errors, 64.9% CPU,
+    140.5 MB RSS.
+  These are short record-only smoke checks, not 24-hour T2-T4 certification
+  and not 4MP H.264 RTSP streams.
+- **Real MQTT/SMTP localhost socket tests**: MQTT channel delivered QoS1
+  PUBLISH with PUBACK and retained Home Assistant discovery once against a
+  local MQTT 3.1.1 socket broker; SMTP channel delivered a message through a
+  local SMTP socket server. TLS/auth behavior remains covered by unit mocks.
+- **Actual go2rtc Windows binary** (downloaded outside the repository) started
   through `Go2RtcManager` on loopback, parsed the generated Windows-path
   camera config, served `/api/streams` on `127.0.0.1:1984`, and stopped cleanly
   with config removal; MJPEG fallback remains available when the binary is
   absent (including Docker default).
-- Docker CLI 26.0.0 is installed but the local Docker daemon/service could not
-  be started without administrator rights, so the image build/healthcheck was
-  not executed in this environment. CI has a `docker-build` job for real
-  runners.
-- Two virtual ONVIF HTTP devices with Basic auth, profiles, stream URI and PTZ
-  were exercised over real localhost HTTP (`tests/test_competitive_completion.py`).
+- **ONVIF**: two virtual ONVIF HTTP devices with Basic auth, profiles, stream
+  URI and PTZ were exercised over real localhost HTTP; the web Cameras page
+  now also exposes discovery, profile lookup and hold-to-move PTZ controls.
+- **Docker**: local Docker Desktop 26.0.0 could not start its engine because
+  the installed WSL backend timed out (`wsl.exe -l -v --all: context deadline
+  exceeded`, proxy error `connect tcp 192.168.65.7:2375: no route to host`).
+  The GitHub Actions `CI` workflow's `docker-build` job on a real
+  `ubuntu-latest` runner did complete successfully: it built the headless image
+  and smoke-tested the container `/api/health` endpoint.
+- **Windows packaging**: rebuilt on clean Python 3.12.10 with PyInstaller
+  6.22.3, PySide6 6.12.1, onnxruntime 1.32 (CPU), OpenCV 4.11.0.86 and
+  cryptography 51.0.1 (no dlib/CUDA DLLs or model weights bundled). Bundle
+  `dist\Vigil` 348.9 MB; portable zip 133.6 MB SHA256
+  `C9DC2017BA2D4527D4B0EFD19D2E54318A779382F4C87245EA470F9671A93E97`;
+  Inno Setup 6.7.3 installer 88.6 MB SHA256
+  `41E3B52731CA3D7ECBFD1ECD5773AB97032FC217C3EBCE97C2264DCE387675FF`.
+  `scripts/release_check.ps1` passed executable, bundle size, portable zip,
+  installer, isolated offscreen start (alive after 8 s), clean stderr, run log
+  and no `app.unhandled`. Clean-VM click-through/signing remain manual.
+- **Full test suites**: legacy Python 3.9.23 environment **701 passed, 3
+  skipped** (POSIX-only permission tests); clean Python 3.12.10 venv **689
+  passed, 15 skipped**; clean Python 3.14.0 venv **689 passed, 15 skipped**
+  (optional dlib/InsightFace model tests skip when those packages/models are
+  absent). Suites include offscreen GUI/e2e tests and real localhost MQTT/SMTP
+  socket tests; JS syntax was checked with Node.
 
 ## Scale target status (honest)
 
 | Tier | Cameras | Status |
 |---|---|---|
-| T1 | 8 | Synthetic 8-camera smoke passed (0 errors/gaps); 1-hour 4MP continuous-record certification and reference iGPU/RTX hardware run still require a real runner. |
-| T2 | 32 | Requires GPU/accelerated decode and stream-copy recording; benchmark infrastructure is in place; no certified result claimed. |
-| T3 | 64 | 24-hour soak required; documented gap. |
-| T4 | 128 | 24-hour soak required; documented gap. |
+| T1 | 8 | 2-minute synthetic 8-camera record+analysis soak passed (0 errors, 0 gap, steady RSS -0.14%); 1-hour 4MP 15 FPS face-recognition run on reference hardware is still a gate. |
+| T2 | 32 | Short 32-camera record-only synthetic smoke passed; 1-hour GPU/hardware-decode/face-analysis and write-error certification not run. |
+| T3 | 64 | Short 64-camera record-only synthetic smoke passed; 24-hour soak not run. |
+| T4 | 128 | Short 128-camera record-only synthetic smoke passed; 24-hour soak and 16-live-tile responsiveness certification not run. |
 
 The repository intentionally does not claim T3/T4 until a published soak
 report with hardware, exact commands, raw JSON and gap analysis exists.
