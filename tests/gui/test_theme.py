@@ -40,11 +40,13 @@ def test_all_text_pairs_meet_wcag_aa(scheme):
 
 
 @pytest.mark.parametrize("scheme", ["dark", "light"])
-def test_every_corner_is_square(scheme):
+def test_every_corner_is_tightly_rounded(scheme):
     qss = build_theme(scheme)
     for value in re.findall(r"border-radius:\s*([^;]+);", qss):
-        assert value.strip() in ("0", "0px"), "rounded corner %r in %s" % (
-            value.strip(),
+        text = value.strip()
+        assert text.endswith("px"), "unexpected radius %r in %s" % (text, scheme)
+        assert 0 < int(text[:-2]) <= 16, "radius %r out of range in %s" % (
+            text,
             scheme,
         )
     assert "drawRoundedRect" not in qss

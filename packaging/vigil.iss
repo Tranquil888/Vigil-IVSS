@@ -4,7 +4,7 @@
 
 #define MyAppName "Vigil"
 #ifndef MyAppVersion
-#define MyAppVersion "3.3.0"
+#define MyAppVersion "3.3.1"
 #endif
 #define MyAppPublisher "Vigil"
 #define MyAppExeName "Vigil.exe"
@@ -40,6 +40,7 @@ Source: "..\dist\Vigil\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubd
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\{#MyAppName} (Web UI + Desktop)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--web"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]

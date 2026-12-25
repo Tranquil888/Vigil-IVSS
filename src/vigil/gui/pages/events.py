@@ -7,17 +7,21 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QRect, QTimer, Qt, QUrl
+from PySide6.QtCore import QRect, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
     QFileDialog,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QStyledItemDelegate,
@@ -74,6 +78,24 @@ TYPE_LABELS = {
     EventType.CAMERA_OFFLINE: "Camera offline",
     EventType.CAMERA_ONLINE: "Camera online",
 }
+
+
+class EventCard(QFrame):
+    """Clickable Frigate-style snapshot card for the event gallery."""
+
+    clicked = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("EventCard")
+        self.setProperty("selected", False)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumWidth(220)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def mousePressEvent(self, event) -> None:
+        self.clicked.emit()
+        super().mousePressEvent(event)
 
 
 class EventsPage(Page):
@@ -145,6 +167,15 @@ class EventsPage(Page):
         self.export_button.clicked.connect(self.export_csv)
         self.toolbar.addWidget(self.export_button)
         self.toolbar.addStretch(1)
+        self.metric_alerts = QLabel("Alerts · 0")
+        self.metric_alerts.setObjectName("MetricPill")
+        self.metric_detections = QLabel("Detections · 0")
+        self.metric_detections.setObjectName("MetricPill")
+        self.metric_motion = QLabel("Motion · 0")
+        self.metric_motion.setObjectName("MetricPill")
+        self.header.addWidget(self.metric_alerts)
+        self.header.addWidget(self.metric_detections)
+        self.header.addWidget(self.metric_motion)
         self.summary_label = QLabel("")
         self.summary_label.setObjectName("Muted")
         self.header.addWidget(self.summary_label)
@@ -153,7 +184,23 @@ class EventsPage(Page):
         splitter.setChildrenCollapsible(False)
         splitter.setHandleWidth(6)
 
-        self.table = QTableWidget(0, 5)
+        # The table remains the accessible data model and is exercised by the
+        # unit tests, while the visible Events view is a Frigate-style card
+        # gallery of snapshots and time pills.
+        self.table = QTableWidget(0, 5, self)
+        self.table.setVisible(False)
+        self.gallery_scroll = QScrollArea()
+        self.gallery_scroll.setObjectName("EventGallery")
+        self.gallery_scroll.setWidgetResizable(True)
+        self.gallery_scroll.setFrameShape(QFrame.NoFrame)
+        self.gallery_host = QWidget()
+        self.gallery_grid = QGridLayout(self.gallery_host)
+        self.gallery_grid.setContentsMargins(2, 2, 2, 2)
+        self.gallery_grid.setHorizontalSpacing(12)
+        self.gallery_grid.setVerticalSpacing(12)
+        self.gallery_grid.setAlignment(Qt.AlignTop)
+        self.gallery_cards = []
+        self.gallery_scroll.setWidget(self.gallery_host)
         self.table.setHorizontalHeaderLabels(
             ["Time", "Camera", "Type", "Person", "Score"]
         )
@@ -174,7 +221,7 @@ class EventsPage(Page):
         self.table.setColumnWidth(3, 220)
         self.table.itemSelectionChanged.connect(self._on_selection)
         self.table.cellDoubleClicked.connect(self._on_double_click)
-        splitter.addWidget(self.table)
+        splitter.addWidget(self.gallery_scroll)
 
         preview = QWidget()
         preview.setObjectName("Panel")
@@ -390,6 +437,7 @@ class EventsPage(Page):
             self.table.setCurrentCell(select_row, 0)
             self.table.selectRow(select_row)
         self.table.blockSignals(False)
+        self._render_gallery(rows)
         self._update_summary(rows)
         if not rows:
             self.detail.clear()
@@ -404,9 +452,129 @@ class EventsPage(Page):
                 self._clear_preview()
         return len(rows)
 
+    def _render_gallery(self, rows) -> None:
+        while self.gallery_grid.count():
+            item = self.gallery_grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self.gallery_cards = []
+        if not rows:
+            return
+        # Bound card creation so a 200-row refresh every 3 s stays cheap.
+        visible_rows = rows[:60]
+        columns = 3
+        for index, row in enumerate(visible_rows):
+            card = EventCard()
+            card.setAccessibleName(
+                "%s at %s"
+                % (
+                    TYPE_LABELS.get(row.get("type"), row.get("type") or "event"),
+                    self._format_time(row.get("ts_start")),
+                )
+            )
+            layout = QVBoxLayout(card)
+            layout.setContentsMargins(8, 8, 8, 8)
+            layout.setSpacing(7)
+
+            preview = QLabel("No snapshot")
+            preview.setObjectName("SnapshotPreview")
+            preview.setAlignment(Qt.AlignCenter)
+            preview.setFixedHeight(132)
+            preview.setWordWrap(True)
+            snapshot = self._snapshot_for(row)
+            if snapshot and Path(snapshot).is_file():
+                pixmap = QPixmap(snapshot)
+                if not pixmap.isNull():
+                    preview.setText("")
+                    preview.setPixmap(
+                        pixmap.scaled(
+                            360,
+                            132,
+                            Qt.KeepAspectRatioByExpanding,
+                            Qt.SmoothTransformation,
+                        )
+                    )
+            else:
+                preview.setText((row.get("camera_id") or "camera").title())
+            layout.addWidget(preview)
+
+            footer = QHBoxLayout()
+            footer.setSpacing(6)
+            type_text = TYPE_LABELS.get(
+                row.get("type"), row.get("type") or "event"
+            )
+            type_pill = QLabel(type_text)
+            type_pill.setObjectName("CardChip")
+            time_pill = QLabel(self._format_short_time(row.get("ts_start")))
+            time_pill.setObjectName("CardChip")
+            footer.addWidget(type_pill)
+            footer.addStretch(1)
+            footer.addWidget(time_pill)
+            layout.addLayout(footer)
+
+            title = QLabel(
+                " · ".join(
+                    part
+                    for part in (
+                        row.get("camera_id") or "",
+                        self._person_label(row),
+                    )
+                    if part
+                )
+                or "Event"
+            )
+            title.setObjectName("CardTitle")
+            layout.addWidget(title)
+            card.clicked.connect(
+                lambda row_index=index: self._select_gallery_row(row_index)
+            )
+            self.gallery_grid.addWidget(card, index // columns, index % columns)
+            self.gallery_cards.append(card)
+        for column in range(columns):
+            self.gallery_grid.setColumnStretch(column, 1)
+
+    def _select_gallery_row(self, index: int) -> None:
+        if index < 0 or index >= self.table.rowCount():
+            return
+        self.table.selectRow(index)
+        self.table.setCurrentCell(index, 0)
+        self._on_selection()
+
+    def _highlight_gallery(self, selected: int) -> None:
+        for index, card in enumerate(self.gallery_cards):
+            if bool(card.property("selected")) != (index == selected):
+                card.setProperty("selected", index == selected)
+                card.style().unpolish(card)
+                card.style().polish(card)
+
+    @staticmethod
+    def _format_short_time(value) -> str:
+        if not value:
+            return "--:--"
+        try:
+            return time.strftime("%H:%M", time.localtime(float(value)))
+        except (TypeError, ValueError, OSError):
+            return str(value)
+
     def _update_summary(self, rows) -> None:
         strangers = sum(1 for row in rows if row.get("type") == EventType.STRANGER)
         known = sum(1 for row in rows if row.get("type") == EventType.KNOWN_FACE)
+        alerts = sum(1 for row in rows if self._is_alert(row))
+        motion = sum(1 for row in rows if row.get("type") == EventType.MOTION)
+        detections = sum(
+            1
+            for row in rows
+            if row.get("type")
+            in (
+                EventType.STRANGER,
+                EventType.KNOWN_FACE,
+                EventType.UNCERTAIN_FACE,
+            )
+        )
+        self.metric_alerts.setText("Alerts · %d" % alerts)
+        self.metric_detections.setText("Detections · %d" % detections)
+        self.metric_motion.setText("Motion · %d" % motion)
         self.summary_label.setText(
             "%d events · %d known · %d stranger" % (len(rows), known, strangers)
         )
@@ -416,6 +584,7 @@ class EventsPage(Page):
 
     def _on_selection(self) -> None:
         selected = self.table.currentRow()
+        self._highlight_gallery(selected)
         if selected < 0 or selected >= len(self._rows):
             self.detail.clear()
             self._clear_preview()

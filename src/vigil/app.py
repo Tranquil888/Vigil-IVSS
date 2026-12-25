@@ -108,7 +108,7 @@ def main(
         )
 
     try:
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QDialog
 
         from .gui.shell import MainWindow
     except ModuleNotFoundError as err:
@@ -121,8 +121,30 @@ def main(
             return 2
         raise
 
-    application = QApplication(list(argv) if argv is not None else sys.argv)
+    raw_argv = list(argv) if argv is not None else list(sys.argv)
+    web_mode = "--web" in raw_argv
+    qt_argv = [item for item in raw_argv if item != "--web"]
+    application = QApplication(qt_argv)
     application.setApplicationName("Vigil")
+
+    try:
+        from .first_run import needs_first_run
+
+        needs_setup = needs_first_run(target, data_path)
+    except Exception as err:
+        print("Vigil: %s" % redact_text(str(err)), file=sys.stderr)
+        return 2
+    if needs_setup:
+        from .gui.setup_dialog import FirstRunDialog
+
+        dialog = FirstRunDialog(target, data_path)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return 0
+        try:
+            config = load_config(target)
+        except ConfigError as err:
+            print("Vigil: %s" % redact_text(str(err)), file=sys.stderr)
+            return 2
 
     context = AppContext(config, data_path=data_path, config_path=target)
     window = MainWindow(context, config, config_path=target)
@@ -144,6 +166,8 @@ def main(
             extra={"event": "app.start_minimized"},
         )
     context.start()
+    if web_mode:
+        window.open_web_ui()
 
     try:
         return int(application.exec())

@@ -179,3 +179,47 @@ def test_shell_shows_the_major_minor_version(qapp, tmp_path):
     finally:
         window._quitting = True
         window.close()
+
+
+def test_open_web_ui_uses_configured_loopback_url(qapp, tmp_path, monkeypatch):
+    from vigil.gui import shell as shell_module
+
+    config = VigilConfig(
+        api={"enabled": True, "listen": "127.0.0.1:18099"},
+        cameras=[CameraConfig(id="front", name="Front door", source="0")],
+    )
+    context = FakeContext(config)
+    window = MainWindow(context, config, config_path=tmp_path / "config.toml")
+    opened = []
+    try:
+        monkeypatch.setattr(
+            shell_module.QDesktopServices,
+            "openUrl",
+            lambda url: opened.append(url.toString()) or True,
+        )
+        assert window.page_title_label.text() == "Live"
+        assert window.open_web_button.isEnabled()
+        window.open_web_button.click()
+        assert opened == ["http://127.0.0.1:18099"]
+    finally:
+        window._quitting = True
+        window.close()
+
+
+def test_open_web_ui_reports_disabled_server(qapp, tmp_path, monkeypatch):
+    from vigil.gui import shell as shell_module
+
+    window, _context = build_window(tmp_path)
+    opened = []
+    try:
+        monkeypatch.setattr(
+            shell_module.QDesktopServices,
+            "openUrl",
+            lambda url: opened.append(url.toString()) or True,
+        )
+        window.open_web_ui()
+        assert opened == []
+        assert "disabled" in window.statusBar().currentMessage().lower()
+    finally:
+        window._quitting = True
+        window.close()

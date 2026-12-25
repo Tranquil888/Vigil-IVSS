@@ -8,6 +8,7 @@ from typing import Optional
 from PySide6.QtCore import QObject, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QDesktopServices,
     QGuiApplication,
     QIcon,
     QKeySequence,
@@ -16,12 +17,14 @@ from PySide6.QtGui import (
     QPixmap,
     QShortcut,
 )
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QPushButton,
     QSizePolicy,
     QStackedWidget,
     QStatusBar,
@@ -51,10 +54,10 @@ NAV = [
     ("Diagnostics", "pulse"),
 ]
 
-RAIL_WIDTH = 104
+RAIL_WIDTH = 76
 RAIL_COLLAPSED_WIDTH = 32
-RAIL_BUTTON_WIDTH = 84
-RAIL_BUTTON_HEIGHT = 64
+RAIL_BUTTON_WIDTH = 56
+RAIL_BUTTON_HEIGHT = 56
 
 
 def _chevron_pixmap(direction: str, color: str, size: int = 16) -> QPixmap:
@@ -166,8 +169,8 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self._rail_collapsed = False
 
-        self.setWindowTitle("Vigil")
-        self.resize(1280, 820)
+        self.setWindowTitle("Vigil - Local NVR")
+        self.resize(1320, 840)
         self.setMinimumSize(1024, 680)
 
         central = QWidget()
@@ -205,8 +208,8 @@ class MainWindow(QMainWindow):
         self.rail = QWidget()
         self.rail.setObjectName("RailBody")
         rail_layout = QVBoxLayout(self.rail)
-        rail_layout.setContentsMargins(10, 6, 10, 12)
-        rail_layout.setSpacing(6)
+        rail_layout.setContentsMargins(10, 0, 10, 12)
+        rail_layout.setSpacing(8)
         panel_layout.addWidget(self.rail, 1)
         panel_layout.addStretch(0)
         self._rail_tail_stretch = panel_layout.count() - 1
@@ -230,8 +233,21 @@ class MainWindow(QMainWindow):
             self.diagnostics_page,
         ]
         for page in self.pages:
+            # The shell top bar carries the single Frigate-style page heading;
+            # hide the duplicate in-page title while keeping per-page toolbars.
+            label = getattr(page, "title_label", None)
+            if label is not None:
+                label.setVisible(False)
             self.stack.addWidget(page)
             page.feedback_handler = self.show_action_status
+
+        brand = QLabel("V")
+        brand.setObjectName("BrandMark")
+        brand.setFixedSize(36, 36)
+        brand.setAlignment(Qt.AlignCenter)
+        brand.setToolTip("Vigil - local-first NVR")
+        brand.setAccessibleName("Vigil")
+        rail_layout.addWidget(brand, 0, Qt.AlignHCenter)
 
         self.nav_buttons = []
         self.nav_group = QButtonGroup(self)
@@ -240,11 +256,12 @@ class MainWindow(QMainWindow):
             button = QToolButton()
             button.setObjectName("RailButton")
             button.setText(label)
-            button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            button.setIconSize(QSize(22, 22))
+            button.setToolButtonStyle(Qt.ToolButtonIconOnly)
+            button.setIconSize(QSize(24, 24))
             button.setCheckable(True)
             button.setFixedSize(RAIL_BUTTON_WIDTH, RAIL_BUTTON_HEIGHT)
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            button.setToolTip(label)
             button.setAccessibleName(label)
             button.clicked.connect(
                 lambda checked=False, page_index=index: self.set_page(page_index)
@@ -257,10 +274,41 @@ class MainWindow(QMainWindow):
         self.version_label = QLabel(__version__.rsplit(".", 1)[0])
         self.version_label.setObjectName("Muted")
         self.version_label.setAlignment(Qt.AlignCenter)
+        self.version_label.setToolTip("Vigil %s" % __version__)
         rail_layout.addWidget(self.version_label)
 
         layout.addWidget(self.rail_panel)
-        layout.addWidget(self.stack, 1)
+
+        content = QWidget()
+        content.setObjectName("ContentArea")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+
+        self.topbar = QWidget()
+        self.topbar.setObjectName("TopBar")
+        self.topbar.setFixedHeight(60)
+        top_layout = QHBoxLayout(self.topbar)
+        top_layout.setContentsMargins(22, 0, 22, 0)
+        top_layout.setSpacing(10)
+        self.page_title_label = QLabel("Live")
+        self.page_title_label.setObjectName("TopBarTitle")
+        top_layout.addWidget(self.page_title_label)
+        self.topbar_subtitle = QLabel("Local NVR - no cloud")
+        self.topbar_subtitle.setObjectName("Muted")
+        top_layout.addWidget(self.topbar_subtitle)
+        top_layout.addStretch(1)
+        self.open_web_button = QPushButton("Open Web UI")
+        self.open_web_button.setObjectName("TopBarButton")
+        self.open_web_button.setToolTip(
+            "Open the local browser UI for cameras, zones, models and settings"
+        )
+        self.open_web_button.setAccessibleName("Open Web UI")
+        self.open_web_button.clicked.connect(self.open_web_ui)
+        top_layout.addWidget(self.open_web_button)
+        content_layout.addWidget(self.topbar)
+        content_layout.addWidget(self.stack, 1)
+        layout.addWidget(content, 1)
         self.setCentralWidget(central)
 
         status = QStatusBar()
@@ -292,6 +340,7 @@ class MainWindow(QMainWindow):
         index = max(0, min(index, len(self.pages) - 1))
         self.stack.setCurrentIndex(index)
         self.nav_buttons[index].setChecked(True)
+        self.page_title_label.setText(NAV[index][0])
         if index in (1, 2, 3, 5):
             self.pages[index].refresh()
         if index == 1:
@@ -299,6 +348,41 @@ class MainWindow(QMainWindow):
 
     def current_page(self):
         return self.pages[self.stack.currentIndex()]
+
+    def web_ui_url(self) -> str:
+        raw = getattr(getattr(self.config, "api", None), "enabled", False)
+        if not raw:
+            return ""
+        listen = str(self.config.api.listen or "127.0.0.1:8080").strip()
+        if listen.startswith("["):
+            host, sep, port = listen[1:].partition("]:")
+        else:
+            host, sep, port = listen.rpartition(":")
+            if not sep:
+                host, port = listen, "8080"
+        host = host.strip("[]")
+        if host in ("", "0.0.0.0", "::", "*"):
+            host = "127.0.0.1"
+        web = getattr(self.context, "web", None)
+        if web is not None and getattr(web, "port", None):
+            try:
+                host = "127.0.0.1" if web.host in ("0.0.0.0", "::", "") else web.host
+                port = int(web.port)
+            except Exception:
+                pass
+        scheme = "https" if self.config.api.tls_cert else "http"
+        return "%s://%s:%s" % (scheme, host, port)
+
+    def open_web_ui(self) -> None:
+        url = self.web_ui_url()
+        if not url:
+            self.show_action_status(
+                "Local web UI is disabled. Enable it in Settings or rerun setup.",
+                "warning",
+            )
+            return
+        QDesktopServices.openUrl(QUrl(url))
+        self.show_action_status("Opening web UI at %s" % url, "info")
 
     def toggle_rail(self) -> None:
         self.set_rail_collapsed(not self._rail_collapsed)

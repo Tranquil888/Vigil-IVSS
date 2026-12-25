@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import getpass
 import os
 import sys
 from pathlib import Path
+
+from ..prompts import read_secret
 
 from ..config.loader import default_config_path, load_config, resolve_data_dir, save_config
 from ..paths import db_path
@@ -59,8 +60,10 @@ def _password(args) -> str:
         return str(args.password)
     if args.non_interactive:
         raise ValueError("--password is required in non-interactive mode")
-    first = getpass.getpass("Admin password: ")
-    second = getpass.getpass("Confirm password: ")
+    first = read_secret("Admin password (typing is masked): ")
+    second = read_secret("Confirm password: ")
+    if not first:
+        raise ValueError("password must not be empty")
     if first != second:
         raise ValueError("passwords do not match")
     return first

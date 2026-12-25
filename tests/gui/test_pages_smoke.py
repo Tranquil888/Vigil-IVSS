@@ -41,6 +41,14 @@ def test_events_page_lists_a_row(window):
     assert page.table.item(0, 1).text() == "front"
 
 
+def test_events_page_has_gallery_cards_and_metric_pills(window):
+    page = window.events_page
+    assert len(page.gallery_cards) == 1
+    assert "Alerts" in page.metric_alerts.text()
+    assert "Detections" in page.metric_detections.text()
+    assert "Motion" in page.metric_motion.text()
+
+
 def test_people_page_lists_a_person(window):
     page = window.people_page
     assert page.list_widget.count() == 1
