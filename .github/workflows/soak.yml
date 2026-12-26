@@ -15,8 +15,6 @@ on:
       runner:
         description: Runner label (ubuntu-latest for the 1h hosted smoke)
         default: "ubuntu-latest"
-  schedule:
-    - cron: "17 3 * * 0"
 
 jobs:
   synthetic-soak:

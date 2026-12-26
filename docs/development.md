@@ -278,15 +278,20 @@ is amd64 unless an arm64 runner was used.
 
 ## 7. CI, release and packaging
 
-- Workflows: `.github/workflows/ci.yml` (push to `main`, `master`, `feat/**`,
-  and pull requests; jobs: security-licenses, docker-build amd64+arm64 via
-  buildx/QEMU, cpu-tests Windows 3.12/3.13/3.14 with
-  `constraints/recommended.txt`, minimum-deps lower-bound job,
-  insightface-cpu Windows/Linux 3.12-3.14, linux-headless Debian 13/Ubuntu
-  24.04/26.04 x64/arm64, linux-gui, linux-dlib) and
-  `.github/workflows/soak.yml` (manual/scheduled synthetic soak; use a
-  self-hosted runner for a full 24 h run; timeout is already 1500 min and
-  growth gate is 5%).
+- Workflows:
+  - `.github/workflows/quick-check.yml`: single Python 3.12 headless job on
+    pushes to `master` (docs/markdown-only pushes ignored) running the license
+    check plus fast non-GUI tests.
+  - `.github/workflows/ci.yml`: full matrix on `pull_request` and
+    `workflow_dispatch` with superseded-run cancellation (security-licenses,
+    docker-build amd64+arm64 via buildx/QEMU, cpu-tests Windows 3.12/3.13/3.14,
+    minimum-deps, insightface-cpu Windows/Linux 3.12-3.14, linux-headless
+    Debian 13/Ubuntu 24.04/26.04 x64/arm64, linux-gui, linux-dlib,
+    provider-smoke).
+  - `.github/workflows/browser-e2e.yml`: Playwright browser E2E/visual review
+    on `pull_request` and `workflow_dispatch` with superseded-run cancellation.
+  - `.github/workflows/soak.yml`: manual `workflow_dispatch` only; use a
+    self-hosted runner for a full 24 h run (timeout 1500 min, growth gate 5%).
 - Security job: license bundle check, SBOM generation, and
   `pip-audit --strict -r requirements-audit.txt` where editable/local `vigil`
   is excluded. `minimum-deps` installs `constraints/min.txt`.
