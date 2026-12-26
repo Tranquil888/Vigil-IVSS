@@ -194,6 +194,7 @@ REFACTORING_SUMMARY.md
 
 # Documentation files
 **/AGENTS.MD
+!AGENTS.md
 
 # Scratch files
 debug_*.py

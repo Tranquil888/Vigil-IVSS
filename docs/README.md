@@ -1,0 +1,25 @@
+# Vigil documentation
+
+- [Real-world usage](real-world-usage.md): setup-to-exploitation playbooks, configuration/ops checklist, honest market-segment fit and pre-pilot acceptance.
+- [Release 3.3.2](releases/3.3.2.md): neutral graphite UI and emblem/wordmark refresh, border/spacing fixes, README screenshot refresh and verification evidence.
+- [Release 3.3.1](releases/3.3.1.md): desktop first-run/UI polish, WebSocket restream tunnel, Pillow removal, dlib/CI fixes and verification evidence.
+- [Release 3.3.0](releases/3.3.0.md): historical batteries-included release notes and verification evidence.
+- [Capability matrix](capability-matrix.md): what each install path ships and which external gates remain unverified.
+- [Release 3.2.0](releases/3.2.0.md): historical release highlights and verification evidence.
+- [Architecture](architecture.md): thread model, queues, database, and failure behavior.
+- [Notifications](notifications.md): channels, routing, quiet hours, Home Assistant examples and URL safety.
+- [Security review](security-review.md): 26 December 2026 review, fixes and residual notes.
+- [Calibration](calibration.md): how to measure and choose recognition thresholds.
+- [Models](models.md): dlib model files (5-point preferred), optional InsightFace packs, and fallback behavior.
+- [InsightFace](insightface.md): second recognition backend, model choice, calibration, and benchmarks.
+- [Latency](latency.md): the display path budget and how it is tested.
+- [Performance review](performance-review.md): hot-path measurements, settings audit, and limits.
+- [Benchmarks](benchmarks.md): reproducible harness commands and honest scale status.
+- [Hardware sizing](hardware-sizing.md): storage calculator formula and starting points.
+- [Dependencies](dependencies.md) and [Platforms](platforms.md): Python 3.12-3.14, extras, providers, OS matrix.
+- [Compliance starter pack](compliance/README.md): notices, DPIA/RoPA, retention, DSR, incident response (**not legal advice**).
+- [Comparisons](comparisons/README.md): working feature comparison table.
+- [Linux server](linux-server.md): Ubuntu/Debian install, systemd, and CLI.
+- [Packaging](packaging.md): PyInstaller bundle, portable zip, installer, Docker and release checks.
+- [Developer guide](development.md): environment setup, invariants, verification matrix, Docker/CI/release workflow, and the remaining T1-T4/hardware backlog.
+- [Design](DESIGN.md): interface rules for the desktop console.

@@ -32,6 +32,7 @@ def test_version_and_capability_matrix_are_consistent():
 def test_key_docs_links_resolve_and_stale_claims_are_gone():
     docs = [
         ROOT / "README.MD",
+        ROOT / "docs" / "README.md",
         ROOT / "docs" / "capability-matrix.md",
         ROOT / "docs" / "real-world-usage.md",
         ROOT / "docs" / "security-review.md",

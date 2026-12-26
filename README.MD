@@ -27,46 +27,22 @@
 
 </div>
 
-Vigil watches cameras on one machine, recognizes people you have enrolled, records and plays back footage, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no cloud account, no telemetry and no cloud service; the only outbound network calls are explicit model downloads and notification channels you configure.
+Vigil is a local-first NVR for one machine: live camera monitoring, recording and playback, face recognition, event review and alerts. Everything runs locally—no cloud account, telemetry or cloud service; outbound calls are limited to explicit model downloads and notification channels you configure.
 
-Version 3.3.2 is a UI, branding and release-hardening refresh on top of the
-"batteries-included NVR" 3.3.1 release. The Frigate-style desktop app and web
-UI now use a neutral graphite palette with off-white primary buttons, crisp
-whitish divider/grid lines, 4px-based spacing and tighter radii, quiet
-focus/pressed feedback and the red-and-cream Vigil eagle emblem/wordmark across
-the desktop rail, web chrome, first-run wizard, application/tray icons and
-release docs. The earlier 3.3.x release set remains: first-run wizard, local
-Web UI launch, gated stream-copy recording, camera/people/users/settings/
-notifications/models/zones-rules flows, license-gated model fetching,
-authenticated same-origin restream with HTTP **and WebSocket** tunneling for
-go2rtc signaling and MJPEG fallback, per-user TOTP/2FA with schema v7
-pre-migration backup, `api.allowed_hosts` hardening, FFmpeg hardware-decode
-source/probe, object tracking, ONVIF WS-Security, and Playwright browser E2E
-plus visual review. The 3.3.2 Windows bundle ships CPU dlib and excludes the
-optional Pillow package (unfixed CVE-2026-137940) from the artifact. The 3.2.0
-security/performance hardening and 3.1 NVR/API feature set remain.
-See [CHANGELOG.md](CHANGELOG.md), [docs/releases/3.3.2.md](docs/releases/3.3.2.md),
-[docs/releases/3.3.1.md](docs/releases/3.3.1.md),
-[docs/capability-matrix.md](docs/capability-matrix.md),
-[docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md)
-and the honest **remaining gaps / non-claims** in
-[docs/capability-matrix.md](docs/capability-matrix.md).
+Version 3.3.2 refreshes the Frigate-style desktop and web UI with a neutral graphite theme, off-white primary actions, crisp grid lines, tighter spacing and the Vigil emblem/wordmark. The 3.3.x line includes first-run setup, local web launch, stream-copy recording, face/object recognition, zones and rules, license-gated models, WebSocket-tunneled go2rtc restream with MJPEG fallback, TOTP/2FA and browser E2E. The Windows bundle ships CPU dlib, excludes Pillow and bundles no model weights. See [CHANGELOG.md](CHANGELOG.md) and [docs/releases/3.3.2.md](docs/releases/3.3.2.md).
 
 ## Highlights
 
-- Desktop and web UI with a Frigate-style slim icon rail, top bar, rounded snapshot/event cards, live tiles, playback timeline, zones/rules canvas editor, cameras/people/users/settings/notifications/models pages, first-run wizard, one-click **Open Web UI** launch, neutral graphite theme, off-white primary actions, high-contrast grid hairlines and the Vigil eagle emblem/wordmark.
-- Independent per-camera recording workers (system FFmpeg stream copy, optional PyAV, honest OpenCV re-encode fallback), 10 s segments, continuous/motion/event retention days, disk quotas/free-space emergency deletion, clip export and face-blur redaction.
-- Motion-gated face detection with dlib CNN/HOG or optional InsightFace SCRFD, dlib ResNet or InsightFace ArcFace embeddings, tracklet voting, batch embedding, and unknown visitor grouping/review.
-- Optional license-gated ONNX object detection with person-gated faces and zone/enter/leave/loiter/line/count rules.
-- ONVIF WS-Discovery, Digest-authenticated profile selection/stream resolution and basic PTZ controls; RTSP/HTTP/file/webcam and `{stream}`/main/sub/third stream selection.
-- Notification channels: SMTP, webhook with HMAC, MQTT (optional paho/HA discovery), ntfy, Telegram; retries, cooldown, quiet hours, routing filters/rules and delivery log.
-- Local auth/RBAC: first-run admin setup, scrypt password hashes, HttpOnly SameSite sessions, CSRF, login lockout, API keys/scopes, admin/operator/viewer permissions, per-user TOTP/2FA with single-use recovery codes, Host-header hardening, audit log; face recognition off by default for new installs via `vigil setup`.
-- People gallery with square face avatars, photo import, per-person thresholds, notification and watchlist flags, custom roles, DSR export/delete and unknown cluster management.
-- Events log with camera, type, person, zone, score, snapshot preview, alerts-only filter, CSV export and filtered deletion.
-- Headless Linux server mode with systemd install, Docker/compose, macOS experimental script, CLI management, and no Qt requirement.
-- Local storage and private secrets: SQLite in WAL mode, DPAPI on Windows, Fernet on POSIX, optional embedding encryption at rest.
-- Diagnostics page and `vigil doctor --json` for backend/providers, models/licenses, recording/storage/disk, ports, config warnings, queues, threads and database counts.
-- Python 3.12-3.14 supported; dlib prefers the CC0 5-point landmark model with legacy 68-point fallback; no model weights or NVIDIA runtime DLLs are bundled by default.
+- Local-first desktop and web NVR with a Frigate-style shell: live grid, playback timeline, event gallery, people, cameras, zones/rules canvas, notifications, models, settings, first-run wizard and local web launch.
+- Per-camera FFmpeg/PyAV stream-copy recording with motion/event gating, retention, quotas, clip export and face redaction.
+- Face recognition with dlib or optional InsightFace, tracklet voting, unknown-visitor grouping and calibration tools.
+- Optional ONNX object detection with zones and enter/leave/loiter/line/count rules.
+- ONVIF discovery, profiles and PTZ; RTSP/HTTP/file/webcam sources and substream selection.
+- SMTP, webhook/HMAC, MQTT, ntfy and Telegram notifications with routing, cooldowns and delivery logs.
+- Local auth/RBAC, TOTP/2FA, API keys, CSRF, audit logging and loopback-safe defaults.
+- Headless Linux/systemd, Docker/Compose and Windows desktop, portable and installer builds.
+- SQLite WAL storage, platform secret vaults, diagnostics and `vigil doctor --json`.
+- Python 3.12-3.14; no bundled model weights or NVIDIA runtime DLLs by default.
 
 ## Screenshots
 
@@ -203,29 +179,7 @@ Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move th
 
 ## Documentation
 
-- [Real-world usage](docs/real-world-usage.md): setup-to-exploitation playbooks, configuration/ops checklist, honest market-segment fit and pre-pilot acceptance.
-- [Release 3.3.2](docs/releases/3.3.2.md): neutral graphite UI and emblem/wordmark refresh, border/spacing fixes, README screenshot refresh and verification evidence.
-- [Release 3.3.1](docs/releases/3.3.1.md): desktop first-run/UI polish, WebSocket restream tunnel, Pillow removal, dlib/CI fixes and verification evidence.
-- [Release 3.3.0](docs/releases/3.3.0.md): historical batteries-included release notes and verification evidence.
-- [Capability matrix](docs/capability-matrix.md): what each install path ships and which external gates remain unverified.
-- [Release 3.2.0](docs/releases/3.2.0.md): historical release highlights and verification evidence.
-- [Architecture](docs/architecture.md): thread model, queues, database, and failure behavior.
-- [Notifications](docs/notifications.md): channels, routing, quiet hours, Home Assistant examples and URL safety.
-- [Security review](docs/security-review.md): 25 December 2026 review, fixes and residual notes.
-- [Calibration](docs/calibration.md): how to measure and choose recognition thresholds.
-- [Models](docs/models.md): dlib model files (5-point preferred), optional InsightFace packs, and fallback behavior.
-- [InsightFace](docs/insightface.md): second recognition backend, model choice, calibration, and benchmarks.
-- [Latency](docs/latency.md): the display path budget and how it is tested.
-- [Performance review](docs/performance-review.md): hot-path measurements, settings audit, and limits.
-- [Benchmarks](docs/benchmarks.md): reproducible harness commands and honest scale status.
-- [Hardware sizing](docs/hardware-sizing.md): storage calculator formula and starting points.
-- [Dependencies](docs/dependencies.md) and [Platforms](docs/platforms.md): Python 3.12-3.14, extras, providers, OS matrix.
-- [Compliance starter pack](docs/compliance/README.md): notices, DPIA/RoPA, retention, DSR, incident response (**not legal advice**).
-- [Comparisons](docs/comparisons/README.md): working feature comparison table.
-- [Linux server](docs/linux-server.md): Ubuntu/Debian install, systemd, and CLI.
-- [Packaging](docs/packaging.md): PyInstaller bundle, portable zip, installer, Docker and release checks.
-- [Developer guide](docs/development.md): environment setup, invariants, verification matrix, Docker/CI/release workflow, and the remaining T1-T4/hardware backlog.
-- [Design](docs/DESIGN.md): interface rules for the desktop console.
+View the documentation at [docs/](docs/README.md).
 
 ## Development
 
