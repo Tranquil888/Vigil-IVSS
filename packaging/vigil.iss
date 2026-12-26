@@ -4,7 +4,7 @@
 
 #define MyAppName "Vigil"
 #ifndef MyAppVersion
-#define MyAppVersion "3.3.1"
+#define MyAppVersion "3.3.2"
 #endif
 #define MyAppPublisher "Vigil"
 #define MyAppExeName "Vigil.exe"
@@ -25,6 +25,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
+SetupIconFile=..\src\vigil\gui\resources\vigil.ico
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 

@@ -39,8 +39,8 @@ class RoleManagerDialog(QDialog):
         self.resize(640, 420)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 14)
-        outer.setSpacing(10)
+        outer.setContentsMargins(24, 20, 24, 20)
+        outer.setSpacing(12)
 
         title = QLabel("Roles")
         title.setObjectName("PageTitle")
@@ -66,7 +66,7 @@ class RoleManagerDialog(QDialog):
         editor.setObjectName("Panel")
         editor_layout = QVBoxLayout(editor)
         editor_layout.setContentsMargins(12, 12, 12, 12)
-        editor_layout.setSpacing(6)
+        editor_layout.setSpacing(8)
 
         editor_layout.addWidget(QLabel("Role label"))
         self.label_edit = QLineEdit()
@@ -102,7 +102,7 @@ class RoleManagerDialog(QDialog):
         editor_layout.addWidget(self.feedback)
 
         editor_buttons = QHBoxLayout()
-        editor_buttons.setSpacing(6)
+        editor_buttons.setSpacing(8)
         self.new_button = QPushButton("New role")
         self.new_button.clicked.connect(self.new_role)
         self.add_button = QPushButton("Add role")

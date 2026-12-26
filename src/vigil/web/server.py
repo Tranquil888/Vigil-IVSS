@@ -86,6 +86,11 @@ _STATIC_FILES = {
     "manifest.webmanifest": ("application/manifest+json; charset=utf-8", "manifest.webmanifest"),
     "sw.js": ("application/javascript; charset=utf-8", "sw.js"),
     "icon.svg": ("image/svg+xml", "icon.svg"),
+    "icon-128.png": ("image/png", "icon-128.png"),
+    "icon-192.png": ("image/png", "icon-192.png"),
+    "icon-512.png": ("image/png", "icon-512.png"),
+    "emblem.png": ("image/png", "emblem.png"),
+    "wordmark.png": ("image/png", "wordmark.png"),
 }
 
 

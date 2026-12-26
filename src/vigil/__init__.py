@@ -1,3 +1,3 @@
 """Vigil: local video surveillance with a display path that never blocks."""
 
-__version__ = "3.3.1"
+__version__ = "3.3.2"

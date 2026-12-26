@@ -53,10 +53,11 @@ except ImportError:
 else:
     collect("av")
 
-# The checkmark assets are loaded by theme.py at run time, not imported.
+# The checkmark and emblem assets are loaded by theme.py at run time, not imported.
 RESOURCES = SRC / "vigil" / "gui" / "resources"
 if RESOURCES.is_dir():
     datas.append((str(RESOURCES), "vigil/gui/resources"))
+APP_ICON = str(RESOURCES / "vigil.ico") if (RESOURCES / "vigil.ico").is_file() else None
 
 # dlib is optional. A build without dlib still runs in motion-only mode.
 try:
@@ -207,6 +208,7 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
+    icon=APP_ICON,
 )
 
 # Console companion for headless/server management: vigil-cli.exe serve,
@@ -236,6 +238,7 @@ cli_exe = EXE(
     strip=False,
     upx=False,
     console=True,
+    icon=APP_ICON,
 )
 
 coll = COLLECT(

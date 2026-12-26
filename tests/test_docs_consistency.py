@@ -37,6 +37,7 @@ def test_key_docs_links_resolve_and_stale_claims_are_gone():
         ROOT / "docs" / "security-review.md",
         ROOT / "docs" / "architecture.md",
         ROOT / "docs" / "development.md",
+        ROOT / "docs" / "releases" / "3.3.2.md",
         ROOT / "docs" / "releases" / "3.3.1.md",
         ROOT / "docs" / "releases" / "3.3.0.md",
         ROOT / "docs" / "releases" / "3.4.0.md",
@@ -52,6 +53,15 @@ def test_key_docs_links_resolve_and_stale_claims_are_gone():
             resolved = (path.parent / target).resolve()
             assert resolved.exists(), "%s -> missing link %s" % (path, target)
         assert "TODO" not in text and "TBD" not in text, path
+    readme_text = (ROOT / "README.MD").read_text(encoding="utf-8")
+    for src in re.findall(r'<img[^>]+src="([^"]+)"', readme_text):
+        if src.startswith(("http://", "https://", "mailto:")):
+            continue
+        assert (ROOT / src).is_file(), "README image missing: %s" % src
+    for src in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", readme_text):
+        if src.startswith(("http://", "https://", "mailto:")):
+            continue
+        assert (ROOT / src).is_file(), "README screenshot missing: %s" % src
     usage = (ROOT / "docs" / "real-world-usage.md").read_text(encoding="utf-8")
     assert "No TOTP/2FA yet" not in usage
     assert "2FA and enterprise SSO are absent" not in usage

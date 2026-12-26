@@ -182,7 +182,7 @@ class EventsPage(Page):
 
         splitter = QSplitter(Qt.Vertical)
         splitter.setChildrenCollapsible(False)
-        splitter.setHandleWidth(6)
+        splitter.setHandleWidth(4)
 
         # The table remains the accessible data model and is exercised by the
         # unit tests, while the visible Events view is a Frigate-style card
@@ -195,7 +195,7 @@ class EventsPage(Page):
         self.gallery_scroll.setFrameShape(QFrame.NoFrame)
         self.gallery_host = QWidget()
         self.gallery_grid = QGridLayout(self.gallery_host)
-        self.gallery_grid.setContentsMargins(2, 2, 2, 2)
+        self.gallery_grid.setContentsMargins(4, 4, 4, 4)
         self.gallery_grid.setHorizontalSpacing(12)
         self.gallery_grid.setVerticalSpacing(12)
         self.gallery_grid.setAlignment(Qt.AlignTop)
@@ -226,7 +226,7 @@ class EventsPage(Page):
         preview = QWidget()
         preview.setObjectName("Panel")
         preview_layout = QVBoxLayout(preview)
-        preview_layout.setContentsMargins(12, 10, 12, 10)
+        preview_layout.setContentsMargins(12, 12, 12, 12)
         preview_layout.setSpacing(8)
         heading = QLabel("Event detail")
         heading.setObjectName("SectionTitle")
@@ -475,7 +475,7 @@ class EventsPage(Page):
             )
             layout = QVBoxLayout(card)
             layout.setContentsMargins(8, 8, 8, 8)
-            layout.setSpacing(7)
+            layout.setSpacing(8)
 
             preview = QLabel("No snapshot")
             preview.setObjectName("SnapshotPreview")
@@ -500,7 +500,7 @@ class EventsPage(Page):
             layout.addWidget(preview)
 
             footer = QHBoxLayout()
-            footer.setSpacing(6)
+            footer.setSpacing(8)
             type_text = TYPE_LABELS.get(
                 row.get("type"), row.get("type") or "event"
             )

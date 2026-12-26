@@ -154,7 +154,7 @@ class VideoTile(QWidget):
         painter.setClipPath(clip)
 
         if not self.has_signal or self._image is None:
-            painter.setPen(QPen(QColor(colors["line"]), 1))
+            painter.setPen(QPen(QColor(colors["muted"]), 1))
             painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
             painter.setPen(QColor(colors["muted"]))
             painter.drawText(self.rect(), Qt.AlignCenter, "No signal")
@@ -172,7 +172,7 @@ class VideoTile(QWidget):
         self._paint_camera_tag(painter, target, colors)
         self._paint_status_tag(painter, target, colors, True)
         painter.restore()
-        painter.setPen(QPen(QColor(colors["line"]), 1))
+        painter.setPen(QPen(QColor(colors["muted"]), 1))
         painter.drawRoundedRect(outer, 12.0, 12.0)
         painter.end()
 

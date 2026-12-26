@@ -1,5 +1,53 @@
 # Changelog
 
+## 3.3.2 (2026-12-26)
+
+UI, branding and release-hardening refresh on top of 3.3.1. No schema or
+config migration changes (config schema 2, SQLite v7).
+
+### Changed
+
+- **Neutral graphite UI:** desktop QSS and web CSS moved from blue-tinted
+  dark/green chrome to neutral graphite surfaces, off-white/dark-neutral
+  primary buttons, muted semantic accents and high-contrast grey/whitish
+  hairlines around grids, tables, panels and video tiles.
+- **Spacing, radii and interaction:** aligned desktop/web spacing to a 4px
+  scale with consistent 8/12px radii; added clear hover, focus-visible,
+  pressed and checked states; reduced desktop splitters to 4px and brightened
+  live tile outlines while preserving the existing Frigate-style layouts.
+- **UI bug fixes:** People add-person/form overlap, Models action-cell width
+  and gaps, Zones & Rules toolbar/status spacing, toolbar checkbox alignment,
+  desktop People threshold placeholder clipping and light/dark theme token
+  cleanup.
+- **Branding:** processed the supplied logo assets into transparent emblem and
+  wordmark PNGs plus `.ico`/SVG/PWA icons; wired them into web sidebar/login,
+  desktop rail, first-run wizard, tray/window icons, PyInstaller executable,
+  Inno Setup installer, package data, README and refreshed docs.
+- **Screenshots/docs:** README now uses a fresh desktop Live grid running the
+  four `data/live-videos/` clips with simultaneous `Unknown` and `Resident`
+  overlays, plus new Events, People and Models screenshots; synced release
+  notes, capability matrix, platforms, dependencies, security scope,
+  development/packaging docs and `docs/DESIGN.md`.
+
+### Verification
+
+- Full environment `pytest -q`: **788 passed, 4 skipped** (1 no-CUDA HOG probe
+  + 3 POSIX file-mode tests); browser suite **3 passed**.
+- License check **22 components / 7 model notices**; SBOM regenerated; JS
+  syntax checks pass.
+- Frozen bundle **580.3 MB** (CPU dlib, PyAV, ONNX Runtime, InsightFace,
+  pywin32, **no PIL**, **0** `.onnx`/`.dat`); frozen GUI served `/api/health`
+  `3.3.2` and `/login` 200; `release_check.ps1` passed all checks.
+- Portable `Vigil-portable-3.3.2.zip` 250.1 MB SHA256
+  `DB91B7ACA1F3FDA0835375060D559D1745F1130E3D04D9DE1730ACC106D64FAE`;
+  installer `Vigil-3.3.2-setup.exe` 177.2 MB SHA256
+  `1F8AF3F4D2E0BA35DF955E30A06296F43CA1D1BB875B7E596E848172C958EA81`;
+  source zip generated from annotated `v3.3.2` tag + SBOM attached.
+- Remaining external gates unchanged: T1-T4 reference-hardware soaks, physical
+  ONVIF/PTZ/hardware decode, validated liveness model, signed clean-VM
+  installer/service boot, local Docker daemon unavailable (CI buildx covers),
+  legal review.
+
 ## 3.3.1 (2026-12-25)
 
 Polish and release-blocker fix release on top of 3.3.0. No schema or config

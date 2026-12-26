@@ -50,7 +50,7 @@ class PeoplePage(Page):
 
         splitter = QSplitter(Qt.Horizontal)
         splitter.setChildrenCollapsible(False)
-        splitter.setHandleWidth(6)
+        splitter.setHandleWidth(4)
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
@@ -76,7 +76,7 @@ class PeoplePage(Page):
         editor = QWidget()
         editor.setObjectName("Panel")
         editor_layout = QVBoxLayout(editor)
-        editor_layout.setContentsMargins(14, 14, 14, 14)
+        editor_layout.setContentsMargins(16, 16, 16, 16)
         editor_layout.setSpacing(8)
 
         header = QHBoxLayout()
@@ -151,6 +151,7 @@ class PeoplePage(Page):
         threshold_row.addWidget(threshold_label)
         self.threshold_spin = QDoubleSpinBox()
         self.threshold_spin.setAccessibleName("Threshold override")
+        self.threshold_spin.setMinimumWidth(200)
         self.threshold_spin.setDecimals(3)
         self.threshold_spin.setRange(0.0, 2.0)
         self.threshold_spin.setSingleStep(0.01)

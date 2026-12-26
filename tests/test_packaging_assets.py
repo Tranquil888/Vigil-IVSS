@@ -45,6 +45,33 @@ def test_fetch_models_refuses_to_overwrite_without_force(tmp_path):
     assert existing.read_bytes() == b"keep me"
 
 
+def test_brand_assets_and_readme_logo_exist():
+    root = ROOT
+    for relative in (
+        "src/vigil/web/static/emblem.png",
+        "src/vigil/web/static/wordmark.png",
+        "src/vigil/web/static/icon-192.png",
+        "src/vigil/web/static/icon-512.png",
+        "src/vigil/web/static/icon.svg",
+        "src/vigil/gui/resources/vigil_emblem.png",
+        "src/vigil/gui/resources/vigil_wordmark.png",
+        "src/vigil/gui/resources/vigil.ico",
+        "docs/images/vigil-emblem.png",
+        "docs/images/vigil-wordmark.png",
+    ):
+        path = root / relative
+        assert path.is_file() and path.stat().st_size > 0, relative
+    readme = (root / "README.MD").read_text(encoding="utf-8")
+    assert "docs/images/vigil-emblem.png" in readme
+    assert "docs/images/vigil-wordmark.png" in readme
+    spec = (root / "packaging" / "vigil.spec").read_text(encoding="utf-8")
+    assert "vigil.ico" in spec
+    iss = (root / "packaging" / "vigil.iss").read_text(encoding="utf-8")
+    assert "SetupIconFile" in iss and "vigil.ico" in iss
+    pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert "gui/resources/*.ico" in pyproject
+
+
 def test_spec_builds_a_onedir_bundle():
     text = (ROOT / "packaging" / "vigil.spec").read_text(encoding="utf-8")
 

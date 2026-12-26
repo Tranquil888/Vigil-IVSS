@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from ..config.loader import load_config
 from ..first_run import FirstRunResult, complete_first_run_setup
-from .theme import build_theme
+from .theme import build_theme, resource_path
 
 __all__ = ["FirstRunDialog"]
 
@@ -55,11 +56,30 @@ class FirstRunDialog(QDialog):
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(28, 24, 28, 24)
-        outer.setSpacing(14)
+        outer.setSpacing(16)
 
-        brand = QLabel("VIGIL")
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(12)
+        brand_emblem = QLabel()
+        brand_emblem.setObjectName("BrandMark")
+        emblem = QPixmap(str(resource_path("vigil_emblem.png")))
+        if not emblem.isNull():
+            brand_emblem.setPixmap(
+                emblem.scaled(44, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            )
+        brand_emblem.setAccessibleName("Vigil emblem")
+        brand_row.addWidget(brand_emblem)
+        brand = QLabel()
         brand.setObjectName("BrandWordmark")
-        outer.addWidget(brand)
+        wordmark = QPixmap(str(resource_path("vigil_wordmark.png")))
+        if not wordmark.isNull():
+            brand.setPixmap(
+                wordmark.scaledToHeight(30, Qt.SmoothTransformation)
+            )
+        brand.setAccessibleName("Vigil")
+        brand_row.addWidget(brand, 0, Qt.AlignVCenter)
+        brand_row.addStretch(1)
+        outer.addLayout(brand_row)
 
         heading = QLabel("Welcome to your local NVR")
         heading.setObjectName("DialogHeading")
@@ -77,8 +97,8 @@ class FirstRunDialog(QDialog):
         panel.setObjectName("Panel")
         form = QFormLayout(panel)
         form.setContentsMargins(16, 16, 16, 16)
-        form.setHorizontalSpacing(14)
-        form.setVerticalSpacing(10)
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(12)
 
         self.username_input = QLineEdit("admin")
         self.username_input.setAccessibleName("Admin username")
@@ -108,7 +128,7 @@ class FirstRunDialog(QDialog):
         options = QFrame()
         options.setObjectName("Panel")
         options_layout = QVBoxLayout(options)
-        options_layout.setContentsMargins(16, 14, 16, 14)
+        options_layout.setContentsMargins(16, 16, 16, 16)
         options_layout.setSpacing(8)
 
         self.web_checkbox = QCheckBox(

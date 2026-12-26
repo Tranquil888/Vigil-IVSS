@@ -62,7 +62,20 @@ def test_no_shadows_or_gradients(scheme):
 @pytest.mark.parametrize("scheme", ["dark", "light"])
 def test_palette_is_grayscale_plus_green_and_red(scheme):
     colors = PALETTES[scheme]
-    for token in ("bg", "panel", "panel_alt", "line", "text", "muted"):
+    for token in (
+        "bg",
+        "panel",
+        "panel_alt",
+        "panel_hover",
+        "field",
+        "line",
+        "text",
+        "muted",
+        "primary_fill",
+        "primary_fill_hover",
+        "primary_fill_pressed",
+        "on_primary",
+    ):
         red, green, blue = _rgb(colors[token])
         assert max(red, green, blue) - min(red, green, blue) <= 16, (
             "%s is not neutral in %s" % (token, scheme)
@@ -145,30 +158,42 @@ def test_disabled_primary_and_danger_buttons_look_disabled(scheme):
         assert "color: %s" % colors["muted"] in block
 
 
-def test_theme_color_palette_stays_unchanged():
+def test_theme_color_palette_matches_graphite_theme():
     assert DARK == {
-        "bg": "#0B0D0F",
-        "panel": "#15181B",
-        "panel_alt": "#1E2225",
-        "line": "#2E3337",
-        "text": "#E9ECEE",
-        "muted": "#A6ADB3",
-        "accent": "#34D058",
-        "accent_fill": "#34D058",
-        "warn": "#F05252",
-        "danger": "#F05252",
-        "on_accent": "#07110A",
+        "bg": "#0B0B0B",
+        "panel": "#141414",
+        "panel_alt": "#1D1D1D",
+        "panel_hover": "#252525",
+        "line": "#383838",
+        "field": "#0E0E0E",
+        "text": "#F0F0F0",
+        "muted": "#A8A8A8",
+        "accent": "#7CC79A",
+        "accent_fill": "#7CC79A",
+        "on_accent": "#0B0B0B",
+        "primary_fill": "#ECECEC",
+        "primary_fill_hover": "#FFFFFF",
+        "primary_fill_pressed": "#CFCFCF",
+        "on_primary": "#111111",
+        "warn": "#DC8383",
+        "danger": "#DC8383",
     }
     assert LIGHT == {
-        "bg": "#F2F3F2",
+        "bg": "#EFEFEF",
         "panel": "#FFFFFF",
-        "panel_alt": "#E9EBE9",
-        "line": "#C7CBC7",
-        "text": "#15181A",
-        "muted": "#555C60",
-        "accent": "#0B6B2E",
-        "accent_fill": "#1FA84F",
+        "panel_alt": "#E7E7E7",
+        "panel_hover": "#DBDBDB",
+        "line": "#C4C4C4",
+        "field": "#FFFFFF",
+        "text": "#141414",
+        "muted": "#555555",
+        "accent": "#1D6B3C",
+        "accent_fill": "#1D6B3C",
+        "on_accent": "#FFFFFF",
+        "primary_fill": "#1B1B1B",
+        "primary_fill_hover": "#2E2E2E",
+        "primary_fill_pressed": "#0B0B0B",
+        "on_primary": "#FAFAFA",
         "warn": "#B42318",
         "danger": "#B42318",
-        "on_accent": "#07110A",
     }

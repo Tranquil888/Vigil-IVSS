@@ -1,15 +1,16 @@
-# Capability matrix (Vigil 3.3.1)
+# Capability matrix (Vigil 3.3.2)
 
-This matrix records what ships and what is verified in Vigil 3.3.1. It is not
+This matrix records what ships and what is verified in Vigil 3.3.2. It is not
 a marketing claim: entries marked **partial** or **unverified** remain known
-gaps; see [docs/releases/3.3.1.md](releases/3.3.1.md) and the
+gaps; see [docs/releases/3.3.2.md](releases/3.3.2.md),
+[docs/releases/3.3.1.md](releases/3.3.1.md) and the
 [3.4.0](releases/3.4.0.md), [3.5.0](releases/3.5.0.md) and
 [3.6.0](releases/3.6.0.md) roadmap slices (delivered in the 3.3 line, not
 separate releases).
 
 | Install path | Recording / media | Models | Web UI / auth | Remote live | Services / packaging |
 |---|---|---|---|---|---|
-| Windows frozen bundle (`dist/Vigil`) | PyAV + CPU dlib 20.0.1 collected in the release build (stream-copy recording without system `ffmpeg.exe`); motion/event copy gating; OpenCV fallback warns loudly | Web Models page + license gate, hash/size verification; Python `insightface`/`onnxruntime` collected, weights never bundled; `PIL`/Pillow excluded | Frigate-style desktop shell with first-run wizard, snapshot Events gallery, Open Web UI, plus full web UI, `/zones` canvas editor, TOTP login | Authenticated same-origin `/restream/<id>/...` HTTP + WebSocket tunneling to loopback go2rtc; MJPEG fallback | PyAV/ONNX Runtime/InsightFace/dlib/pywin32 packages, `vigil-cli.exe`, installer Start-menu `Vigil (Web UI + Desktop)` shortcut, optional service task |
+| Windows frozen bundle (`dist/Vigil`) | PyAV + CPU dlib 20.0.1 collected in the release build (stream-copy recording without system `ffmpeg.exe`); motion/event copy gating; OpenCV fallback warns loudly | Web Models page + license gate, hash/size verification; Python `insightface`/`onnxruntime` collected, weights never bundled; `PIL`/Pillow excluded | Frigate-style desktop shell with first-run wizard, snapshot Events gallery, Open Web UI, plus full web UI, `/zones` canvas editor, TOTP login, neutral graphite theme and new Vigil emblem/wordmark + app icons | Authenticated same-origin `/restream/<id>/...` HTTP + WebSocket tunneling to loopback go2rtc; MJPEG fallback | PyAV/ONNX Runtime/InsightFace/dlib/pywin32 packages, `vigil-cli.exe`, installer Start-menu `Vigil (Web UI + Desktop)` shortcut, app/executable branding (`vigil.ico`), optional service task |
 | Windows source (`setup_env.ps1`) | Installs PyAV/ONNX/MQTT extras; explicit `record.ffmpeg_bin` / `VIGIL_FFMPEG` / PATH FFmpeg | Models page and `vigil models list/verify/fetch/remove` | Same web UI; Qt desktop remains supported | Same proxy + MJPEG | `vigil service install/start/stop/status` (pywin32 optional) |
 | Docker (`Dockerfile`, `docker-compose.yml`) | Debian `ffmpeg` installed by default; default extras `[record,onnx,mqtt]`; stream-copy H.264 | Web/CLI model fetch; no weights in image | Same UI/API inside container | Proxy inside container; WebRTC media port/UDP reachability still required or use MJPEG | Non-root `vigil` user; healthcheck unchanged |
 | Linux native installer (`deploy/install_linux.sh`) | Installs `ffmpeg` package + `.[record,onnx,mqtt]` in service venv | InsightFace opt-in remains license-gated | Same UI/API; systemd hardening unchanged | Same proxy; MJPEG fallback | Root-owned `/opt/vigil`, `vigil` service user, systemd |
@@ -30,10 +31,12 @@ separate releases).
   are bundled.
 - **UI:** Frigate-style desktop shell (slim icon rail, top bar with Open Web
   UI, first-run wizard, rounded snapshot Events gallery and metric pills) and
-  matching web UI using Vigil's existing palette (no new theme colors); web
-  Events gallery cards, Live tiles, playback timeline/export, camera/people/
-  user edit forms, notification channels with test-send, Settings Essentials
-  and Advanced TOML tabs, Models page and `/zones` canvas editor. CSP remains
+  matching web UI using a neutral graphite palette with off-white primary
+  buttons, muted green active/live signals, bright grey/whitish structural
+  hairlines and the Vigil eagle emblem/wordmark; web Events gallery cards,
+  Live tiles, playback timeline/export, camera/people/user edit forms,
+  notification channels with test-send, Settings Essentials and Advanced TOML
+  tabs, Models page and `/zones` canvas editor. CSP remains
   `style-src 'self'`; inline style attributes are avoided.
 - **Security:** TOTP/2FA (RFC 6238, ±1 step window, replay prevention,
   single-use recovery codes, encrypted secret at rest via vault/Fernet),

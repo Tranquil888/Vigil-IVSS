@@ -1,8 +1,9 @@
 # Vigil competitive plan: open-source NVR and PC-based NVR scale
 
-Status: v3.3.1 desktop/web polish, security and release-hardening patch
-(25 December 2026) on top of the 3.3.0 "batteries-included NVR" release and
-the v3.1.0 P0 software feature completion update.
+Status: v3.3.2 UI/branding/release-hardening refresh
+(26 December 2026) on top of the 3.3.1 desktop/web polish and 3.3.0
+"batteries-included NVR" release and the v3.1.0 P0 software feature completion
+update.
 Section 13.5 records the completed P0 software items and the verification
 evidence available in this environment, including CI Docker build/healthcheck
 and built Windows bundle/portable/installer artifacts. Certified 1-hour 4MP
@@ -1111,6 +1112,35 @@ backlog into the "batteries-included NVR" release.
   E2E (host trust-store SSL error here), and legal/counsel review. See
   [releases/3.3.0.md](releases/3.3.0.md) and
   [capability-matrix.md](capability-matrix.md).
+
+### 13.10 Release 3.3.2 (26 December 2026)
+
+UI, branding and release-hardening refresh on top of 3.3.1:
+
+- **Interface:** neutral graphite desktop/web palette, off-white/dark-neutral
+  primary buttons, high-contrast whitish grid/panel hairlines, 4px spacing and
+  consistent 8/12px radii, clear hover/focus/pressed/checked feedback, 4px
+  desktop splitters and brighter live tile outlines; existing Frigate-style
+  layouts preserved.
+- **Fixes:** People add-person gallery overlap, Models action-cell spacing,
+  Zones & Rules toolbar/status separation, desktop People threshold clipping
+  and toolbar checkbox alignment; light/dark theme token cleanup.
+- **Branding/docs:** processed supplied emblem/wordmark into transparent
+  web/desktop/PWA/ICO assets and wired them through the UI, tray/window,
+  PyInstaller, Inno Setup, package data and README; replaced README Events/
+  Settings screenshots with new Live (four `data/live-videos/` clips with
+  Resident/Unknown overlays), Events, People and Models captures; refreshed
+  `docs/DESIGN.md` and all release/version docs.
+- **Verification:** full suite **788 passed, 4 skipped**; browser **3 passed**;
+  license check 22 components / 7 model notices; SBOM and JS syntax checks
+  pass; frozen GUI health `3.3.2` + login 200; `release_check.ps1` passed.
+  Bundle 580.3 MB (CPU dlib, no PIL, 0 weights); portable 250.1 MB SHA256
+  `DB91B7ACA1F3FDA0835375060D559D1745F1130E3D04D9DE1730ACC106D64FAE`;
+  installer 177.2 MB SHA256
+  `1F8AF3F4D2E0BA35DF955E30A06296F43CA1D1BB875B7E596E848172C958EA81`.
+- External gates remain unchanged: T1-T4 reference-hardware certifications,
+  physical multi-vendor ONVIF/PTZ and hardware decode, validated liveness
+  model, signed/clean-VM service boot, local Docker host, legal review.
 
 ### 13.9 Release 3.3.1 (25 December 2026)
 

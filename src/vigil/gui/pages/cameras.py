@@ -52,7 +52,7 @@ class CamerasPage(Page):
 
         splitter = QSplitter(Qt.Horizontal)
         splitter.setChildrenCollapsible(False)
-        splitter.setHandleWidth(6)
+        splitter.setHandleWidth(4)
 
         left_panel = QWidget()
         left = QVBoxLayout(left_panel)
@@ -76,7 +76,7 @@ class CamerasPage(Page):
         editor = QWidget()
         editor.setObjectName("Panel")
         editor_layout = QVBoxLayout(editor)
-        editor_layout.setContentsMargins(14, 14, 14, 14)
+        editor_layout.setContentsMargins(16, 16, 16, 16)
         editor_layout.setSpacing(8)
 
         heading = QLabel("Camera settings")

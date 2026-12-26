@@ -385,9 +385,19 @@ def test_web_completion_endpoints_pwa_timeline_calibration_clip_and_backup(tmp_p
         assert b"offline" in sw_body.lower()
         assert b'scope: "/"' in client.get("/static/app.js")[2]
         assert client.get("/static/icon.svg")[0] == 200
+        for asset in (
+            "emblem.png",
+            "wordmark.png",
+            "icon-192.png",
+            "icon-512.png",
+        ):
+            assert client.get("/static/" + asset)[0] == 200, asset
         live = client.get("/live")[2].decode("utf-8")
         assert "manifest.webmanifest" in live
         assert "theme-color" in live
+        assert "/static/emblem.png" in live
+        assert "/static/wordmark.png" in live
+        assert "brand-badge" not in live
         playback = client.get("/playback")[2].decode("utf-8")
         assert "data-playback-zoom" in playback
         assert "data-playback-scrub" in playback

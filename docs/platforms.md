@@ -8,20 +8,23 @@
 | macOS 13+ Apple Silicon | Experimental / community | pip/venv, launchd | CoreML/VideoToolbox are optional provider targets; no parity claim without CI hardware. |
 | macOS Intel | Best effort | pip/venv | Not a release gate. |
 
-## UI and CLI parity notes (v3.3.1)
+## UI and CLI parity notes (v3.3.2)
 
 - The Qt desktop console now uses the Frigate-style shell (slim icon rail, top
   bar with **Open Web UI**, rounded cards, Events snapshot gallery and metric
-  pills) and has a first-run setup wizard. It covers live/events/people/
-  cameras/diagnostics and the original eight Settings sections. Config schema v2
+  pills), neutral graphite surfaces, off-white primary buttons, bright
+  grid/tile hairlines and the Vigil emblem/wordmark; it has a first-run setup
+  wizard. It covers live/events/people/cameras/diagnostics and the original
+  eight Settings sections. Config schema v2
   sections (`api`, `auth`, `record`, `hardware`, `detection`, `notifications`,
   profiles, schedules, rules, licensing/compliance pages) are edited in the
   local web UI or `config.toml`/`vigil config`, not all in the Qt Settings form.
 - The first-run wizard starts the local web UI (`http://127.0.0.1:8080`) and
   enables continuous recording by default; the installer adds a Start-menu
   **Vigil (Web UI + Desktop)** shortcut (`Vigil.exe --web`).
-- The Windows 3.3.1 release bundle includes CPU dlib 20.0.1 and PyAV/ONNX
-  Runtime/InsightFace/pywin32 packages, excludes Pillow, and bundles no model
+- The Windows 3.3.2 release bundle includes CPU dlib 20.0.1 and PyAV/ONNX
+  Runtime/InsightFace/pywin32 packages, the new Vigil executable/installer
+  icon and web emblem/wordmark assets, excludes Pillow, and bundles no model
   weights.
 - The headless web UI and CLI share `AppContext`, SQLite, vault and the same
   validation/service layer as the desktop app. ONVIF discovery/profile/PTZ,

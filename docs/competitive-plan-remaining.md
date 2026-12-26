@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Implementation status (25 December 2026):** the locally-actionable code and tests for Tasks 1-17 were delivered in the v3.3 line (3.3.0 + 3.3.1). External verification gates (T1-T4 reference-hardware soaks, physical multi-vendor ONVIF/PTZ and hardware decode, validated liveness model, signed clean-VM installer/service run, legal review, and optional Pillow CVE exposure in developer environments) remain open and are recorded in `docs/releases/3.3.1.md` and `docs/capability-matrix.md`.
+> **Implementation status (26 December 2026):** the locally-actionable code and tests for Tasks 1-17 were delivered in the v3.3 line (3.3.0 + 3.3.1), with the 3.3.2 UI/branding/release-hardening refresh on top. External verification gates (T1-T4 reference-hardware soaks, physical multi-vendor ONVIF/PTZ and hardware decode, validated liveness model, signed clean-VM installer/service run, legal review, and optional Pillow CVE exposure in developer environments) remain open and are recorded in `docs/releases/3.3.2.md`, `docs/releases/3.3.1.md` and `docs/capability-matrix.md`.
 
 **Goal:** Close the gap between Vigil 3.2.0's implemented P0 feature surface and a genuinely competitive, verifiably working free/open-source NVR and PC-NVR-scale product: working default artifacts, a usable web UI, authenticated remote live view, real hardware/RTSP/ONVIF evidence, and hardened analytics.
 

@@ -45,7 +45,7 @@ holds lower bounds for the CI matrix. CI exercises:
   fresh container records browser-playable H.264 stream copy, not `mp4v`.
 - `deploy/install_linux.sh` installs `ffmpeg` with its apt prerequisites and
   installs `.[record,onnx,mqtt]` in the service venv (plus the optional
-  `insightface` extra when its license is accepted). The Windows 3.3.1 release
+  `insightface` extra when its license is accepted). The Windows 3.3.2 release
   bundle was built from `.[dev,record,onnx,mqtt,gui,insightface,browsertest,winservice]`
   plus locally built CPU `dlib==20.0.1`: it ships PyAV, ONNX Runtime, the Python
   InsightFace package, CPU dlib and pywin32 alongside `Vigil.exe`/

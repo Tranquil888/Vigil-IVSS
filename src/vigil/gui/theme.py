@@ -1,9 +1,10 @@
 """Theme tokens and the single QSS builder for both schemes.
 
-The palette follows docs/DESIGN.md: grayscale surfaces, one green accent for
-active states and primary actions, and red reserved for alerts. The desktop
-layout follows the Frigate-style shell: a slim icon rail, a top bar with an
-Open Web UI action, and tightly rounded cards with one-pixel dividers.
+The palette follows docs/DESIGN.md: one neutral graphite ramp, off-white
+primary buttons, one muted green signal accent for active/selected states and
+red reserved for alerts. The desktop layout follows the Frigate-style shell: a
+slim icon rail, a top bar with an Open Web UI action, and rounded cards with
+one-pixel divider lines.
 """
 
 from __future__ import annotations
@@ -12,42 +13,53 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 DARK = {
-    "bg": "#0B0D0F",
-    "panel": "#15181B",
-    "panel_alt": "#1E2225",
-    "line": "#2E3337",
-    "text": "#E9ECEE",
-    "muted": "#A6ADB3",
-    "accent": "#34D058",
-    "accent_fill": "#34D058",
-    "warn": "#F05252",
-    "danger": "#F05252",
-    "on_accent": "#07110A",
+    "bg": "#0B0B0B",
+    "panel": "#141414",
+    "panel_alt": "#1D1D1D",
+    "panel_hover": "#252525",
+    "line": "#383838",
+    "field": "#0E0E0E",
+    "text": "#F0F0F0",
+    "muted": "#A8A8A8",
+    "accent": "#7CC79A",
+    "accent_fill": "#7CC79A",
+    "on_accent": "#0B0B0B",
+    "primary_fill": "#ECECEC",
+    "primary_fill_hover": "#FFFFFF",
+    "primary_fill_pressed": "#CFCFCF",
+    "on_primary": "#111111",
+    "warn": "#DC8383",
+    "danger": "#DC8383",
 }
 
 LIGHT = {
-    "bg": "#F2F3F2",
+    "bg": "#EFEFEF",
     "panel": "#FFFFFF",
-    "panel_alt": "#E9EBE9",
-    "line": "#C7CBC7",
-    "text": "#15181A",
-    "muted": "#555C60",
-    "accent": "#0B6B2E",
-    "accent_fill": "#1FA84F",
+    "panel_alt": "#E7E7E7",
+    "panel_hover": "#DBDBDB",
+    "line": "#C4C4C4",
+    "field": "#FFFFFF",
+    "text": "#141414",
+    "muted": "#555555",
+    "accent": "#1D6B3C",
+    "accent_fill": "#1D6B3C",
+    "on_accent": "#FFFFFF",
+    "primary_fill": "#1B1B1B",
+    "primary_fill_hover": "#2E2E2E",
+    "primary_fill_pressed": "#0B0B0B",
+    "on_primary": "#FAFAFA",
     "warn": "#B42318",
     "danger": "#B42318",
-    "on_accent": "#07110A",
 }
 
 PALETTES: Dict[str, Dict[str, str]] = {"dark": DARK, "light": LIGHT}
 
 # Foreground and background token pairs that carry text or a control label.
-# A green fill is lighter than the green used for text, so the two have their
-# own pair: accent is readable as text, accent_fill carries dark text.
 TEXT_PAIRS: List[Tuple[str, str]] = [
     ("text", "bg"),
     ("text", "panel"),
     ("text", "panel_alt"),
+    ("text", "panel_hover"),
     ("muted", "bg"),
     ("muted", "panel"),
     ("muted", "panel_alt"),
@@ -58,7 +70,15 @@ TEXT_PAIRS: List[Tuple[str, str]] = [
     ("danger", "bg"),
     ("danger", "panel"),
     ("on_accent", "accent_fill"),
+    ("on_primary", "primary_fill"),
+    ("on_primary", "primary_fill_hover"),
+    ("on_primary", "primary_fill_pressed"),
 ]
+
+
+def resource_path(name: str) -> Path:
+    """Return a path to a packaged GUI resource."""
+    return Path(__file__).with_name("resources") / name
 
 
 def _channel(value: str) -> float:
@@ -92,7 +112,7 @@ def palette(scheme: str) -> Dict[str, str]:
 
 def build_theme(scheme: str = "dark") -> str:
     colors = dict(palette(scheme))
-    check_icon = Path(__file__).with_name("resources") / ("check-%s.png" % scheme)
+    check_icon = resource_path("check-%s.png" % scheme)
     colors["check"] = check_icon.as_posix()
     base = """
 * {{
@@ -115,44 +135,47 @@ QWidget#TopBar {{
 }}
 QLabel#TopBarTitle {{
     font-size: 20px;
-    font-weight: 700;
+    font-weight: 600;
     color: {text};
 }}
 QPushButton#TopBarButton {{
     background: {panel_alt};
     border: 1px solid {line};
-    border-radius: 15px;
-    padding: 7px 14px;
+    border-radius: 8px;
+    padding: 8px 12px;
     color: {text};
-    font-weight: 600;
+    font-weight: 500;
 }}
 QPushButton#TopBarButton:hover {{
-    border-color: {accent};
+    background: {panel_hover};
+    border-color: {muted};
 }}
 QPushButton#TopBarButton:pressed {{
     background: {line};
+    border-color: {muted};
+}}
+QPushButton#TopBarButton:focus {{
+    border-color: {text};
 }}
 QLabel#BrandMark {{
-    background: {accent_fill};
-    color: {on_accent};
-    border-radius: 11px;
-    font-size: 18px;
-    font-weight: 800;
+    background: transparent;
+    border: none;
 }}
 QLabel#BrandWordmark {{
-    color: {accent};
+    background: transparent;
+    color: {text};
     font-size: 13px;
-    font-weight: 800;
+    font-weight: 600;
 }}
 QLabel#DialogHeading {{
-    font-size: 23px;
-    font-weight: 700;
+    font-size: 22px;
+    font-weight: 600;
     color: {text};
 }}
 QLabel#CardChip {{
     background: {panel_alt};
     border: 1px solid {line};
-    border-radius: 9px;
+    border-radius: 8px;
     padding: 2px 8px;
     color: {text};
     font-size: 11px;
@@ -169,21 +192,21 @@ QLabel#MetricPill {{
     background: {panel_alt};
     border: 1px solid {line};
     border-radius: 12px;
-    padding: 5px 11px;
+    padding: 6px 12px;
     color: {text};
-    font-weight: 600;
+    font-weight: 500;
 }}
 QLabel {{
     background: transparent;
 }}
 QLabel#PageTitle {{
     font-size: 20px;
-    font-weight: 700;
+    font-weight: 600;
     color: {text};
 }}
 QLabel#SectionTitle {{
     font-size: 13px;
-    font-weight: 700;
+    font-weight: 600;
     color: {text};
 }}
 QLabel#Muted {{
@@ -200,7 +223,7 @@ QLabel#FeedbackInfo {{
     border: 1px solid {line};
     border-left: 3px solid {accent};
     border-radius: 8px;
-    padding: 8px 11px;
+    padding: 8px 12px;
     color: {text};
 }}
 QLabel#FeedbackWarning {{
@@ -208,7 +231,7 @@ QLabel#FeedbackWarning {{
     border: 1px solid {line};
     border-left: 3px solid {warn};
     border-radius: 8px;
-    padding: 8px 11px;
+    padding: 8px 12px;
     color: {text};
 }}
 QLabel#FeedbackError {{
@@ -216,7 +239,7 @@ QLabel#FeedbackError {{
     border: 1px solid {line};
     border-left: 3px solid {danger};
     border-radius: 8px;
-    padding: 8px 11px;
+    padding: 8px 12px;
     color: {text};
 }}
 QLabel#Mono {{
@@ -233,11 +256,11 @@ QFrame#EventCard {{
     border-radius: 12px;
 }}
 QFrame#EventCard:hover {{
-    border-color: {accent};
+    border-color: {muted};
 }}
 QWidget#Rail {{
     background: {panel};
-    border-right: 1px solid {line};
+    border-right: 1px solid {muted};
 }}
 QWidget#RailBody {{
     background: transparent;
@@ -256,7 +279,7 @@ QToolButton#RailToggle:pressed {{
     background: {line};
 }}
 QToolButton#RailToggle:focus {{
-    border-color: {accent};
+    border-color: {text};
 }}
 QLabel#StatusOk {{
     color: {accent};
@@ -267,7 +290,7 @@ QLabel#StatusWarn {{
 QToolButton#RailButton {{
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 13px;
+    border-radius: 12px;
     padding: 0;
     color: {muted};
 }}
@@ -282,29 +305,36 @@ QToolButton#RailButton:pressed {{
 }}
 QToolButton#RailButton:checked {{
     background: {panel_alt};
-    border: 1px solid {accent};
-    color: {accent};
+    border: 1px solid {muted};
+    color: {text};
 }}
 QToolButton#RailButton:focus {{
-    border-color: {accent};
+    border-color: {text};
 }}
 QPushButton {{
     background: {panel_alt};
     border: 1px solid {line};
     border-radius: 8px;
-    padding: 6px 13px;
+    padding: 8px 12px;
     color: {text};
+    font-weight: 500;
 }}
 QPushButton:hover {{
-    border-color: {accent};
+    background: {panel_hover};
+    border-color: {muted};
 }}
 QPushButton:pressed {{
     background: {line};
-    border-color: {accent};
+    border-color: {text};
     color: {text};
 }}
 QPushButton:focus {{
-    border-color: {accent};
+    border-color: {text};
+}}
+QPushButton:checked {{
+    background: {line};
+    border-color: {muted};
+    color: {text};
 }}
 QPushButton:disabled {{
     background: {panel};
@@ -312,27 +342,39 @@ QPushButton:disabled {{
     color: {muted};
 }}
 QPushButton#Primary {{
-    background: {accent_fill};
-    border-color: {accent_fill};
-    color: {on_accent};
-    font-weight: 700;
+    background: {primary_fill};
+    border-color: {primary_fill};
+    color: {on_primary};
+    font-weight: 600;
 }}
 QPushButton#Primary:hover {{
-    border-color: {text};
+    background: {primary_fill_hover};
+    border-color: {primary_fill_hover};
 }}
 QPushButton#Primary:pressed {{
-    background: {accent_fill};
+    background: {primary_fill_pressed};
+    border-color: {primary_fill_pressed};
+    color: {on_primary};
+}}
+QPushButton#Primary:focus {{
     border-color: {text};
-    color: {on_accent};
 }}
 QPushButton#Danger {{
+    background: {panel_alt};
     color: {danger};
+    border-color: {danger};
+}}
+QPushButton#Danger:hover {{
+    background: {panel_hover};
     border-color: {danger};
 }}
 QPushButton#Danger:pressed {{
-    background: {panel};
-    border-color: {danger};
-    color: {danger};
+    background: {line};
+    border-color: {text};
+    color: {text};
+}}
+QPushButton#Danger:focus {{
+    border-color: {text};
 }}
 QPushButton#Primary:disabled {{
     background: {panel};
@@ -345,10 +387,10 @@ QPushButton#Danger:disabled {{
     color: {muted};
 }}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{
-    background: {panel};
+    background: {field};
     border: 1px solid {muted};
-    border-radius: 7px;
-    padding: 5px 8px;
+    border-radius: 8px;
+    padding: 6px 8px;
     selection-background-color: {accent};
     selection-color: {on_accent};
 }}
@@ -365,7 +407,7 @@ QDoubleSpinBox:disabled, QPlainTextEdit:disabled {{
 QComboBox QAbstractItemView {{
     background: {panel};
     border: 1px solid {muted};
-    border-radius: 6px;
+    border-radius: 8px;
     selection-background-color: {line};
     selection-color: {text};
 }}
@@ -373,13 +415,13 @@ QTableWidget, QTableView, QListWidget, QTreeWidget {{
     background: {panel};
     alternate-background-color: {panel_alt};
     border: 1px solid {muted};
-    border-radius: 10px;
+    border-radius: 12px;
     gridline-color: {muted};
     selection-background-color: {line};
     selection-color: {text};
 }}
 QListWidget::item, QTableWidget::item {{
-    padding: 6px 7px;
+    padding: 6px 8px;
 }}
 QListWidget::item:selected, QTableWidget::item:selected {{
     background: {line};
@@ -394,7 +436,7 @@ QHeaderView::section {{
     border: none;
     border-right: 1px solid {line};
     border-bottom: 1px solid {line};
-    padding: 7px 9px;
+    padding: 8px;
     font-weight: 600;
 }}
 QScrollArea {{
@@ -406,13 +448,13 @@ QSplitter::handle {{
     border: none;
 }}
 QSplitter::handle:horizontal {{
-    width: 6px;
+    width: 4px;
 }}
 QSplitter::handle:vertical {{
-    height: 6px;
+    height: 4px;
 }}
 QSplitter::handle:hover, QSplitter::handle:pressed {{
-    background: {accent};
+    background: {text};
 }}
 QLabel#SnapshotPreview {{
     background: {panel_alt};
@@ -423,7 +465,7 @@ QLabel#SnapshotPreview {{
 QWidget#TilePlaceholder {{
     background: {bg};
     border: 1px solid {muted};
-    border-radius: 10px;
+    border-radius: 12px;
 }}
 QScrollBar:vertical {{
     background: {bg};
@@ -465,7 +507,7 @@ QProgressBar {{
     color: {muted};
 }}
 QProgressBar::chunk {{
-    background: {accent_fill};
+    background: {accent};
     border-radius: 4px;
 }}
 QCheckBox {{
@@ -476,7 +518,7 @@ QCheckBox::indicator {{
     height: 16px;
     border: 1px solid {muted};
     border-radius: 4px;
-    background: {panel};
+    background: {field};
 }}
 QCheckBox::indicator:checked {{
     background: {accent};
@@ -488,7 +530,7 @@ QCheckBox::indicator:checked:disabled {{
     border-color: {line};
 }}
 QCheckBox::indicator:focus {{
-    border-color: {accent};
+    border-color: {text};
 }}
 QRadioButton {{
     background: transparent;
@@ -498,21 +540,21 @@ QRadioButton::indicator {{
     height: 14px;
     border: 1px solid {muted};
     border-radius: 7px;
-    background: {panel};
+    background: {field};
 }}
 QRadioButton::indicator:checked {{
     background: {accent};
     border-color: {accent};
 }}
 QRadioButton::indicator:focus {{
-    border-color: {accent};
+    border-color: {text};
 }}
 QSlider::groove:horizontal {{
     background: {line};
     height: 2px;
 }}
 QSlider::handle:horizontal {{
-    background: {accent_fill};
+    background: {accent};
     width: 12px;
     margin: -5px 0;
     border-radius: 6px;
@@ -521,8 +563,8 @@ QToolTip {{
     background: {panel};
     color: {text};
     border: 1px solid {muted};
-    border-radius: 5px;
-    padding: 4px 7px;
+    border-radius: 6px;
+    padding: 4px 8px;
 }}
 QMenu {{
     background: {panel};
@@ -539,7 +581,7 @@ QMenu::item:selected {{
 QStatusBar {{
     background: {panel};
     color: {muted};
-    border-top: 1px solid {line};
+    border-top: 1px solid {muted};
 }}
 """
     return base.format(**colors)

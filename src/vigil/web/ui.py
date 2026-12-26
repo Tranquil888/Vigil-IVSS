@@ -61,10 +61,10 @@ def render_page(
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="csrf-token" content="%s">'
-        '<meta name="theme-color" content="#15181b">'
+        '<meta name="theme-color" content="#0e0e0e">'
         '<link rel="manifest" href="/static/manifest.webmanifest">'
         '<link rel="icon" href="/static/icon.svg" type="image/svg+xml">'
-        '<link rel="apple-touch-icon" href="/static/icon.svg">'
+        '<link rel="apple-touch-icon" href="/static/icon-192.png">'
         "<title>%s · Vigil</title>"
         '<link rel="stylesheet" href="/static/app.css">'
         "</head>"
@@ -73,7 +73,8 @@ def render_page(
     if user is None or login:
         shell = (
             '<body class="auth-page"><main class="auth-shell">'
-            '<div class="auth-brand"><span class="brand-badge">V</span> Vigil</div>'
+            '<div class="auth-brand"><img class="auth-emblem" src="/static/emblem.png" alt="">'
+            '<img class="auth-wordmark" src="/static/wordmark.png" alt="Vigil"></div>'
             '<section class="auth-card"><h1>%s</h1>%s%s</section>'
             "</main>"
             '<script src="/static/app.js" defer></script></body></html>'
@@ -94,7 +95,8 @@ def render_page(
         '<div class="app-shell">'
         '<aside class="sidebar">'
         '<a class="brand" href="/live" aria-label="Vigil live view">'
-        '<span class="brand-badge">V</span><span>Vigil</span></a>'
+        '<img class="brand-emblem" src="/static/emblem.png" alt="">'
+        '<img class="brand-wordmark" src="/static/wordmark.png" alt="Vigil"></a>'
         '<nav class="side-nav" aria-label="Main navigation">%s</nav>'
         '<div class="sidebar-foot">'
         '<div class="user-chip"><span class="user-avatar" aria-hidden="true">%s</span>'

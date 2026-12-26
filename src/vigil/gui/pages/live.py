@@ -70,7 +70,7 @@ class LivePage(Page):
         self.grid_root: Optional[QSplitter] = None
 
         control = QHBoxLayout()
-        control.setSpacing(6)
+        control.setSpacing(8)
         self.grid_button = QPushButton("Grid")
         self.grid_button.setCheckable(True)
         self.grid_button.setChecked(True)
@@ -99,10 +99,10 @@ class LivePage(Page):
         self.reset_button.clicked.connect(self.reset_grid_layout)
         control.addWidget(self.grid_button)
         control.addWidget(self.single_button)
-        control.addSpacing(10)
+        control.addSpacing(12)
         control.addWidget(QLabel("Columns"))
         control.addWidget(self.columns_combo)
-        control.addSpacing(10)
+        control.addSpacing(12)
         control.addWidget(QLabel("Camera"))
         control.addWidget(self.camera_combo)
         control.addStretch(1)
@@ -255,14 +255,14 @@ class LivePage(Page):
 
         root = QSplitter(Qt.Vertical, self.grid_host)
         root.setChildrenCollapsible(False)
-        root.setHandleWidth(6)
+        root.setHandleWidth(4)
         self.grid_box.addWidget(root)
         self.grid_root = root
 
         for row_index in range(rows):
             row_splitter = QSplitter(Qt.Horizontal, root)
             row_splitter.setChildrenCollapsible(False)
-            row_splitter.setHandleWidth(6)
+            row_splitter.setHandleWidth(4)
             for column in range(columns):
                 tile_index = row_index * columns + column
                 if not self._camera_ids:

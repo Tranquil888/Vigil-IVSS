@@ -96,12 +96,12 @@
     const height = canvas.height;
     drawBackground(ctx, width, height);
     state.zones.forEach((zone, index) => {
-      const color = zone.exclude ? "#f85149" : "#34d058";
-      drawPolygon(ctx, zone.points, width, height, color, zone.exclude ? "rgba(248,81,73,0.18)" : "rgba(52,208,88,0.16)", index === state.selection);
+      const color = zone.exclude ? "#dc8383" : "#7cc79a";
+      drawPolygon(ctx, zone.points, width, height, color, zone.exclude ? "rgba(220,131,131,0.16)" : "rgba(124,199,154,0.14)", index === state.selection);
     });
-    drawPolygon(ctx, state.draft, width, height, "#d29922", "rgba(210,153,34,0.15)", false);
+    drawPolygon(ctx, state.draft, width, height, "#c9a45c", "rgba(201,164,92,0.14)", false);
     if (state.linePoints.length) {
-      drawPolygon(ctx, state.linePoints, width, height, "#d29922", "", true);
+      drawPolygon(ctx, state.linePoints, width, height, "#c9a45c", "", true);
     }
   }
   function selectZone(index) {

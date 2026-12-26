@@ -4,30 +4,16 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QObject, Qt
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QObject
+from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
-from .theme import palette
+from .theme import resource_path
 
 
 def placeholder_icon(scheme: str = "dark") -> QIcon:
-    # Placeholder monogram until the owner supplies an application icon.
-    colors = palette(scheme)
-    pixmap = QPixmap(32, 32)
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing, True)
-    painter.setBrush(QColor(colors["accent"]))
-    painter.setPen(Qt.NoPen)
-    painter.drawRect(1, 1, 30, 30)
-    font = QFont("Segoe UI", 16)
-    font.setBold(True)
-    painter.setFont(font)
-    painter.setPen(QColor(colors["on_accent"]))
-    painter.drawText(pixmap.rect(), Qt.AlignCenter, "V")
-    painter.end()
-    return QIcon(pixmap)
+    """Return the Vigil application emblem for the tray and window."""
+    return QIcon(str(resource_path("vigil.ico")))
 
 
 class TrayIcon(QObject):

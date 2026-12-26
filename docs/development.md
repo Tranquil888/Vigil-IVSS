@@ -1,6 +1,6 @@
 # Developer guide and continuation runbook
 
-This is the working guide for developers continuing Vigil after v3.3.1. It
+This is the working guide for developers continuing Vigil after v3.3.2. It
 records how the code is laid out, which invariants must not regress, how to
 reproduce the verification matrix, how to run the remaining T1-T4 / physical
 hardware gates, and what is still open. User-facing install instructions remain
@@ -18,17 +18,20 @@ into the 3.3 line; external evidence gates remain in section 8.
   a supported runtime; it exists for local GPU/dlib tests and is source
   compatible enough to run the suite. Clean Python 3.12/3.14 runs are the
   supported check.
-- Current local baseline evidence (25 Dec 2026, v3.3.1): full Windows Python
+- Current local baseline evidence (26 Dec 2026, v3.3.2): full Windows Python
   3.12.10 env with
   `.[dev,record,onnx,mqtt,gui,insightface,browsertest,winservice]` plus locally
-  built CPU dlib 20.0.1 -> **786 passed, 4 skipped** (PySide6 6.12.1, PyAV
+  built CPU dlib 20.0.1 -> **788 passed, 4 skipped** (PySide6 6.12.1, PyAV
   19.1.0, onnxruntime 1.32.0, InsightFace 2.2, OpenCV 5.1.0.95, cryptography
   51.0.1, pywin32 312, Playwright 1.66.1); skips are 1 no-CUDA HOG probe + 3
-  POSIX file-mode checks. Includes Playwright browser E2E, desktop first-run
-  dialog/shell/gallery tests and real-go2rtc WebSocket proxy verification.
-  The full developer environment's `pip-audit` reports Pillow 13.0.0
-  `CVE-2026-137940` (no fixed release; optional InsightFace/scikit-image
-  chain); the shipped bundle excludes `PIL` and `release_check.ps1` enforces it.
+  POSIX file-mode checks. Includes Playwright browser E2E/visual review,
+  desktop first-run dialog/shell/gallery tests, branding/asset checks and
+  real-go2rtc WebSocket proxy verification. The 3.3.2 release additionally
+  verified the refreshed graphite UI, emblem/wordmark assets and demo
+  `data/live-videos/` screenshots. The full developer environment's
+  `pip-audit` reports Pillow 13.0.0 `CVE-2026-137940` (no fixed release;
+  optional InsightFace/scikit-image chain); the shipped bundle excludes `PIL`
+  and `release_check.ps1` enforces it.
 - Prior v3.2.0 baseline evidence (25 Dec 2026): legacy Python 3.9.23 env
   **705 passed, 3 skipped** (POSIX-only permission tests); clean Python
   3.12.10 and 3.14.0 venvs **693 passed, 15 skipped** each (optional
@@ -263,7 +266,7 @@ docker inspect --format 'user={{.Config.User}} health={{.State.Health.Status}}' 
 docker rm -f vigil-local-smoke
 ```
 
-Instance Health: `{"ok":true,"version":"3.3.1"}` (or the installed version);
+Instance Health: `{"ok":true,"version":"3.3.2"}` (or the installed version);
 container user is `vigil` (`uid=10001`). Do not leave smoke containers running.
 
 If Docker Desktop's WSL backend is unhealthy, capture the exact error before
@@ -291,32 +294,33 @@ is amd64 unless an arm64 runner was used.
   `CHANGELOG.md`, `packaging/vigil.iss`, `scripts/build_portable.ps1`,
   `scripts/build_installer.ps1`, `docs/packaging.md` defaults, `docs/`.
   Current version floor is Python 3.12+.
-- Windows artifacts (verified v3.3.1):
+- Windows artifacts (verified v3.3.2):
   - clean Python 3.12 venv
     `pip install -e ".[dev,record,onnx,mqtt,gui,insightface,browsertest,winservice]"`
     plus locally built CPU `dlib==20.0.1`; `scripts/build_cpu.ps1 -Clean -Python <venv python>`;
-  - `scripts/build_portable.ps1 -Version 3.3.1 -Force` ->
-    `dist\Vigil-portable-3.3.1.zip` (247.9 MB, SHA256
-    `C2CAB7A433330FFD6EC5DDC3A3E17D8F0C5D6F9CA005E5D9C21DAFB45BADACDA`) + `.sha256`;
+  - `scripts/build_portable.ps1 -Version 3.3.2 -Force` ->
+    `dist\Vigil-portable-3.3.2.zip` (250.1 MB, SHA256
+    `DB91B7ACA1F3FDA0835375060D559D1745F1130E3D04D9DE1730ACC106D64FAE`) + `.sha256`;
   - Inno Setup 6 (`C:\Users\<user>\AppData\Local\Programs\Inno Setup 6\ISCC.exe`):
-    `scripts/build_installer.ps1 -Version 3.3.1` ->
-    `dist\installer\Vigil-3.3.1-setup.exe` (174.9 MB, SHA256
-    `EE5DBEA00A4F1FF2F3699012EEE41AE04B1AF6511EA7CCAECF01CD68828410CF`) + `.sha256`;
+    `scripts/build_installer.ps1 -Version 3.3.2` ->
+    `dist\installer\Vigil-3.3.2-setup.exe` (177.2 MB, SHA256
+    `1F8AF3F4D2E0BA35DF955E30A06296F43CA1D1BB875B7E596E848172C958EA81`) + `.sha256`;
   - `scripts/release_check.ps1 -BundlePath dist\Vigil -Seconds 8` must pass
     executable/CLI/PyAV/ONNX/no-weights/no-Pillow/size/zip/installer/start/
     stderr/log checks (the ONNX check searches recursively under `_internal`).
-  - Bundle `dist\Vigil` was 578.2 MB with `Vigil.exe`/`vigil-cli.exe`, PyAV,
-    ONNX Runtime, InsightFace, CPU dlib 20.0.1 and pywin32 packages and
-    0 `.onnx`/`.dat`; `PIL` is explicitly excluded (no Pillow in the artifact).
-    The full developer environment's `pip-audit` still reports Pillow 13.0.0
+  - Bundle `dist\Vigil` was 580.3 MB with `Vigil.exe`/`vigil-cli.exe` (27.5 MB
+    each), PyAV, ONNX Runtime, InsightFace, CPU dlib 20.0.1 and pywin32
+    packages, the new `vigil.ico`/emblem/wordmark assets, and 0 `.onnx`/`.dat`;
+    `PIL` is explicitly excluded (no Pillow in the artifact). The full
+    developer environment's `pip-audit` still reports Pillow 13.0.0
     `CVE-2026-137940` (optional InsightFace/scikit-image chain, no fixed release).
   - Bundles built without CUDA DLLs are CPU/motion/ONNX; never add model
     weights or NVIDIA DLLs automatically. `VIGIL_BUNDLE_CUDA=1` requires
     NVIDIA-signed DLLs and legal redistribution clearance.
-  - Historical v3.3.0/v3.2.0 artifact hashes are kept in `docs/packaging.md`.
+  - Historical v3.3.1/v3.3.0/v3.2.0 artifact hashes are kept in `docs/packaging.md`.
 - Release flow: commit -> push branch/master -> wait for all CI jobs green ->
-  annotated tag (`v3.3.1` points at the release commit; verify with
-  `git rev-parse v3.3.1`) -> force/push only when updating a release
+  annotated tag (`v3.3.2` points at the release commit; verify with
+  `git rev-parse v3.3.2`) -> force/push only when updating a release
   intentionally -> GitHub release with source zip/portable/installer/`.sha256`/
   SBOM assets. The release notes must keep the non-claims list below. The
   v3.4-v3.6 roadmap slices are documented as delivered in the 3.3 line, not
@@ -372,7 +376,7 @@ until the raw report/artifact exists.
      VideoToolbox decode on macOS; ROCm on Linux/AMD. CPU/CUDA/DirectML/
      OpenVINO-CPU already pass; CoreML/ROCm are untested on this host.
 6. **Windows clean-VM installer and signing**
-   - Install `Vigil-3.3.1-setup.exe` in a clean VM, verify startup/health/
+   - Install `Vigil-3.3.2-setup.exe` in a clean VM, verify startup/health/
      uninstall plus optional service boot (`winservice` extra),
      then pursue code signing/SignPath. Current installer is unsigned;
      `release_check.ps1` passed locally.

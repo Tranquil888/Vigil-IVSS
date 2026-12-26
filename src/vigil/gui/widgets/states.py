@@ -89,7 +89,7 @@ class LoadingState(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 32, 32, 32)
-        layout.setSpacing(10)
+        layout.setSpacing(12)
         layout.addStretch(1)
 
         self.label = QLabel(label)

@@ -30,7 +30,7 @@ class Page(QWidget):
         super().__init__(parent)
         self.title = title
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setContentsMargins(24, 20, 24, 20)
         outer.setSpacing(12)
 
         self.header = QHBoxLayout()
@@ -64,7 +64,7 @@ class Page(QWidget):
         self.body = QWidget()
         self.body_layout = QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(0, 0, 0, 0)
-        self.body_layout.setSpacing(10)
+        self.body_layout.setSpacing(12)
 
         self.view = StateView(self.body, empty_title, empty_body, empty_action)
         outer.addWidget(self.view, 1)

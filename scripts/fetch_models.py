@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import List, NamedTuple, Optional
 
 CHUNK_SIZE = 1 << 20
-USER_AGENT = "Vigil-model-fetch/3.3.1"
+USER_AGENT = "Vigil-model-fetch/3.3.2"
 MAX_ARCHIVE_BYTES = 80 * 1024 * 1024
 LEGACY_SHAPE_MODEL = "shape_predictor_68_face_landmarks.dat"
 

@@ -22,6 +22,20 @@ def build_window(tmp_path):
     return window, context
 
 
+def test_window_uses_the_brand_emblem(qapp, tmp_path):
+    from PySide6.QtWidgets import QLabel
+
+    window, _context = build_window(tmp_path)
+    try:
+        assert not window.windowIcon().isNull()
+        brand = window.findChild(QLabel, "BrandMark")
+        assert brand is not None
+        assert brand.pixmap() is not None and not brand.pixmap().isNull()
+    finally:
+        window._quitting = True
+        window.close()
+
+
 def test_window_has_the_expected_destinations(qapp, tmp_path):
     window, _context = build_window(tmp_path)
     assert len(NAV) == 6
@@ -73,9 +87,9 @@ def test_theme_switch_updates_the_stylesheet(qapp, tmp_path):
     window, _context = build_window(tmp_path)
     window.apply_scheme("light")
     assert window.scheme == "light"
-    assert "#F2F3F2" in window.styleSheet()
+    assert "#EFEFEF" in window.styleSheet()
     window.apply_scheme("dark")
-    assert "#0B0D0F" in window.styleSheet()
+    assert "#0B0B0B" in window.styleSheet()
     window._quitting = True
     window.close()
 

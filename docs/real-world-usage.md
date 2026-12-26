@@ -1,4 +1,4 @@
-# Real-world usage: setup to exploitation (Vigil 3.3.1)
+# Real-world usage: setup to exploitation (Vigil 3.3.2)
 
 This guide is intentionally practical and honest. It walks a new operator from
 install/setup through configuration, camera onboarding, recording/playback,
@@ -16,7 +16,7 @@ See "Honest market fit" below before promising a deployment.
 
 | Path | Best for | Status / caveats |
 |---|---|---|
-| Windows desktop app (`vigil-gui`/bundle) | 1-8 camera home lab, small office; first-run setup + Settings GUI | Primary Windows path. Launch `Vigil.exe` (installer or portable) and complete the first-run wizard; no CLI step. The Frigate-style desktop shell has **Open Web UI** and the installer adds a `Vigil (Web UI + Desktop)` Start-menu shortcut. Qt Settings edits the legacy 8 sections; schema-v2 sections are web/TOML. The 3.3.1 bundle includes PyAV/ONNX Runtime/InsightFace packages and CPU dlib, excludes Pillow, and bundles no weights; unsigned installer may trigger SmartScreen. |
+| Windows desktop app (`vigil-gui`/bundle) | 1-8 camera home lab, small office; first-run setup + Settings GUI | Primary Windows path. Launch `Vigil.exe` (installer or portable) and complete the first-run wizard; no CLI step. The Frigate-style desktop shell has **Open Web UI** and the installer adds a `Vigil (Web UI + Desktop)` Start-menu shortcut. Qt Settings edits the legacy 8 sections; schema-v2 sections are web/TOML. The 3.3.2 bundle includes PyAV/ONNX Runtime/InsightFace packages and CPU dlib, excludes Pillow, bundles no weights, and carries the new Vigil emblem/wordmark and app icons; unsigned installer may trigger SmartScreen. |
 | Windows headless (`vigil serve`) | Mini-PC/server with browser-only operation | Same `AppContext`; no Qt needed. Install Python 3.12-3.14 with `.[record,onnx,mqtt]` plus optional `.[winservice]`; `vigil service install` (or the installer's opt-in service task) registers the Windows service. `vigil-cli setup` now shows `*` while typing the admin password. |
 | Linux native systemd installer | Ubuntu 24.04/26.04, Debian 13 x86_64; Ubuntu/Debian arm64 | `deploy/install_linux.sh` installs distro FFmpeg, builds dlib, installs `.[record,onnx,mqtt]` (InsightFace opt-in) and downloads models. Needs Python 3.12+; Ubuntu 22.04/Debian 12 use Docker or user-installed Python 3.12+. |
 | Docker / Compose | Headless server, reproducible deployment, amd64 CI-verified; arm64 CI build | Non-root `uid=10001`, loopback port by default, `/config` `/data` `/media`, healthcheck. Local Docker verification was recorded in 3.1.0; the final 3.2.0 host had an unreachable Docker daemon, so treat local Docker as externally gated. |
@@ -24,8 +24,8 @@ See "Honest market fit" below before promising a deployment.
 
 ### 1.1 Windows desktop / first run
 
-**Release installer/portable (ordinary user):** run `Vigil-3.3.1-setup.exe`
-(or extract the portable zip and run `Vigil\Vigil.exe`). On first launch the
+**Release installer/portable (ordinary user):** run `Vigil-3.3.2-setup.exe`
+(or extract the `Vigil-portable-3.3.2.zip` portable zip and run `Vigil\Vigil.exe`). On first launch the
 **Welcome to Vigil** dialog asks for the admin password, starts the local Web
 UI, enables continuous recording for cameras added later, and leaves face
 recognition off unless you explicitly tick it. Use **Open Web UI** in the
@@ -177,7 +177,7 @@ Put a TLS reverse proxy in front before LAN exposure and set
 - **Disk full:** recording fails visibly with status/errors; `max_size_gb` and
   `min_free_gb` emergency deletion protect the host. Monitor free space and
   test a restore drill quarterly.
-- **Upgrades:** read `CHANGELOG.md` and `docs/releases/3.3.1.md`; back up first;
+- **Upgrades:** read `CHANGELOG.md` and `docs/releases/3.3.2.md`; back up first;
   run the suite if building from source; keep artifacts/version matched.
 
 ## 4. Honest market fit (theoretical, not field-certified)
@@ -214,10 +214,10 @@ pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
   terms and FFmpeg/OpenCV LGPL/patent questions require counsel review before
   commercial redistribution.
 - Windows installer is unsigned; macOS/CoreML/VideoToolbox and Linux ROCm are
-  unverified on this host. Local Docker build was not re-run for 3.2.0-3.3.1
+  unverified on this host. Local Docker build was not re-run for 3.2.0-3.3.2
   because the host daemon was unreachable; CI buildx covers amd64+arm64.
 - The full developer environment with the optional InsightFace extra reports
-  Pillow 13.0.0 `CVE-2026-137940` (no fixed release yet). The shipped 3.3.1
+  Pillow 13.0.0 `CVE-2026-137940` (no fixed release yet). The shipped 3.3.2
   Windows bundle explicitly excludes `PIL`/Pillow and `release_check.ps1`
   enforces its absence; core/default installs do not require Pillow.
 
@@ -238,20 +238,23 @@ pilot/validation or extra setup; **Poor** = do not sell/deploy as-is.
 8. Only then decide the segment fit and scale; do not assume 64+ camera or
    enterprise parity from this build alone.
 
-## Web UI, desktop launch, TOTP and artifact defaults (3.3.1)
+## Web UI, desktop launch, TOTP and artifact defaults (3.3.x)
 
 - **Launching the desktop/web app:** double-click `Vigil.exe`, complete the
   first-run wizard once, then use **Open Web UI** in the desktop top bar or the
   Start-menu **Vigil (Web UI + Desktop)** shortcut (`Vigil.exe --web`). The
   local web UI is `http://127.0.0.1:8080` while the desktop app is running.
   Headless/source users run `vigil serve` after setup.
-- **Desktop UI:** Frigate-style slim icon rail, top bar, rounded cards, Live
-  tile overlays and Events snapshot gallery with Alerts/Detections/Motion
-  pills. The web UI shares the dense dark palette with Events gallery cards,
-  Live tiles, playback timeline/export, Cameras/People/Users forms,
-  Notifications channel CRUD/test, Models license-gated fetch, `/zones` canvas
-  polygon/line editor with rules CRUD, and Settings tabs (Essentials + Advanced
-  TOML) preserving includes/profiles and vault secrets.
+- **Desktop and web UI:** Frigate-style slim icon rail, top bar, rounded cards,
+  Live tile overlays and Events snapshot gallery with Alerts/Detections/Motion
+  pills. The 3.3.2 interface uses a neutral graphite palette, off-white/dark
+  primary buttons, crisp whitish grid hairlines, 4px spacing and the Vigil
+  eagle emblem/wordmark across the shell, login, setup wizard and icons. The
+  web UI shares Events gallery cards, Live tiles, playback timeline/export,
+  Cameras/People/Users forms, Notifications channel CRUD/test, Models
+  license-gated fetch, `/zones` canvas polygon/line editor with rules CRUD,
+  and Settings tabs (Essentials + Advanced TOML) preserving includes/profiles
+  and vault secrets.
 - **Windows bundle contents:** PyAV, ONNX Runtime, Python InsightFace package,
   pywin32 and CPU dlib 20.0.1; **no** model weights and **no** Pillow/PIL.
   Docker and the Linux installer install distro FFmpeg and

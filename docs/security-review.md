@@ -1,4 +1,4 @@
-# Security review — Vigil 3.1.0–3.3.1 (25 December 2026)
+# Security review - Vigil 3.1.0-3.3.2 (26 December 2026)
 
 Scope: local web/API server, auth/RBAC/CSRF/session code, secret vault and
 config handling, notifications/SSRF/redirects, ONVIF client, recording/clip
@@ -30,7 +30,7 @@ through config/API/logs to lower-privileged roles or arbitrary destinations.
 | Low | CLI `config set/unset` wrote raw TOML without vaulting secrets; setup backup/export files could be briefly permissive; JSON-quoted secrets were not redacted. | CLI set/unset validate then `save_config` with a SecretStore (and `save_config` always vaults channel/camera secrets); setup backup and person export use private temp files+replace; redaction handles JSON `"password": "..."` forms. |
 | Informational | `/api/health` returns version unauthenticated; TLS-behind-proxy cookies lacked `Secure`; audit gaps on ONVIF/camera-test/backup download; sensitive local config/avatar paths in API. | Kept health minimal for container probes; `Secure` cookies derive from `X-Forwarded-Proto: https` when `trust_proxy` is enabled and HSTS is sent with TLS; ONVIF discover/profiles, camera test and backup download now audit; local path exposure remains a documented low-risk tradeoff for operator views. |
 
-## 3.3.0/3.3.1 additions reviewed
+## 3.3.0-3.3.2 additions reviewed
 
 - **TOTP/2FA:** RFC 6238 SHA1/30 s/6-digit codes with +/-1 step window,
   monotonic per-user `totp_last_step` replay prevention, encrypted secret at
@@ -103,10 +103,14 @@ through config/API/logs to lower-privileged roles or arbitrary destinations.
   encrypted secret, single-use recovery codes) with an optional second login
   factor. SSO/OIDC and organization-wide enforced 2FA policy remain future
   work. Session TTL/lockout and API-key revocation cover the baseline.
-  `pip-audit --strict` for the v3.3.1 developer full environment reports only
+  `pip-audit --strict` for the v3.3.2 developer full environment reports only
   Pillow 13.0.0 `CVE-2026-137940` (no fixed release; optional
   InsightFace/scikit-image chain); the shipped Windows bundle excludes `PIL`
   and core/default dependency installs do not require Pillow.
+- The 3.3.2 release is UI/branding/docs-only: neutral graphite styling,
+  emblem/wordmark assets and static screenshot/package updates; no auth,
+  session, CSRF, RBAC, secret-vault, download-verification or network-boundary
+  code was relaxed.
 - Non-loopback listeners validate the Host header against loopback names,
   literal IPs and `api.allowed_hosts` to blunt DNS rebinding; configure
   `allowed_hosts` for every reverse-proxy hostname.

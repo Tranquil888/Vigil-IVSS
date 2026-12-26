@@ -42,7 +42,7 @@ from .pages.events import EventsPage
 from .pages.live import LivePage
 from .pages.people import PeoplePage
 from .pages.settings import SettingsPage
-from .theme import build_theme, palette
+from .theme import build_theme, palette, resource_path
 from .tray import TrayIcon
 
 NAV = [
@@ -170,6 +170,7 @@ class MainWindow(QMainWindow):
         self._rail_collapsed = False
 
         self.setWindowTitle("Vigil - Local NVR")
+        self.setWindowIcon(QIcon(str(resource_path("vigil.ico"))))
         self.resize(1320, 840)
         self.setMinimumSize(1024, 680)
 
@@ -241,10 +242,20 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
             page.feedback_handler = self.show_action_status
 
-        brand = QLabel("V")
+        brand = QLabel()
         brand.setObjectName("BrandMark")
         brand.setFixedSize(36, 36)
         brand.setAlignment(Qt.AlignCenter)
+        emblem = QPixmap(str(resource_path("vigil_emblem.png")))
+        if not emblem.isNull():
+            brand.setPixmap(
+                emblem.scaled(
+                    36,
+                    36,
+                    Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation,
+                )
+            )
         brand.setToolTip("Vigil - local-first NVR")
         brand.setAccessibleName("Vigil")
         rail_layout.addWidget(brand, 0, Qt.AlignHCenter)
@@ -289,8 +300,8 @@ class MainWindow(QMainWindow):
         self.topbar.setObjectName("TopBar")
         self.topbar.setFixedHeight(60)
         top_layout = QHBoxLayout(self.topbar)
-        top_layout.setContentsMargins(22, 0, 22, 0)
-        top_layout.setSpacing(10)
+        top_layout.setContentsMargins(24, 0, 24, 0)
+        top_layout.setSpacing(12)
         self.page_title_label = QLabel("Live")
         self.page_title_label.setObjectName("TopBarTitle")
         top_layout.addWidget(self.page_title_label)

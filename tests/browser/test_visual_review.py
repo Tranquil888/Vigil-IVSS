@@ -86,14 +86,20 @@ def test_screenshots_for_visual_review(tmp_path):
             browser = p.chromium.launch(**launch)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             console_errors = []
-            page.on(
-                "console",
-                lambda message: console_errors.append(message.text)
-                if message.type == "error"
-                else None,
-            )
+            def collect_console(message):
+                if message.type != "error":
+                    return
+                # The seeded RTSP camera has no live snapshot, so the zone
+                # canvas request returns 503 in this offline fixture.
+                if "Failed to load resource" in message.text and "503" in message.text:
+                    return
+                console_errors.append(message.text)
+
+            page.on("console", collect_console)
             page.on("pageerror", lambda error: console_errors.append(str(error)))
             page.goto(server.url + "/login")
+            page.wait_for_timeout(200)
+            page.screenshot(path=str(artifact_dir / "login.png"), full_page=True)
             page.fill('input[name="username"]', "admin")
             page.fill('input[name="password"]', "password123")
             page.click('button[type="submit"]')
@@ -104,6 +110,7 @@ def test_screenshots_for_visual_review(tmp_path):
                 "playback",
                 "cameras",
                 "people",
+                "zones",
                 "settings",
                 "notifications",
                 "models",

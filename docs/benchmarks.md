@@ -272,6 +272,29 @@ Release checks on the released tree/artifacts:
   developer env `pip-audit` still reports Pillow 13.0.0 CVE-2026-137940 only
   (optional InsightFace chain; not present in bundle).
 
+## Release 3.3.2 verification (26 December 2026)
+
+- **Tests:** full environment `pytest -q` -> **788 passed, 4 skipped** (1
+  no-CUDA HOG probe + 3 POSIX mode tests); browser suite **3 passed**. New
+  coverage includes theme contrast/token checks, brand asset/IP icon wiring,
+  README image resolution, emblem/wordmark web assets, People/Zones/Models
+  visual review and the refreshed demo-data screenshot flow.
+- **Static/artifacts:** license check **22 components / 7 model notices**;
+  SBOM regenerated (CycloneDX 1.5); JS syntax checks pass; frozen GUI served
+  `/api/health` `{"ok":true,"version":"3.3.2"}` and `/login` 200;
+  `release_check.ps1` passed all checks.
+- **Windows artifacts:** bundle 580.3 MB (CPU dlib, no PIL, 0 weights),
+  portable 250.1 MB SHA256
+  `DB91B7ACA1F3FDA0835375060D559D1745F1130E3D04D9DE1730ACC106D64FAE`,
+  installer 177.2 MB SHA256
+  `1F8AF3F4D2E0BA35DF955E30A06296F43CA1D1BB875B7E596E848172C958EA81`.
+  README screenshots regenerated from the real desktop/web demo pipeline using
+  `data/live-videos/` with Unknown/Resident overlays; docs screenshots and
+  release notes synced.
+- **Dependency audit:** full developer environment `pip-audit` still reports
+  Pillow 13.0.0 CVE-2026-137940 only (optional InsightFace/scikit-image
+  chain; not present in bundle). No new advisories.
+
 ## Scale target status (honest)
 
 | Tier | Cameras | Status |

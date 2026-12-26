@@ -1,14 +1,19 @@
 <div align="center">
 
-<h1>Vigil</h1>
+<p>
+  <img src="docs/images/vigil-emblem.png" alt="Vigil emblem" width="104" height="104">
+</p>
+<p>
+  <img src="docs/images/vigil-wordmark.png" alt="Vigil" width="264">
+</p>
 
 <p><strong>Local camera surveillance with face recognition that keeps the live view responsive.</strong></p>
 
 <p>
-  <img alt="Version 3.3.1" src="https://img.shields.io/badge/version-3.3.1-34D058?style=flat-square&labelColor=15181B">
-  <img alt="Python 3.12 to 3.14" src="https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-2E3337?style=flat-square&labelColor=15181B">
-  <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2E3337?style=flat-square&labelColor=15181B">
-  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-34D058?style=flat-square&labelColor=15181B"></a>
+  <img alt="Version 3.3.2" src="https://img.shields.io/badge/version-3.3.2-7CC79A?style=flat-square&labelColor=141414">
+  <img alt="Python 3.12 to 3.14" src="https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-2E2E2E?style=flat-square&labelColor=141414">
+  <img alt="Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2E2E2E?style=flat-square&labelColor=141414">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-7CC79A?style=flat-square&labelColor=141414"></a>
 </p>
 
 <p>
@@ -24,23 +29,24 @@
 
 Vigil watches cameras on one machine, recognizes people you have enrolled, records and plays back footage, logs what happened, and keeps the live grid responsive while it runs. Everything runs locally. There is no cloud account, no telemetry and no cloud service; the only outbound network calls are explicit model downloads and notification channels you configure.
 
-Version 3.3.1 is the "batteries-included NVR" release, with a polished
-Frigate-style desktop app and web UI. On first launch the desktop app opens a
-first-run wizard (admin account, local Web UI on, recording on, face
-recognition off unless explicitly opted in) and provides an **Open Web UI**
-top-bar button plus a Start-menu `Vigil (Web UI + Desktop)` shortcut. The
-release ships a working default media/model stack across Docker, Linux and
-Windows builds, gated stream-copy motion/event recording, a redesigned
-sidebar/tabbed web UI with camera/people/users/settings/notifications/models/
-zones-rules flows, license-gated model fetching, authenticated same-origin
-restream with HTTP **and WebSocket** tunneling for go2rtc signaling and MJPEG
-fallback, per-user TOTP/2FA with schema v7 pre-migration backup,
-`api.allowed_hosts` hardening, FFmpeg hardware-decode source/probe, object
-tracking, ONVIF WS-Security, and Playwright browser E2E plus visual review.
-The 3.3.1 Windows bundle ships CPU dlib and excludes the optional Pillow
-package (unfixed CVE-2026-137940) from the artifact. The 3.2.0
+Version 3.3.2 is a UI, branding and release-hardening refresh on top of the
+"batteries-included NVR" 3.3.1 release. The Frigate-style desktop app and web
+UI now use a neutral graphite palette with off-white primary buttons, crisp
+whitish divider/grid lines, 4px-based spacing and tighter radii, quiet
+focus/pressed feedback and the red-and-cream Vigil eagle emblem/wordmark across
+the desktop rail, web chrome, first-run wizard, application/tray icons and
+release docs. The earlier 3.3.x release set remains: first-run wizard, local
+Web UI launch, gated stream-copy recording, camera/people/users/settings/
+notifications/models/zones-rules flows, license-gated model fetching,
+authenticated same-origin restream with HTTP **and WebSocket** tunneling for
+go2rtc signaling and MJPEG fallback, per-user TOTP/2FA with schema v7
+pre-migration backup, `api.allowed_hosts` hardening, FFmpeg hardware-decode
+source/probe, object tracking, ONVIF WS-Security, and Playwright browser E2E
+plus visual review. The 3.3.2 Windows bundle ships CPU dlib and excludes the
+optional Pillow package (unfixed CVE-2026-137940) from the artifact. The 3.2.0
 security/performance hardening and 3.1 NVR/API feature set remain.
-See [CHANGELOG.md](CHANGELOG.md), [docs/releases/3.3.1.md](docs/releases/3.3.1.md),
+See [CHANGELOG.md](CHANGELOG.md), [docs/releases/3.3.2.md](docs/releases/3.3.2.md),
+[docs/releases/3.3.1.md](docs/releases/3.3.1.md),
 [docs/capability-matrix.md](docs/capability-matrix.md),
 [docs/compliance](docs/compliance/README.md), [docs/benchmarks.md](docs/benchmarks.md)
 and the honest **remaining gaps / non-claims** in
@@ -48,7 +54,7 @@ and the honest **remaining gaps / non-claims** in
 
 ## Highlights
 
-- Desktop and web UI with a Frigate-style slim icon rail, top bar, rounded snapshot/event cards, live tiles, playback timeline, zones/rules canvas editor, cameras/people/users/settings/notifications/models pages, first-run wizard, and one-click **Open Web UI** launch.
+- Desktop and web UI with a Frigate-style slim icon rail, top bar, rounded snapshot/event cards, live tiles, playback timeline, zones/rules canvas editor, cameras/people/users/settings/notifications/models pages, first-run wizard, one-click **Open Web UI** launch, neutral graphite theme, off-white primary actions, high-contrast grid hairlines and the Vigil eagle emblem/wordmark.
 - Independent per-camera recording workers (system FFmpeg stream copy, optional PyAV, honest OpenCV re-encode fallback), 10 s segments, continuous/motion/event retention days, disk quotas/free-space emergency deletion, clip export and face-blur redaction.
 - Motion-gated face detection with dlib CNN/HOG or optional InsightFace SCRFD, dlib ResNet or InsightFace ArcFace embeddings, tracklet voting, batch embedding, and unknown visitor grouping/review.
 - Optional license-gated ONNX object detection with person-gated faces and zone/enter/leave/loiter/line/count rules.
@@ -64,19 +70,23 @@ and the honest **remaining gaps / non-claims** in
 
 ## Screenshots
 
-The feeds are sample clips played from disk. The person names shown are demo labels, not real identities.
+The feeds are sample clips played from `data/live-videos/`. The person labels shown are demo labels, not real identities.
 
 ![Live page with four cameras and recognition overlays](docs/images/live-grid.jpg)
 
-Four cameras on the Live page. Each tile paints from its own last-frame slot while the inference worker names people in view.
+Four cameras on the Desktop Live page. Each tile paints from its own last-frame slot while the inference worker names people in view; the demo shows both Unknown and Resident overlays.
 
 ![Events page](docs/images/events.png)
 
-Events keeps one row per visit with camera, type, person, and score.
+Events keeps one row per visit with camera, type, person, and score, with real snapshot cards for review and export.
 
-![Settings page](docs/images/settings.png)
+![People page](docs/images/people.png)
 
-Settings edits the TOML configuration in place. Most changes apply without a restart; `start_minimized` and `storage.data_dir` apply on the next launch.
+People stores enrolled profiles, photos, role flags and unknown-visitor clusters for review and promotion.
+
+![Models page](docs/images/models.png)
+
+Models lists the local verifier status and requires explicit license acceptance before any model download or re-fetch.
 
 ## Quick start
 
@@ -84,8 +94,8 @@ Requirements: Windows 10/11, or a headless Ubuntu 22.04/24.04/26.04 or Debian 12
 
 ### Easiest start: Windows desktop app (includes web UI)
 
-1. Download and run `Vigil-3.3.1-setup.exe` from the release page (or extract
-   `Vigil-portable-3.3.1.zip` and run `Vigil\Vigil.exe`).
+1. Download and run `Vigil-3.3.2-setup.exe` from the release page (or extract
+   `Vigil-portable-3.3.2.zip` and run `Vigil\Vigil.exe`).
 2. On first launch, fill in the **Welcome to Vigil** dialog: choose the admin
    password, leave "Start the local Web UI" and "Enable continuous recording"
    checked, and leave biometric face recognition off unless you have a lawful
@@ -194,6 +204,7 @@ Set `VIGIL_CONFIG` to choose another config file and `VIGIL_DATA_DIR` to move th
 ## Documentation
 
 - [Real-world usage](docs/real-world-usage.md): setup-to-exploitation playbooks, configuration/ops checklist, honest market-segment fit and pre-pilot acceptance.
+- [Release 3.3.2](docs/releases/3.3.2.md): neutral graphite UI and emblem/wordmark refresh, border/spacing fixes, README screenshot refresh and verification evidence.
 - [Release 3.3.1](docs/releases/3.3.1.md): desktop first-run/UI polish, WebSocket restream tunnel, Pillow removal, dlib/CI fixes and verification evidence.
 - [Release 3.3.0](docs/releases/3.3.0.md): historical batteries-included release notes and verification evidence.
 - [Capability matrix](docs/capability-matrix.md): what each install path ships and which external gates remain unverified.
@@ -238,8 +249,8 @@ Build a local bundle:
 
 ```powershell
 .\scripts\build_cpu.ps1
-.\scripts\build_portable.ps1 -Version 3.3.1
-.\scripts\build_installer.ps1 -Version 3.3.1
+.\scripts\build_portable.ps1 -Version 3.3.2
+.\scripts\build_installer.ps1 -Version 3.3.2
 .\scripts\release_check.ps1 -BundlePath dist\Vigil -Seconds 8
 ```
 

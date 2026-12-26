@@ -20,7 +20,7 @@ The bundle includes `Vigil.exe`, `vigil-cli.exe` (headless CLI: `serve`,
 when installed in the build environment, and no model weights. If the build
 environment has `insightface` installed (the model-license opt-in path) it is
 collected too; users still fetch packs with explicit license acceptance from
-the Models page or `vigil models fetch`. The 3.3.1 release bundle also
+the Models page or `vigil models fetch`. The 3.3.2 release bundle also
 collected `pywin32` from the `winservice` extra and CPU `dlib==20.0.1`.
 `PIL`/Pillow is explicitly excluded from the PyInstaller bundle (the
 InsightFace dependency chain pulls Pillow 13.0.0, advisory CVE-2026-137940
@@ -49,18 +49,18 @@ redistribute NVIDIA DLLs without clearance from NVIDIA's terms.
 ## Portable zip
 
 ```powershell
-.\scripts\build_portable.ps1 -Version 3.3.1 -Force
+.\scripts\build_portable.ps1 -Version 3.3.2 -Force
 ```
 
 The script wraps the whole `dist\Vigil` folder, not only the executable, in
-`dist\Vigil-portable-3.3.1.zip` and writes a `.sha256` file next to it. The zip
+`dist\Vigil-portable-3.3.2.zip` and writes a `.sha256` file next to it. The zip
 keeps the `Vigil` folder as its root.
 
 ## Installer
 
 ```powershell
 winget install JRSoftware.InnoSetup
-.\scripts\build_installer.ps1 -Version 3.3.1
+.\scripts\build_installer.ps1 -Version 3.3.2
 ```
 
 `packaging\vigil.iss` installs the bundle under `{autopf}\Vigil`, adds a Start
@@ -68,7 +68,7 @@ menu entry (`Vigil`) plus **Vigil (Web UI + Desktop)** (`Vigil.exe --web`),
 and offers an optional desktop shortcut and Windows service task. The script searches the
 usual Inno Setup locations, fails with instructions when `iscc.exe` is absent,
 and never downloads the compiler itself. The output is
-`dist\installer\Vigil-3.3.1-setup.exe` plus a `.sha256` file.
+`dist\installer\Vigil-3.3.2-setup.exe` plus a `.sha256` file.
 
 ## Release check
 
@@ -92,7 +92,8 @@ The spec:
 - Collects optional `insightface` and `onnxruntime` packages when the build
   interpreter has them installed; absent packages still build in dlib/motion
   mode.
-- Bundles the checkmark PNGs under `vigil/gui/resources`.
+- Bundles the checkmark, emblem and wordmark PNGs under `vigil/gui/resources`
+  and embeds `vigil.ico` in the executables.
 - Bundles the three CUDA DLLs only after validating an NVIDIA Authenticode
   signature, records their SHA256 hashes in `cuda-dlls.sha256` in the bundle,
   and only when `-BundleCudaRuntime` / `VIGIL_BUNDLE_CUDA=1` is explicitly set.
@@ -102,6 +103,47 @@ The spec:
   PySide6 under their own versioned names are kept.
 - Disables the console window (`console=False`).
 - Excludes `tkinter`, `legacy`, `tests`, and `PIL`/Pillow.
+
+## v3.3.2 local build result (26 December 2026)
+
+Built with Python 3.12.10, PyInstaller 6.22.3, PySide6 6.12.1, PyAV 19.1.0,
+onnxruntime 1.32.0 (CPU; model weights still user-fetched), InsightFace 2.2
+Python package, **CPU dlib 20.0.1**, OpenCV 5.1.0.95, cryptography 51.0.1,
+pywin32 312 and Playwright 1.66.1. The build environment used
+`.[dev,record,onnx,mqtt,gui,insightface,browsertest,winservice]` plus
+`dlib==20.0.1`. PyInstaller explicitly excludes `PIL`/Pillow. The new
+`vigil.ico` is embedded in both executables and Inno Setup; `vigil_emblem.png`
+and `vigil_wordmark.png` ship under `vigil/gui/resources`, and the new web
+emblem/wordmark/PWA icons ship under `vigil/web/static`.
+
+- `dist\Vigil` one-directory bundle: **580.3 MB**, with `Vigil.exe` and
+  `vigil-cli.exe` each 27.5 MB. Contains PyAV, ONNX Runtime, InsightFace,
+  CPU dlib and pywin32 packages; **no** `PIL`/Pillow and **0** `.onnx`/`.dat`
+  model weights.
+- `vigil-cli.exe --version` -> `Vigil 3.3.2`; frozen `Vigil.exe` with an
+  isolated setup config starts offscreen, serves `/api/health`
+  `{"ok":true,"version":"3.3.2"}` and `/login` 200.
+- `dist\Vigil-portable-3.3.2.zip`: **250.1 MB**, SHA256
+  `DB91B7ACA1F3FDA0835375060D559D1745F1130E3D04D9DE1730ACC106D64FAE`.
+- `dist\installer\Vigil-3.3.2-setup.exe` (Inno Setup 6): **177.2 MB**,
+  SHA256 `1F8AF3F4D2E0BA35DF955E30A06296F43CA1D1BB875B7E596E848172C958EA81`.
+- `scripts\release_check.ps1` passed bundle executable, console CLI, PyAV,
+  recursive ONNX Runtime, no model weights, no bundled Pillow, bundle size,
+  portable zip, installer, isolated offscreen start (alive after 8 s), clean
+  stderr, run log existence and no `app.unhandled` log entry.
+- `dist\Vigil-3.3.2-source.zip` (plus `.sha256`) generated from the annotated
+  `v3.3.2` git tag; `dist\vigil.sbom.cdx.json` regenerated (CycloneDX 1.5).
+- Full test suite: **788 passed, 4 skipped** (1 no-CUDA HOG probe + 3 POSIX
+  file-mode tests); browser suite **3 passed**; license check **22 components /
+  7 model notices**; JS syntax checks pass. The full developer environment's
+  `pip-audit --strict` still reports Pillow 13.0.0 `CVE-2026-137940` (optional
+  InsightFace/scikit-image chain, no fixed release) and no other advisories;
+  the shipped bundle does not contain `PIL`.
+
+Clean-VM install/click-through/service boot and code signing remain manual
+verification steps; the installer is unsigned. Local Docker remains
+unavailable on this host (daemon named-pipe `Internal Server Error`); CI
+buildx covers amd64/arm64.
 
 ## v3.3.1 local build result (25 December 2026)
 

@@ -33,7 +33,7 @@ release notes.
   window, replay prevention, encrypted secrets and hashed single-use recovery
   codes; non-loopback listeners validate Host against `api.allowed_hosts` and
   literal IPs/loopback names; go2rtc stays loopback-only behind an authenticated
-  same-origin proxy (WebSocket upgrades return 501; MJPEG fallback remains).
+  same-origin proxy (WebSocket upgrades are relayed only after the same checks; MJPEG fallback remains).
 - **Authorization and CSRF:** RBAC (admin/operator/viewer) and API-key scopes
   are enforced in the web service layer before handlers run. Session-based
   mutations require a CSRF token matching the session; bearer-token API calls
