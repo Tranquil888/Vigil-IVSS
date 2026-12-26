@@ -420,6 +420,13 @@ QTableWidget, QTableView, QListWidget, QTreeWidget {{
     selection-background-color: {line};
     selection-color: {text};
 }}
+QListWidget {{
+    padding: 4px;
+}}
+QListWidget::item {{
+    margin: 2px 4px;
+    border-radius: 6px;
+}}
 QListWidget::item, QTableWidget::item {{
     padding: 6px 8px;
 }}

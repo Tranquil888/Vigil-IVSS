@@ -71,7 +71,7 @@ from .media import (
     iter_file_range,
     parse_range,
 )
-from .ui import escape, render_page, table
+from .ui import asset_url, escape, render_page, table
 
 log = logging.getLogger(__name__)
 
@@ -865,9 +865,7 @@ class WebApp:
                 self._static_cache[filename] = (mtime, payload)
         if name == "sw.js":
             headers["Service-Worker-Allowed"] = "/"
-            headers["Cache-Control"] = "no-cache"
-        else:
-            headers["Cache-Control"] = "public, max-age=3600"
+        headers["Cache-Control"] = "no-cache"
         return Response(
             body=payload, content_type=content_type, headers=headers
         )
@@ -1739,7 +1737,7 @@ class WebApp:
             '<div data-rules-list class="zone-list muted">Loading rules...</div>'
             "</section>"
             "</div>"
-            '<script src="/static/zones.js" defer></script>'
+            '<script src="' + asset_url("zones.js") + '" defer></script>'
             "</div>"
         )
         body = (
@@ -1899,8 +1897,15 @@ class WebApp:
             'saves never drop them. Polygon zones and detection rules are edited on the '
             '<a href="/zones">Zones &amp; Rules</a> page.</p></div></section>'
             "</div>"
-            '<script src="/static/settings.js" defer></script>'
-            % (essentials, disabled, escape(safe), disabled, profile_html)
+            '<script src="%s" defer></script>'
+            % (
+                essentials,
+                disabled,
+                escape(safe),
+                disabled,
+                profile_html,
+                asset_url("settings.js"),
+            )
         )
         return Response(
             body=render_page(
@@ -1919,7 +1924,7 @@ class WebApp:
             "size. Model files live under the local models directory.</p>"
             '<div data-models-page data-accept-license-required="true" class="models-page">Loading model status…</div>'
             '<noscript><p class="error">JavaScript is required to fetch or verify models.</p></noscript>'
-            '<script src="/static/models.js" defer></script>'
+            '<script src="' + asset_url("models.js") + '" defer></script>'
         )
         return Response(
             body=render_page(

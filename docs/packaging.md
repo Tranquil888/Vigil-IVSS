@@ -124,16 +124,16 @@ emblem/wordmark/PWA icons ship under `vigil/web/static`.
   isolated setup config starts offscreen, serves `/api/health`
   `{"ok":true,"version":"3.3.2"}` and `/login` 200.
 - `dist\Vigil-portable-3.3.2.zip`: **250.1 MB**, SHA256
-  `DB91B7ACA1F3FDA0835375060D559D1745F1130E3D04D9DE1730ACC106D64FAE`.
+  `E7B086A3834C381F49EFF3F014D0791C2BC68C00052766FD1E97C161709E6044`.
 - `dist\installer\Vigil-3.3.2-setup.exe` (Inno Setup 6): **177.2 MB**,
-  SHA256 `1F8AF3F4D2E0BA35DF955E30A06296F43CA1D1BB875B7E596E848172C958EA81`.
+  SHA256 `44D1F94EAD66A199F881CFC3B4D583C71B47F1CA5224BC67389A358CA25AA09E`.
 - `scripts\release_check.ps1` passed bundle executable, console CLI, PyAV,
   recursive ONNX Runtime, no model weights, no bundled Pillow, bundle size,
   portable zip, installer, isolated offscreen start (alive after 8 s), clean
   stderr, run log existence and no `app.unhandled` log entry.
 - `dist\Vigil-3.3.2-source.zip` (plus `.sha256`) generated from the annotated
   `v3.3.2` git tag; `dist\vigil.sbom.cdx.json` regenerated (CycloneDX 1.5).
-- Full test suite: **788 passed, 4 skipped** (1 no-CUDA HOG probe + 3 POSIX
+- Full test suite: **789 passed, 4 skipped** (1 no-CUDA HOG probe + 3 POSIX
   file-mode tests); browser suite **3 passed**; license check **22 components /
   7 model notices**; JS syntax checks pass. The full developer environment's
   `pip-audit --strict` still reports Pillow 13.0.0 `CVE-2026-137940` (optional

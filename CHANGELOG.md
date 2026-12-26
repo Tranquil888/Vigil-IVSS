@@ -23,6 +23,10 @@ config migration changes (config schema 2, SQLite v7).
   wordmark PNGs plus `.ico`/SVG/PWA icons; wired them into web sidebar/login,
   desktop rail, first-run wizard, tray/window icons, PyInstaller executable,
   Inno Setup installer, package data, README and refreshed docs.
+- **Re-published fixes:** versioned static URLs and `no-cache` headers (plus a
+  service-worker cache bump) stop stale 3.3.1 CSS from loading against new HTML;
+  desktop Diagnostics keeps scroll position across auto-refresh; desktop list
+  selection is inset/rounded and the rail emblem is spaced below the toggle.
 - **Screenshots/docs:** README now uses a fresh desktop Live grid running the
   four `data/live-videos/` clips with simultaneous `Unknown` and `Resident`
   overlays, plus new Events, People and Models screenshots; synced release
@@ -31,7 +35,7 @@ config migration changes (config schema 2, SQLite v7).
 
 ### Verification
 
-- Full environment `pytest -q`: **788 passed, 4 skipped** (1 no-CUDA HOG probe
+- Full environment `pytest -q`: **789 passed, 4 skipped** (1 no-CUDA HOG probe
   + 3 POSIX file-mode tests); browser suite **3 passed**.
 - License check **22 components / 7 model notices**; SBOM regenerated; JS
   syntax checks pass.
@@ -39,9 +43,9 @@ config migration changes (config schema 2, SQLite v7).
   pywin32, **no PIL**, **0** `.onnx`/`.dat`); frozen GUI served `/api/health`
   `3.3.2` and `/login` 200; `release_check.ps1` passed all checks.
 - Portable `Vigil-portable-3.3.2.zip` 250.1 MB SHA256
-  `DB91B7ACA1F3FDA0835375060D559D1745F1130E3D04D9DE1730ACC106D64FAE`;
+  `E7B086A3834C381F49EFF3F014D0791C2BC68C00052766FD1E97C161709E6044`;
   installer `Vigil-3.3.2-setup.exe` 177.2 MB SHA256
-  `1F8AF3F4D2E0BA35DF955E30A06296F43CA1D1BB875B7E596E848172C958EA81`;
+  `44D1F94EAD66A199F881CFC3B4D583C71B47F1CA5224BC67389A358CA25AA09E`;
   source zip generated from annotated `v3.3.2` tag + SBOM attached.
 - Remaining external gates unchanged: T1-T4 reference-hardware soaks, physical
   ONVIF/PTZ/hardware decode, validated liveness model, signed clean-VM

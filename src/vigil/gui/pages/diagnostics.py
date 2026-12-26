@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QTimer, Signal
-from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtGui import QFontDatabase, QGuiApplication, QTextCursor
 from PySide6.QtWidgets import QLabel, QPlainTextEdit, QPushButton, QWidget
 
 from ...diagnostics import build_report, format_report
@@ -86,7 +86,25 @@ class DiagnosticsPage(Page):
         except Exception as err:
             self.show_error("Could not read diagnostics: %s" % err)
             return False
+        vertical = self.text.verticalScrollBar()
+        horizontal = self.text.horizontalScrollBar()
+        old_vertical = vertical.value()
+        old_horizontal = horizontal.value()
+        was_at_bottom = old_vertical >= max(0, vertical.maximum() - 1)
+        cursor = self.text.textCursor()
+        old_position = cursor.position()
+        old_anchor = cursor.anchor()
         self.text.setPlainText(text)
+        limit = len(text)
+        restored = self.text.textCursor()
+        restored.setPosition(min(old_anchor, limit))
+        restored.setPosition(min(old_position, limit), QTextCursor.KeepAnchor)
+        self.text.setTextCursor(restored)
+        horizontal.setValue(min(old_horizontal, horizontal.maximum()))
+        if was_at_bottom:
+            vertical.setValue(vertical.maximum())
+        else:
+            vertical.setValue(min(old_vertical, vertical.maximum()))
         self.updated_label.setText("Updates every 2.5 seconds while this page is open.")
         self.show_content()
         return True

@@ -274,7 +274,7 @@ Release checks on the released tree/artifacts:
 
 ## Release 3.3.2 verification (26 December 2026)
 
-- **Tests:** full environment `pytest -q` -> **788 passed, 4 skipped** (1
+- **Tests:** full environment `pytest -q` -> **789 passed, 4 skipped** (1
   no-CUDA HOG probe + 3 POSIX mode tests); browser suite **3 passed**. New
   coverage includes theme contrast/token checks, brand asset/IP icon wiring,
   README image resolution, emblem/wordmark web assets, People/Zones/Models
@@ -285,9 +285,9 @@ Release checks on the released tree/artifacts:
   `release_check.ps1` passed all checks.
 - **Windows artifacts:** bundle 580.3 MB (CPU dlib, no PIL, 0 weights),
   portable 250.1 MB SHA256
-  `DB91B7ACA1F3FDA0835375060D559D1745F1130E3D04D9DE1730ACC106D64FAE`,
+  `E7B086A3834C381F49EFF3F014D0791C2BC68C00052766FD1E97C161709E6044`,
   installer 177.2 MB SHA256
-  `1F8AF3F4D2E0BA35DF955E30A06296F43CA1D1BB875B7E596E848172C958EA81`.
+  `44D1F94EAD66A199F881CFC3B4D583C71B47F1CA5224BC67389A358CA25AA09E`.
   README screenshots regenerated from the real desktop/web demo pipeline using
   `data/live-videos/` with Unknown/Resident overlays; docs screenshots and
   release notes synced.

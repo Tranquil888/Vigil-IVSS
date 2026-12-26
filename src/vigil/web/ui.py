@@ -5,9 +5,19 @@ from __future__ import annotations
 import html
 from typing import Dict, Iterable, List, Optional
 
+from .. import __version__
+
 
 def escape(value) -> str:
     return html.escape("" if value is None else str(value), quote=True)
+
+
+def asset_url(name: str) -> str:
+    """Versioned static URL so upgrades bypass stale browser caches."""
+    return "/static/%s?v=%s" % (escape(name), escape(__version__))
+
+
+_asset = asset_url
 
 
 def _nav_links(user: Optional[Dict]) -> List[tuple]:
@@ -62,23 +72,40 @@ def render_page(
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="csrf-token" content="%s">'
         '<meta name="theme-color" content="#0e0e0e">'
-        '<link rel="manifest" href="/static/manifest.webmanifest">'
-        '<link rel="icon" href="/static/icon.svg" type="image/svg+xml">'
-        '<link rel="apple-touch-icon" href="/static/icon-192.png">'
+        '<link rel="manifest" href="%s">'
+        '<link rel="icon" href="%s" type="image/svg+xml">'
+        '<link rel="apple-touch-icon" href="%s">'
         "<title>%s · Vigil</title>"
-        '<link rel="stylesheet" href="/static/app.css">'
+        '<link rel="stylesheet" href="%s">'
         "</head>"
-        % (escape(csrf), escape(title))
+        % (
+            escape(csrf),
+            _asset("manifest.webmanifest"),
+            _asset("icon.svg"),
+            _asset("icon-192.png"),
+            escape(title),
+            _asset("app.css"),
+        )
     )
+    emblem_url = _asset("emblem.png")
+    wordmark_url = _asset("wordmark.png")
+    app_js_url = _asset("app.js")
     if user is None or login:
         shell = (
             '<body class="auth-page"><main class="auth-shell">'
-            '<div class="auth-brand"><img class="auth-emblem" src="/static/emblem.png" alt="">'
-            '<img class="auth-wordmark" src="/static/wordmark.png" alt="Vigil"></div>'
+            '<div class="auth-brand"><img class="auth-emblem" src="%s" alt="">'
+            '<img class="auth-wordmark" src="%s" alt="Vigil"></div>'
             '<section class="auth-card"><h1>%s</h1>%s%s</section>'
             "</main>"
-            '<script src="/static/app.js" defer></script></body></html>'
-        ) % (escape(title), notice_html, body)
+            '<script src="%s" defer></script></body></html>'
+        ) % (
+            emblem_url,
+            wordmark_url,
+            escape(title),
+            notice_html,
+            body,
+            app_js_url,
+        )
         return head + shell
     items = "".join(
         '<a href="%s"%s><span class="nav-mark" aria-hidden="true"></span>%s</a>'
@@ -95,8 +122,8 @@ def render_page(
         '<div class="app-shell">'
         '<aside class="sidebar">'
         '<a class="brand" href="/live" aria-label="Vigil live view">'
-        '<img class="brand-emblem" src="/static/emblem.png" alt="">'
-        '<img class="brand-wordmark" src="/static/wordmark.png" alt="Vigil"></a>'
+        '<img class="brand-emblem" src="%s" alt="">'
+        '<img class="brand-wordmark" src="%s" alt="Vigil"></a>'
         '<nav class="side-nav" aria-label="Main navigation">%s</nav>'
         '<div class="sidebar-foot">'
         '<div class="user-chip"><span class="user-avatar" aria-hidden="true">%s</span>'
@@ -111,6 +138,8 @@ def render_page(
         '<main class="page">%s%s</main>'
         "</div></div>"
         % (
+            emblem_url,
+            wordmark_url,
             items,
             initial,
             escape(username),
@@ -125,7 +154,7 @@ def render_page(
         head
         + "<body>"
         + nav
-        + '<script src="/static/app.js" defer></script></body></html>'
+        + '<script src="%s" defer></script></body></html>' % app_js_url
     )
 
 

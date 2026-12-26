@@ -175,6 +175,32 @@ def test_settings_save_restores_sections_when_the_file_write_fails(
     assert window.config.face.min_face_px == 48
 
 
+def test_diagnostics_refresh_preserves_scroll_position(window, qapp):
+    page = window.diagnostics_page
+    window.resize(1024, 680)
+    window.show()
+    window.set_page(5)
+    qapp.processEvents()
+    bar = page.text.verticalScrollBar()
+    page.text.setPlainText("\n".join("line %d" % i for i in range(400)))
+    qapp.processEvents()
+    assert bar.maximum() > 200
+    bar.setValue(120)
+    qapp.processEvents()
+    before = bar.value()
+    page.report = lambda: "\n".join("line %d" % i for i in range(420))
+    assert page.refresh() is True
+    qapp.processEvents()
+    assert bar.value() == before
+
+    bar.setValue(bar.maximum())
+    qapp.processEvents()
+    page.report = lambda: "\n".join("line %d" % i for i in range(440))
+    assert page.refresh() is True
+    qapp.processEvents()
+    assert bar.value() == bar.maximum()
+
+
 def test_page_feedback_reaches_the_status_bar(window):
     page = window.people_page
 

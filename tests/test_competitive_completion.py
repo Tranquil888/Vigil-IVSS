@@ -398,6 +398,25 @@ def test_web_completion_endpoints_pwa_timeline_calibration_clip_and_backup(tmp_p
         assert "/static/emblem.png" in live
         assert "/static/wordmark.png" in live
         assert "brand-badge" not in live
+        version = __import__("vigil").__version__
+        assert (
+            '<img class="brand-emblem" src="/static/emblem.png?v=%s"' % version
+        ) in live
+        assert (
+            '<img class="brand-wordmark" src="/static/wordmark.png?v=%s"' % version
+        ) in live
+        assert ("/static/app.css?v=%s" % version) in live
+        assert ("/static/app.js?v=%s" % version) in live
+        css_status, css_headers, _ = client.get("/static/app.css?v=%s" % version)
+        assert css_status == 200
+        assert headers_dict(css_headers).get("cache-control") == "no-cache"
+        for route, script in (
+            ("/zones", "zones.js"),
+            ("/settings", "settings.js"),
+            ("/models", "models.js"),
+        ):
+            page = client.get(route)[2].decode("utf-8")
+            assert ("/static/%s?v=%s" % (script, version)) in page, route
         playback = client.get("/playback")[2].decode("utf-8")
         assert "data-playback-zoom" in playback
         assert "data-playback-scrub" in playback

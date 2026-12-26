@@ -21,7 +21,7 @@ into the 3.3 line; external evidence gates remain in section 8.
 - Current local baseline evidence (26 Dec 2026, v3.3.2): full Windows Python
   3.12.10 env with
   `.[dev,record,onnx,mqtt,gui,insightface,browsertest,winservice]` plus locally
-  built CPU dlib 20.0.1 -> **788 passed, 4 skipped** (PySide6 6.12.1, PyAV
+  built CPU dlib 20.0.1 -> **789 passed, 4 skipped** (PySide6 6.12.1, PyAV
   19.1.0, onnxruntime 1.32.0, InsightFace 2.2, OpenCV 5.1.0.95, cryptography
   51.0.1, pywin32 312, Playwright 1.66.1); skips are 1 no-CUDA HOG probe + 3
   POSIX file-mode checks. Includes Playwright browser E2E/visual review,
@@ -305,11 +305,11 @@ is amd64 unless an arm64 runner was used.
     plus locally built CPU `dlib==20.0.1`; `scripts/build_cpu.ps1 -Clean -Python <venv python>`;
   - `scripts/build_portable.ps1 -Version 3.3.2 -Force` ->
     `dist\Vigil-portable-3.3.2.zip` (250.1 MB, SHA256
-    `DB91B7ACA1F3FDA0835375060D559D1745F1130E3D04D9DE1730ACC106D64FAE`) + `.sha256`;
+    `E7B086A3834C381F49EFF3F014D0791C2BC68C00052766FD1E97C161709E6044`) + `.sha256`;
   - Inno Setup 6 (`C:\Users\<user>\AppData\Local\Programs\Inno Setup 6\ISCC.exe`):
     `scripts/build_installer.ps1 -Version 3.3.2` ->
     `dist\installer\Vigil-3.3.2-setup.exe` (177.2 MB, SHA256
-    `1F8AF3F4D2E0BA35DF955E30A06296F43CA1D1BB875B7E596E848172C958EA81`) + `.sha256`;
+    `44D1F94EAD66A199F881CFC3B4D583C71B47F1CA5224BC67389A358CA25AA09E`) + `.sha256`;
   - `scripts/release_check.ps1 -BundlePath dist\Vigil -Seconds 8` must pass
     executable/CLI/PyAV/ONNX/no-weights/no-Pillow/size/zip/installer/start/
     stderr/log checks (the ONNX check searches recursively under `_internal`).

@@ -1131,13 +1131,13 @@ UI, branding and release-hardening refresh on top of 3.3.1:
   Settings screenshots with new Live (four `data/live-videos/` clips with
   Resident/Unknown overlays), Events, People and Models captures; refreshed
   `docs/DESIGN.md` and all release/version docs.
-- **Verification:** full suite **788 passed, 4 skipped**; browser **3 passed**;
+- **Verification:** full suite **789 passed, 4 skipped**; browser **3 passed**;
   license check 22 components / 7 model notices; SBOM and JS syntax checks
   pass; frozen GUI health `3.3.2` + login 200; `release_check.ps1` passed.
   Bundle 580.3 MB (CPU dlib, no PIL, 0 weights); portable 250.1 MB SHA256
-  `DB91B7ACA1F3FDA0835375060D559D1745F1130E3D04D9DE1730ACC106D64FAE`;
+  `E7B086A3834C381F49EFF3F014D0791C2BC68C00052766FD1E97C161709E6044`;
   installer 177.2 MB SHA256
-  `1F8AF3F4D2E0BA35DF955E30A06296F43CA1D1BB875B7E596E848172C958EA81`.
+  `44D1F94EAD66A199F881CFC3B4D583C71B47F1CA5224BC67389A358CA25AA09E`.
 - External gates remain unchanged: T1-T4 reference-hardware certifications,
   physical multi-vendor ONVIF/PTZ and hardware decode, validated liveness
   model, signed/clean-VM service boot, local Docker host, legal review.

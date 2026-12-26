@@ -23,6 +23,7 @@ def build_window(tmp_path):
 
 
 def test_window_uses_the_brand_emblem(qapp, tmp_path):
+    from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QLabel
 
     window, _context = build_window(tmp_path)
@@ -31,6 +32,11 @@ def test_window_uses_the_brand_emblem(qapp, tmp_path):
         brand = window.findChild(QLabel, "BrandMark")
         assert brand is not None
         assert brand.pixmap() is not None and not brand.pixmap().isNull()
+        window.show()
+        qapp.processEvents()
+        toggle_bottom = window._toggle_host.mapTo(window, QPoint(0, 0)).y() + window._toggle_host.height()
+        brand_top = brand.mapTo(window, QPoint(0, 0)).y()
+        assert brand_top >= toggle_bottom + 8
     finally:
         window._quitting = True
         window.close()

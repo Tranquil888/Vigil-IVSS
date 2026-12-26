@@ -1,4 +1,4 @@
-const CACHE = "vigil-shell-v5";
+const CACHE = "vigil-shell-v6";
 const SHELL = ["/static/app.css", "/static/app.js", "/static/models.js", "/static/settings.js", "/static/zones.js", "/static/emblem.png", "/static/wordmark.png", "/static/icon.svg", "/static/icon-192.png", "/static/icon-512.png", "/static/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

@@ -209,7 +209,7 @@ class MainWindow(QMainWindow):
         self.rail = QWidget()
         self.rail.setObjectName("RailBody")
         rail_layout = QVBoxLayout(self.rail)
-        rail_layout.setContentsMargins(10, 0, 10, 12)
+        rail_layout.setContentsMargins(10, 8, 10, 12)
         rail_layout.setSpacing(8)
         panel_layout.addWidget(self.rail, 1)
         panel_layout.addStretch(0)
